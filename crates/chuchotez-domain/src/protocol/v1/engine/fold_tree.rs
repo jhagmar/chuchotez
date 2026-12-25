@@ -1082,6 +1082,9 @@ fn parse_ratchet(b64u: &dyn Base64Url, value: &Json) -> Result<super::state::Rat
             sk: decode_fold_bstr(b64u, field(row, "sk")?)?,
         });
     }
+    if unused.len() > 8 {
+        return Err(EngineError::MalformedPersist);
+    }
     let Json::Array(known_v) = field(m, "known")? else {
         return Err(EngineError::MalformedPersist);
     };

@@ -1366,8 +1366,9 @@ Mix: when the FIFO holds 8 agreed `shared` values (wrap sent and
 `epoch + 1`, `packet_seq` 0, and that mix’s `kem_ct` is omitted (consumed).
 When a mix is due and the FIFO is empty, the send increments `packet_seq` on
 the current epoch. EngineState keeps at most 8 unused advertised `sk` values
-and drops the oldest unused when a ninth is advertised. Wrap only to an
-`encaps_pk` whose advertise tx is in the watermark. A `shared` enters the
+and drops the oldest unused when a ninth is advertised. `applyFolded`
+refuses a snapshot that carries more than 8 unused advertised `sk` values.
+Wrap only to an `encaps_pk` whose advertise tx is in the watermark. A `shared` enters the
 FIFO after a durable `ratchet_ack` of that `kem_ct` whose tx is in the
 watermark. When durable packets since the last advertise, wrap, or ack still
 owed reach 50, the Engine mints `TxAdvertise`, `TxWrap`, or `TxAck` as owed.
