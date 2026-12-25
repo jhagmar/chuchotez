@@ -161,7 +161,8 @@ holds that key. A sync intro carries that device's id, and the established
 row stores the peer's id. `kick_device` of this device is `WrongPhase`. An id
 that is not a peer is `UnknownIds`. Kicking
 another device drops that device's link and makes new sending keys for the
-Sync conversations that remain.
+Sync conversations that remain. A folded snapshot restores `device.kicked`,
+and `apply` of a kick record notes that device id.
 `leave_sync` clears this device's Sync rows. Once a Synchronization exists,
 engine transactions also post on that live path.
 

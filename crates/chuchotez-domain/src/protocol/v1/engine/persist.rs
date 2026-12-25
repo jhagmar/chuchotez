@@ -232,10 +232,17 @@ impl Engine {
             return Err(EngineError::Equivocation);
         }
         let is_confirm = matches!(body.payload, TxPayload::Confirm);
+        let kick = match &body.payload {
+            TxPayload::EngineKickDevice { device_id } => Some(*device_id),
+            _ => None,
+        };
         let conversation_id = body.conversation_id;
         state.insert_body(tx_id, body)?;
         if is_confirm {
             let _ = self.spawn_child(&mut state, conversation_id);
+        }
+        if let Some(device_id) = kick {
+            self.note_device_kick(&mut state, device_id)?;
         }
         let seq = PersistSeq::from_u64(u64::from_be_bytes(
             nonce_bytes[4..]

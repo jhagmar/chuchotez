@@ -81,6 +81,16 @@ pub(super) fn device_json(b64u: &dyn Base64Url, device: &Device) -> Json {
                 .unwrap_or(Json::Null),
         ),
         ("conversations".into(), Json::Array(conversations)),
+        (
+            "kicked".into(),
+            Json::Array(
+                device
+                    .kicked
+                    .iter()
+                    .map(|id| bstr(b64u, id.as_bytes()))
+                    .collect(),
+            ),
+        ),
     ];
     if let Some(ct) = &device.dek_ct {
         members.push(("dek_ct".into(), bstr(b64u, ct)));
@@ -169,6 +179,19 @@ pub(super) fn install_device(
         let (cid, node) = parse_device_conv(b64u, conv)?;
         state.put_sync(cid, node);
     }
+    state.device.kicked = match optional(m, "kicked") {
+        None => Vec::new(),
+        Some(Json::Array(items)) => {
+            let mut kicked = Vec::new();
+            for item in items {
+                kicked.push(super::super::DeviceId::from_bytes(decode_fold32(
+                    b64u, item,
+                )?));
+            }
+            kicked
+        }
+        Some(_) => return Err(EngineError::MalformedPersist),
+    };
     Ok(())
 }
 

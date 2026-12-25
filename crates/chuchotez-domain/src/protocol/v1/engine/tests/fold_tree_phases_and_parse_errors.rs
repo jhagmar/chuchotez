@@ -1036,6 +1036,32 @@ fn fold_tree_phases_and_parse_errors() {
             &Json::Object(vec![
                 ("name".into(), Json::Null),
                 ("keys".into(), Json::Null),
+                ("conversations".into(), Json::Array(Vec::new())),
+                ("kicked".into(), Json::Number(1)),
+            ])
+        )
+        .is_err()
+    );
+    assert!(
+        super::super::fold_tree::install_device(
+            b64,
+            &mut parsed,
+            &Json::Object(vec![
+                ("name".into(), Json::Null),
+                ("keys".into(), Json::Null),
+                ("conversations".into(), Json::Array(Vec::new())),
+                ("kicked".into(), Json::Array(vec![Json::Number(1)])),
+            ])
+        )
+        .is_err()
+    );
+    assert!(
+        super::super::fold_tree::install_device(
+            b64,
+            &mut parsed,
+            &Json::Object(vec![
+                ("name".into(), Json::Null),
+                ("keys".into(), Json::Null),
                 (
                     "conversations".into(),
                     Json::Array(vec![Json::Object(vec![
