@@ -296,8 +296,8 @@ pub(crate) fn seal_packet(
 ) -> Result<Vec<u8>, EngineError> {
     #[rustfmt::skip]
     let packed = packed_packet(suite.canonical_json(), suite.b64u(), suite.compress(), packet)?;
-    let mut padded = packed;
-    padded.resize(PACKET_PAD_LEN, 0);
+    let padded =
+        super::payload::pad(&packed, PACKET_PAD_LEN).map_err(|_| EngineError::BodyTooLarge)?;
     let rnd = rng.random32();
     let mut nonce = [0u8; PACKET_NONCE_LEN];
     nonce.copy_from_slice(&rnd.as_bytes()[..PACKET_NONCE_LEN]);
@@ -469,14 +469,18 @@ where
     let mut hi = PACKET_PAD_LEN;
     while lo < hi {
         let mid = lo + (hi - lo).div_ceil(2);
-        let packet = build(vec![0x5a; mid]);
+        let packet = build(
+            (0..mid)
+                .map(|i| (i as u8).wrapping_mul(31).wrapping_add(17))
+                .collect(),
+        );
         match packed_packet(
             suite.canonical_json(),
             suite.b64u(),
             suite.compress(),
             &packet,
         ) {
-            Ok(p) if p.len() <= PACKET_PAD_LEN => lo = mid,
+            Ok(p) if p.len() < PACKET_PAD_LEN => lo = mid,
             _ => hi = mid.saturating_sub(1),
         }
     }
@@ -512,18 +516,24 @@ pub(crate) fn next_fragment(
         })
     });
     if remaining.len() <= max_last {
-        let n = remaining.len();
-        return Ok((
-            PacketPlain::TxFragLast(PacketTxFragLast {
-                actor_id: actor_id.to_vec(),
-                packet_seq,
-                tx_id,
-                frag_i,
-                frag: remaining.to_vec(),
-                set_xor,
-            }),
-            n,
-        ));
+        let packet = PacketPlain::TxFragLast(PacketTxFragLast {
+            actor_id: actor_id.to_vec(),
+            packet_seq,
+            tx_id,
+            frag_i,
+            frag: remaining.to_vec(),
+            set_xor,
+        });
+        if packed_packet(
+            suite.canonical_json(),
+            suite.b64u(),
+            suite.compress(),
+            &packet,
+        )
+        .is_ok()
+        {
+            return Ok((packet, remaining.len()));
+        }
     }
     let max_more = largest_frag(suite, |frag| {
         PacketPlain::TxFragMore(PacketTxFragMore {
@@ -537,17 +547,30 @@ pub(crate) fn next_fragment(
     if max_more == 0 {
         return Err(EngineError::BodyTooLarge);
     }
-    let take = remaining.len().min(max_more);
-    Ok((
-        PacketPlain::TxFragMore(PacketTxFragMore {
+    let mut take = remaining.len().min(max_more);
+    loop {
+        if take == 0 {
+            return Err(EngineError::BodyTooLarge);
+        }
+        let packet = PacketPlain::TxFragMore(PacketTxFragMore {
             actor_id: actor_id.to_vec(),
             packet_seq,
             tx_id,
             frag_i,
             frag: remaining[..take].to_vec(),
-        }),
-        take,
-    ))
+        });
+        if packed_packet(
+            suite.canonical_json(),
+            suite.b64u(),
+            suite.compress(),
+            &packet,
+        )
+        .is_ok()
+        {
+            return Ok((packet, take));
+        }
+        take -= 1;
+    }
 }
 
 /// Split a packed durable body into the packets that will carry it.

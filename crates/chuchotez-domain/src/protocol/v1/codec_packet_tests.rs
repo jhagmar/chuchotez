@@ -254,7 +254,7 @@ fn packet_roundtrips() {
     on_obj(&mut bad_cid, short_cid);
     assert!(packet_from_json(&Hex, &bad_cid).is_err());
     let small = packed_packet(&DetJson, &Hex, &IdentityCompress, &packets[11]).expect("pack");
-    assert!(small.len() <= PACKET_PAD_LEN);
+    assert!(small.len() < PACKET_PAD_LEN);
     let padded = pad(&small, PACKET_PAD_LEN).expect("pad");
     assert_eq!(unpad(&padded), small.as_slice());
     let huge = PacketPlain::TxFragMore(PacketTxFragMore {

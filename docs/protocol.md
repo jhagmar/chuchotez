@@ -136,8 +136,8 @@ A 32-byte fingerprint of `bytes`. Same input always gives the same output.
 pad(bytes, n) → n bytes | refuse
 ```
 
-`bytes` with trailing `0x00` to length `n`. Refuses when `bytes` is longer
-than `n`.
+`bytes` followed by `0x01` and trailing `0x00` to length `n`. Refuses when
+`bytes` is not shorter than `n`.
 
 ```
 text(bytes) → string

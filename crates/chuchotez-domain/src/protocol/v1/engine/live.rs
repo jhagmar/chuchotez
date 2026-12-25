@@ -205,6 +205,7 @@ impl Engine {
         if let Some(owed) = self.mint_if_owed(state, rng, cid, secret)? {
             let owed_payload = state.body(&owed).expect("owed").payload.clone();
             self.post_live(state, rng, cid, secret, owed, &owed_payload)?;
+            chain = self.sending_chain(state, cid, secret, &route)?;
         }
         let body = state.body(&tx_id).expect("tx").clone();
         let mut packed = super::super::chain::packed_tx(&self.suite, &body);
@@ -639,14 +640,30 @@ impl Engine {
                     }
                     cursor = step(self.suite.hmac(), &cursor);
                 }
-            } else if let Ok(opened) = open_at(&self.suite, &start, None, &[], now.as_u64(), body) {
-                state
-                    .established_mut(cid)
-                    .expect("row")
-                    .recv
-                    .insert(actor, opened.chain);
-                let persist = self.on_established(state, rng, cid, now, &opened.packet, true)?;
-                return Ok(Some(persist));
+            } else {
+                let mut cached = state
+                    .established(cid)
+                    .and_then(|chains| chains.skipped_mks.get(&actor).cloned())
+                    .unwrap_or_default();
+                cached.retain(|e| e.expires_at > now);
+                if let Ok(opened) = open_at(&self.suite, &start, None, &cached, now.as_u64(), body)
+                {
+                    cached.extend(opened.skipped.clone());
+                    cached.retain(|e| e.expires_at > now);
+                    if let Some(chains) = state.established_mut(cid) {
+                        if cached.is_empty() {
+                            chains.skipped_mks.remove(&actor);
+                        } else {
+                            chains.skipped_mks.insert(actor.clone(), cached);
+                        }
+                        if !opened.from_cache {
+                            chains.recv.insert(actor, opened.chain);
+                        }
+                    }
+                    let persist =
+                        self.on_established(state, rng, cid, now, &opened.packet, true)?;
+                    return Ok(Some(persist));
+                }
             }
         }
         Ok(None)

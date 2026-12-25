@@ -1544,7 +1544,7 @@ pub(crate) fn packed_packet(
     packet: &PacketPlain,
 ) -> Result<Vec<u8>, EngineError> {
     let packed = compress.compress(&json.encode(&packet_to_json(b64u, packet)));
-    (packed.len() <= PACKET_PAD_LEN)
+    (packed.len() < PACKET_PAD_LEN)
         .then_some(packed)
         .ok_or(EngineError::BodyTooLarge)
 }
