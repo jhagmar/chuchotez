@@ -58,7 +58,8 @@ agreed shareds. At most 8 unused advertised secret keys are kept.
 keys. A set-XOR mismatch binary-searches `tx_id`s until one
 id, then want/have, and retransmits the missing tx. While live, heal uses
 Ephemeral; after 3 ticked seconds without an answer it continues on
-Persistent. Established DM and Sync sends with a nonempty ephemerals list
+Persistent. Live delivery requires an established DM, group, or Sync row.
+Established DM and Sync sends with a nonempty ephemerals list
 enqueue on Ephemeral first. A matching ephemeral `PacketXorAck` omits
 Persistent; `tick` after 3 seconds enqueues it. `TxAdvertise`, `TxWrap`, and
 `TxAck` stay Persistent. Empty ephemerals and Group sends are Persistent

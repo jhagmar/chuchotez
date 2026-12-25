@@ -380,8 +380,10 @@ impl Engine {
         self.require_ids(&state, ids)?;
         let secret = self.conv_secret(&state, &ids.conversation_id)?;
         let mut ok = self.mutate_on(state, &secret, ids.conversation_id, vec![payload.clone()])?;
-        #[rustfmt::skip]
-        self.deliver_live(&mut ok.state, rng, ids.conversation_id, &secret, std::slice::from_ref(&payload))?;
+        if ok.state.established_secret(ids.conversation_id).is_some() {
+            #[rustfmt::skip]
+            self.deliver_live(&mut ok.state, rng, ids.conversation_id, &secret, std::slice::from_ref(&payload))?;
+        }
         Ok(ok)
     }
 

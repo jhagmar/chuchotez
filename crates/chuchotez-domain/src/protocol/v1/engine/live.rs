@@ -107,7 +107,7 @@ impl Engine {
         payloads: &[TxPayload],
     ) -> Result<(), EngineError> {
         if state.established_secret(cid).is_none() {
-            return Ok(());
+            return Err(EngineError::WrongPhase);
         }
         for payload in payloads {
             let tx_id = self.tx_id(secret, payload);

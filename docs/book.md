@@ -104,7 +104,8 @@ enters the mix FIFO after a watermarked `ratchet_ack` of that `kem_ct`. Every
 secret keys are kept. `apply_folded` refuses a snapshot that carries more
 than 8 unused advertised keys.
 
-Established DM and Sync sends with a nonempty `ephemerals` list enqueue on
+Live delivery requires an established DM, group, or Sync row
+(`WrongPhase` on a handshake). Established DM and Sync sends with a nonempty `ephemerals` list enqueue on
 every EphemeralChannel first, sealed with `eph_mk`. A matching ephemeral
 `PacketXorAck` omits Persistent. `tick` three seconds later enqueues that
 512-byte body on every DurableChannel. `TxAdvertise`, `TxWrap`, and `TxAck`
