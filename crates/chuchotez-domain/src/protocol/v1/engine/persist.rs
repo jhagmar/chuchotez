@@ -9,7 +9,7 @@ use super::super::{
 use super::helpers::*;
 use super::query::*;
 use super::state::*;
-use super::{Engine, EngineState, FOLD_VERSION};
+use super::{Engine, EngineState, FOLD_VERSION, PERSIST_TAG};
 use std::collections::{BTreeMap, BTreeSet};
 impl Engine {
     /// Fold a snapshot of watermark txs. `WrongPhase` when a persist seq's tx
@@ -173,6 +173,9 @@ impl Engine {
         let nonce_bytes: [u8; AEAD_NONCE_LEN] = persist[..AEAD_NONCE_LEN]
             .try_into()
             .map_err(|_| EngineError::MalformedPersist)?;
+        if nonce_bytes[..4] != PERSIST_TAG {
+            return Err(EngineError::MalformedPersist);
+        }
         let ct = &persist[AEAD_NONCE_LEN..];
         let packed = self
             .suite

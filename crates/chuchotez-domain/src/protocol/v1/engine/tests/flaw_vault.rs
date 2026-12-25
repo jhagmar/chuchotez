@@ -123,7 +123,8 @@ fn duplicate_merge_advances_seq_and_seals_a_fresh_nonce() {
 fn apply_refuses_a_persist_nonce_that_is_not_ps01() {
     let (engine, rng, state) = unlock();
     let (created, _) = engine.create_user(state, &rng).expect("user");
-    let rec = created.persist()[0].clone();
+    let mut rec = created.persist()[0].clone();
+    rec[..4].copy_from_slice(b"FD01");
     assert_eq!(
         engine.apply(EngineState::new(), &rec).unwrap_err(),
         EngineError::MalformedPersist,
