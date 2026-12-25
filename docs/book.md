@@ -125,7 +125,8 @@ the established DM is the newest 1000 chat transactions after
 `(hlc, tx_id)` sort. Handshake, ratchet, name, photo, prefs, group, and
 engine payloads are omitted, as are txs with `expire_at` ≤ ticked now.
 Typing clears 6 ticked seconds after the signal. Reload has empty typing
-and presence. A durable DM send pings the peer `Wake` when that
+and presence. A folded snapshot restores the chat sender of each stored
+tx. A durable DM send pings the peer `Wake` when that
 subscription is set.
 
 `sendMedia` takes 1..=4 attachments on an established DM. Each attachment

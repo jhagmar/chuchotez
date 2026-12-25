@@ -780,6 +780,7 @@ fn fold_tree_phases_and_parse_errors() {
         vec![("recv_chains", Json::Number(1))],
         vec![("skipped_mks", Json::Number(1))],
         vec![("last_acks", Json::Number(1))],
+        vec![("chat_senders", Json::Number(1))],
         vec![(
             "skipped_mks",
             Json::Array(vec![Json::Object(vec![
@@ -963,6 +964,31 @@ fn fold_tree_phases_and_parse_errors() {
             ])]),
         )],
         vec![("last_acks", Json::Array(vec![Json::Number(1)]))],
+        vec![("chat_senders", Json::Array(vec![Json::Number(1)]))],
+        vec![(
+            "chat_senders",
+            Json::Array(vec![Json::Object(vec![
+                ("tx_id".into(), z2.clone()),
+                ("actor_id".into(), z2.clone()),
+                ("actor_role".into(), Json::Number(1)),
+            ])]),
+        )],
+        vec![(
+            "chat_senders",
+            Json::Array(vec![Json::Object(vec![
+                ("tx_id".into(), z2.clone()),
+                ("actor_id".into(), z2.clone()),
+                ("actor_role".into(), Json::String("nope".into())),
+            ])]),
+        )],
+        vec![(
+            "chat_senders",
+            Json::Array(vec![Json::Object(vec![("actor_id".into(), z2.clone())])]),
+        )],
+        vec![(
+            "chat_senders",
+            Json::Array(vec![Json::Object(vec![("tx_id".into(), z2.clone())])]),
+        )],
     ] {
         assert!(
             super::super::fold_tree::install_users(
