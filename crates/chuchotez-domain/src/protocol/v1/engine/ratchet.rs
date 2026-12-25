@@ -101,7 +101,7 @@ impl Engine {
         cid: ConversationId,
         secret: &Secret,
     ) -> Result<Option<Tag>, EngineError> {
-        if state.is_sync(cid) || state.established_secret(cid).is_none() {
+        if state.established_secret(cid).is_none() {
             return Ok(None);
         }
         let since = state.established(cid).map(|c| c.ratchet.since).unwrap_or(0);

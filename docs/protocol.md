@@ -945,8 +945,8 @@ durable payloads: `TxText`, `TxEdit`, `TxRemove`, `TxReaction`, `TxRead`,
 `TxPhoto`, `TxPrefs`, `TxGroupRoster`, `TxGroupWrap`, `TxGroupLeave`,
 `TxGroupKick`. Sync handshake payloads are `TxNotice`, `TxSyncInviterIntro`,
 `TxSyncInviteeIntro`, `TxConfirm`, `TxReject`, and `TxSyncDek`. Synchronization
-durable payloads are engine payloads and device `TxName`. Engine payloads are
-the `TxEngine*` sorts.
+durable payloads are engine payloads, device `TxName`, `TxAdvertise`,
+`TxWrap`, and `TxAck`. Engine payloads are the `TxEngine*` sorts.
 
 #### TxNotice
 
@@ -1372,7 +1372,8 @@ refuses a snapshot that carries more than 8 unused advertised `sk` values.
 Wrap only to an `encaps_pk` whose advertise tx is in the watermark. A `shared` enters the
 FIFO after a durable `ratchet_ack` of that `kem_ct` whose tx is in the
 watermark. When durable packets since the last advertise, wrap, or ack still
-owed reach 50, the Engine mints `TxAdvertise`, `TxWrap`, or `TxAck` as owed.
+owed reach 50 on an established DirectMessage, Group, or Synchronization
+row, the Engine mints `TxAdvertise`, `TxWrap`, or `TxAck` as owed.
 
 Ephemeral packets use
 `eph_mk = expand(C, "chuchotez/1/eph-mk" || be<64>u(epoch) || be<64>u(packet_seq))`

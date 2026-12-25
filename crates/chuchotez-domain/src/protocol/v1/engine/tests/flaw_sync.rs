@@ -153,10 +153,10 @@ fn established_sync() -> (
 #[test]
 fn sync_send_mints_ratchet_advertise_when_owed() {
     let (engine, rng, mut ada, _, ada_ids, _) = established_sync();
-    for _ in 0..50 {
+    for i in 0..51 {
         ada = engine
-            .send_presence(ada, &rng, ada_ids)
-            .expect("presence")
+            .set_device_name(ada, &rng, &format!("phone-{i}"))
+            .expect("name")
             .state;
     }
     let advertised = ada.bodies().iter().any(|b| {

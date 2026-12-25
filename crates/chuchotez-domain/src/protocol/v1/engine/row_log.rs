@@ -150,6 +150,7 @@ pub(super) enum EngineTx {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SyncTx {
     Engine(EngineTx),
+    Ratchet(RatchetTx),
     Name { name: DisplayName },
 }
 
@@ -469,6 +470,9 @@ impl SyncTx {
         if let Some(engine) = EngineTx::from_payload(payload.clone()) {
             return Some(Self::Engine(engine));
         }
+        if let Some(ratchet) = RatchetTx::from_payload(payload.clone()) {
+            return Some(Self::Ratchet(ratchet));
+        }
         match payload {
             TxPayload::Name { name } => Some(Self::Name { name }),
             _ => None,
@@ -478,6 +482,7 @@ impl SyncTx {
     pub(super) fn to_payload(&self) -> TxPayload {
         match self {
             Self::Engine(engine) => engine.to_payload(),
+            Self::Ratchet(ratchet) => ratchet.to_payload(),
             Self::Name { name } => TxPayload::Name { name: name.clone() },
         }
     }

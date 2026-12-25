@@ -51,8 +51,9 @@ Handshake catch-up lists incomplete bins from `list_from` (the TimeBin at
 chains, skip-ahead `mk`s, and last Persistent acks live on the conversation
 row. `PersistSeq`, `UnixSeconds`, `TimeBin`, `PacketSeq`, `PacketEpoch`,
 `FragIndex`, and `ActorId` are branded. When 50 durable packets have been
-sent since the last `TxAdvertise`, `TxWrap`, or `TxAck`, the next send mints
-the one still owed. Every 8th durable packet mixes when the FIFO holds 8
+sent since the last `TxAdvertise`, `TxWrap`, or `TxAck` on an established
+DM, group, or Sync row, the next send mints the one still owed. A Sync row
+stores those ratchet transactions. Every 8th durable packet mixes when the FIFO holds 8
 agreed shareds. A mix consumes that shared and drops it from the known
 wraps. At most 8 unused advertised secret keys are kept.
 `apply_folded` refuses a snapshot that carries more than 8 unused advertised
