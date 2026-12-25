@@ -400,5 +400,13 @@ mod tests {
             ok = format!("[{ok}]");
         }
         assert!(port.decode(ok.as_bytes()).is_ok());
+        let mut nested_obj = String::from("true");
+        for _ in 0..33 {
+            nested_obj = format!("{{\"a\":{nested_obj}}}");
+        }
+        assert_eq!(
+            port.decode(nested_obj.as_bytes()).unwrap_err(),
+            CanonicalJsonError::Invalid
+        );
     }
 }

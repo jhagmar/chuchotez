@@ -817,7 +817,7 @@ fn advertise_wrap_ack_and_mix() {
         suite_with_kem(Arc::new(ShortWrap)),
         engine.defaults().clone(),
     );
-    let wrapped = short
+    short
         .wrap_dek(
             EngineState::new(),
             &rng,

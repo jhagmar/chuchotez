@@ -722,13 +722,57 @@ mod tests {
         chain_to_json, eph_mk, fragment_body, join, mix, mk, next_fragment, open_at,
         open_skip_ahead, seal_packet, set_xor_for, step,
     };
-    use crate::protocol::v1::fixtures::{CounterRng, test_suite};
+    use crate::protocol::v1::fixtures::{
+        CounterRng, DetJson, EchoArgon, EchoKem, EchoSign, HexB64, IdentityCompress, XorAead,
+        XorHash, XorHmac, test_suite,
+    };
     use crate::protocol::v1::payload::{
         DurableBody, Hlc, PacketPlain, PacketTxFragLast, PacketXorAck, TxPayload,
     };
     use crate::protocol::v1::{Actor, PacketEpoch, PacketSeq, Secret, UnixSeconds};
-    use crate::protocol::v1::{ConversationId, EngineError, Json, Tag};
+    use crate::protocol::v1::{
+        Compress, CompressError, ConversationId, EngineError, Json, Suite, Tag,
+    };
     use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    /// Identity compress, except a packet whose JSON carries the hex of `0xff`
+    /// grows past the pad budget. Dummy `largest_frag` fill never contains that
+    /// byte until length 83, so last-fragment packing can fail while a shorter
+    /// more-fragment still fits.
+    struct FfBomb;
+
+    impl Compress for FfBomb {
+        fn compress(&self, src: &[u8]) -> Vec<u8> {
+            if src.windows(2).any(|w| w == b"ff") {
+                vec![0; PACKET_PAD_LEN]
+            } else {
+                src.to_vec()
+            }
+        }
+
+        fn decompress(
+            &self,
+            src: &[u8],
+            max_uncompressed: usize,
+        ) -> Result<Vec<u8>, CompressError> {
+            IdentityCompress.decompress(src, max_uncompressed)
+        }
+    }
+
+    fn suite_ff_bomb() -> Suite {
+        Suite::new(
+            Arc::new(XorHmac),
+            Arc::new(FfBomb),
+            Arc::new(HexB64),
+            Arc::new(XorAead),
+            Arc::new(DetJson),
+            Arc::new(EchoKem),
+            Arc::new(EchoSign),
+            Arc::new(XorHash),
+            Arc::new(EchoArgon),
+        )
+    }
 
     fn suite() -> crate::protocol::v1::Suite {
         test_suite()
@@ -1017,6 +1061,13 @@ mod tests {
         assert!(huge_actor.is_err());
         let rng = CounterRng::new();
         assert!(next_fragment(&s, b"hi", tx_id, xor, 0, MAX_FRAGS, &[]).is_err());
+        let last_fail = next_fragment(&s, &[0xFFu8; 120], tx_id, xor, 0, 0, &[]).expect("more");
+        assert!(matches!(last_fail.0, PacketPlain::TxFragMore(_)));
+        let actor = vec![0xAAu8; 155];
+        let shrunk = next_fragment(&s, &[0xFFu8; 24], tx_id, xor, 0, 0, &actor).expect("shrunk");
+        assert_eq!(shrunk.1, 1);
+        assert!(next_fragment(&s, &[0xFFu8; 24], tx_id, xor, 0, 0, &[0xAAu8; 156]).is_err());
+        let _ = next_fragment(&s, &[0xFFu8; 1], tx_id, xor, 0, 0, &[0xAAu8; 155]);
         let empty = fragment_body(&s, b"", tx_id, xor, 0, &[]).expect("empty");
         assert!(matches!(empty[0], PacketPlain::TxFragLast(_)));
         let mixed = mix(
@@ -1051,5 +1102,23 @@ mod tests {
         let opened0 = open_at(&s, &chain, Some(&mixed), &[], 10, &plain_body).expect("plain");
         assert_eq!(opened0.chain.packet_seq, PacketSeq::from_u64(1));
         assert_eq!(opened0.chain.epoch, PacketEpoch::from_u64(0));
+    }
+
+    #[test]
+    fn next_fragment_falls_back_when_the_last_packet_does_not_pack() {
+        let s = suite_ff_bomb();
+        assert_eq!(
+            s.compress().decompress(&[1, 2, 3], 8).expect("id"),
+            vec![1, 2, 3]
+        );
+        let tx_id = Tag::from_bytes([1; 32]);
+        let xor = Tag::from_bytes([2; 32]);
+        let shrunk = next_fragment(&s, &[0x00, 0xff], tx_id, xor, 0, 0, &[]).expect("more");
+        assert!(matches!(shrunk.0, PacketPlain::TxFragMore(_)));
+        assert_eq!(shrunk.1, 1);
+        assert_eq!(
+            next_fragment(&s, &[0xff], tx_id, xor, 0, 0, &[]).unwrap_err(),
+            EngineError::BodyTooLarge
+        );
     }
 }

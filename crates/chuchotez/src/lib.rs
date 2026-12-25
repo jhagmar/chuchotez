@@ -196,7 +196,7 @@ mod tests {
         let rows = engine
             .list_conversations(&ingested.state, user_id, identity_id)
             .expect("rows");
-        assert!(matches!(
+        let invite_received = matches!(
             rows[0].conversation,
             v1::Conversation::HandshakeDm(v1::Handshake::Invitee(
                 v1::HandshakeInvitee::InviteReceived {
@@ -204,7 +204,8 @@ mod tests {
                     ..
                 }
             ))
-        ));
+        );
+        assert!(invite_received);
     }
 
     fn ack_all(engine: &v1::Engine, mut state: v1::EngineState) -> v1::EngineState {
@@ -340,14 +341,14 @@ mod tests {
         for n in 0..400u32 {
             let sent = engine
                 .send_text(ada, &rng, ada_ids, &format!("m{n}"), None)
-                .unwrap_or_else(|e| panic!("send {n}: {e:?}"));
+                .expect("send");
             ada = sent.state;
             let writes: Vec<_> = engine.poll(&ada).expect("sp").write_durable;
             ada = ack_all(&engine, ada);
             for w in writes {
                 bob = engine
                     .ingest_packet(bob, &rng, w.channel, w.tag, &w.body)
-                    .unwrap_or_else(|e| panic!("chat packet {n} failed to open: {e:?}"))
+                    .expect("chat packet")
                     .state;
             }
         }

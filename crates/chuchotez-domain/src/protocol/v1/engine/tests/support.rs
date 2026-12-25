@@ -296,34 +296,3 @@ pub(super) fn seal_dm_packet(
     let channel = engine.defaults().persistents()[0].clone();
     (channel, tag, sealed)
 }
-
-pub(super) fn ingest_sealed_on_peer(
-    engine: &mut Engine,
-    rng: &CounterRng,
-    peer: EngineState,
-    body: &[u8],
-) -> Result<EngineState, crate::protocol::v1::EngineError> {
-    let poll = engine.poll(&peer).expect("poll");
-    let mut last = Err(crate::protocol::v1::EngineError::UnknownTag);
-    let mut locs: Vec<_> = poll
-        .listen_durable
-        .iter()
-        .chain(poll.list.iter())
-        .map(|l| (l.channel.clone(), l.tag))
-        .collect();
-    if locs.is_empty() {
-        for channel in engine.defaults().persistents() {
-            locs.push((
-                channel.clone(),
-                crate::protocol::v1::Tag::from_bytes([0; 32]),
-            ));
-        }
-    }
-    for (channel, tag) in locs {
-        match engine.ingest_packet(peer.clone(), rng, channel, tag, body) {
-            Ok(ok) => return Ok(ok.state),
-            Err(e) => last = Err(e),
-        }
-    }
-    last
-}

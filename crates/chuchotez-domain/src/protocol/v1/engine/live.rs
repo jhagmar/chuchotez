@@ -668,15 +668,14 @@ impl Engine {
                     }
                     cached.extend(opened.skipped.clone());
                     cached.retain(|e| e.expires_at > now);
-                    if let Some(chains) = state.established_mut(cid) {
-                        if cached.is_empty() {
-                            chains.skipped_mks.remove(&actor);
-                        } else {
-                            chains.skipped_mks.insert(actor.clone(), cached);
-                        }
-                        if !opened.from_cache {
-                            chains.recv.insert(actor, opened.chain);
-                        }
+                    let chains = state.established_mut(cid).expect("row");
+                    if cached.is_empty() {
+                        chains.skipped_mks.remove(&actor);
+                    } else {
+                        chains.skipped_mks.insert(actor.clone(), cached);
+                    }
+                    if !opened.from_cache {
+                        chains.recv.insert(actor, opened.chain);
                     }
                     let persist =
                         self.on_established(state, rng, cid, now, &opened.packet, true)?;

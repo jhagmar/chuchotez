@@ -149,7 +149,7 @@ fn fold_restores_group_offer_rejected() {
 
 #[test]
 fn apply_folded_refuses_more_than_eight_unused_advertise_keys() {
-    let mut pair = established_pair();
+    let pair = established_pair();
     let mut state = pair.ada.clone();
     state.persist_log.clear();
     if let Some(chains) = state.established_mut(pair.ada_ids.conversation_id) {
@@ -170,7 +170,7 @@ fn apply_folded_refuses_more_than_eight_unused_advertise_keys() {
 
 #[test]
 fn deliver_live_wrong_phase_on_handshake_row() {
-    let mut pair = established_pair();
+    let pair = established_pair();
     let (invited, cid) = pair
         .engine
         .create_invite(

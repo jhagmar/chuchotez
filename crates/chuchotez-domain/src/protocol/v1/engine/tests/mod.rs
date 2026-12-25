@@ -3,6 +3,7 @@
 mod a_row_rejects_another_phases_transaction;
 mod actor_sort_and_watermark_edges;
 mod advertise_wrap_ack_and_mix;
+mod coverage_edges;
 mod flaw_fold;
 mod flaw_group;
 mod flaw_heal;

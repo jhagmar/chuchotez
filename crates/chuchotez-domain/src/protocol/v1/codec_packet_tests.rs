@@ -38,6 +38,14 @@ impl Base64Url for Hex {
 }
 
 #[test]
+fn hex_decode_rejects_odd_and_non_hex() {
+    assert!(Hex.decode("abc").is_err());
+    assert!(Hex.decode("g0").is_err());
+    assert!(Hex.decode("0g").is_err());
+    assert_eq!(Hex.decode("0a").expect("hex"), vec![0x0a]);
+}
+
+#[test]
 fn packet_roundtrips() {
     let actor = vec![7u8; 32];
     let tag = Tag::from_bytes([3; 32]);

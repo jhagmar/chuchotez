@@ -417,7 +417,7 @@ impl Engine {
     }
 
     /// The ephemeral answer did not arrive in time, so post the durable copies that were sealed for this search.
-    fn commit_ready(&self, state: &mut EngineState, cid: ConversationId) {
+    pub(super) fn commit_ready(&self, state: &mut EngineState, cid: ConversationId) {
         let chains = state.chains(cid).expect("heal row");
         let ready = chains.heal.ready.clone();
         let sealed_to = chains.heal.sealed_to.clone();
@@ -448,7 +448,7 @@ impl Engine {
     }
 
     /// Send the transactions the search decided the other side is missing.
-    fn retransmit(
+    pub(super) fn retransmit(
         &self,
         state: &mut EngineState,
         rng: &dyn Rng,

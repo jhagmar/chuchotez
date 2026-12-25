@@ -1,6 +1,6 @@
 use super::support::{established_pair, seal_dm_packet};
 use crate::protocol::v1::payload::{DurableBody, Hlc, TxPayload, TxText};
-use crate::protocol::v1::{ConversationId, EngineError, Tag};
+use crate::protocol::v1::{ConversationId, Tag};
 
 fn text_body(cid: ConversationId, text: &str) -> DurableBody {
     DurableBody {

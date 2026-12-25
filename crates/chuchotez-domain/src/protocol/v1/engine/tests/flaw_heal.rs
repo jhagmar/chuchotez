@@ -4,7 +4,7 @@ use crate::protocol::v1::payload::{PacketHealWant, PacketPlain};
 
 #[test]
 fn heal_want_on_an_established_dm_does_not_panic() {
-    let mut pair = established_pair();
+    let pair = established_pair();
     let plain = PacketPlain::HealWant(PacketHealWant {
         actor_id: Vec::new(),
         packet_seq: 0,

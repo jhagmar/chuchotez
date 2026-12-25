@@ -83,7 +83,7 @@ fn group_accept_promotes_the_sender_who_accepted() {
         .engine
         .set_display_name(carol_id.state, &owner.rng, carol_uid, carol_iid, "Cyd")
         .expect("cn");
-    let (received, carol_local) = owner
+    let (received, _carol_local) = owner
         .engine
         .receive_ticket(carol_named.state, &owner.rng, carol_uid, carol_iid, &ticket)
         .expect("recv");

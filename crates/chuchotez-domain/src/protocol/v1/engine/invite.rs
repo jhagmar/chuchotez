@@ -5,12 +5,11 @@ use super::super::payload::{
     DurableBody, Hlc, TICKET_MAX_UNCOMPRESSED, Ticket, TxNotice, TxPayload, time_bin,
 };
 use super::super::{
-    ConversationId, DeviceId, DisplayName, DurableChannel, EngineError, IdentityId, KemSeed,
-    Policy, Secret, SignSeed, UnixSeconds, UserId,
+    ConversationId, DisplayName, DurableChannel, EngineError, IdentityId, KemSeed, Policy, Secret,
+    UnixSeconds, UserId,
 };
 use super::party::{InviteePhase, InviterPhase};
 use super::query::*;
-use super::state::DeviceKeys;
 use super::{Engine, EngineState};
 use crate::protocol::Rng;
 impl Engine {
@@ -226,27 +225,6 @@ impl Engine {
             .map_err(|_| EngineError::ChannelBounds)?;
         let conversation_id = ConversationId::from(rng.random32());
         let secret = Secret::from(rng.random32());
-        let device_id = state
-            .device
-            .keys
-            .as_ref()
-            .map(|k| k.id)
-            .unwrap_or_else(|| DeviceId::from(rng.random32()));
-        if state.device.keys.is_none() {
-            state.device.keys = Some(DeviceKeys {
-                id: device_id,
-                enc: self
-                    .suite
-                    .kem()
-                    .generate(policy, &KemSeed::from_pair(rng.random32(), rng.random32()))
-                    .map_err(|_| EngineError::MalformedPayload)?,
-                sign: self
-                    .suite
-                    .sign()
-                    .generate(policy, &SignSeed::from_pair(rng.random32(), rng.random32()))
-                    .map_err(|_| EngineError::MalformedPayload)?,
-            });
-        }
         let intake = self
             .suite
             .kem()

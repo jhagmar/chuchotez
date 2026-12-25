@@ -171,9 +171,12 @@ impl Engine {
         let Some(wrap_tx) = next_shared_tx(state, cid, from_us, epoch) else {
             return;
         };
-        if let Some(chains) = state.established_mut(cid) {
-            chains.ratchet.known.retain(|row| row.wrap_tx != wrap_tx);
-        }
+        state
+            .established_mut(cid)
+            .expect("row")
+            .ratchet
+            .known
+            .retain(|row| row.wrap_tx != wrap_tx);
     }
 
     pub(super) fn note_sent_packet(&self, state: &mut EngineState, cid: ConversationId) {
