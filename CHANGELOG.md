@@ -68,7 +68,9 @@ seconds. A folded snapshot restores the chat sender of each stored tx. A durable
 attachment under `media_key`, and `open_media` checks `hash`. `create_group`
 takes 1..=31 established DMs. `accept_group` posts `TxGroupAccept`, and the
 owner posts `TxGroupRoster` and `TxGroupWrap`. A roster that omits the local
-signing key stores `Kicked`. Leave and delete store `Left`. A durable group
+signing key stores `Kicked`. `reject_group` stores `OfferRejected`. Leave
+and delete store `Left`. A folded snapshot restores that failed reason. A
+durable group
 tx pings every member whose latest `TxPrefs.wake` is set.
 `create_sync_invite` keeps at most 4 peers besides this device. Confirm
 seals the DEK to the invitee encryption key and posts that body in

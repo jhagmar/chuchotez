@@ -1013,8 +1013,17 @@ pub(super) fn parse_group(
             .map(|(_, v)| v)
             .ok_or(EngineError::MalformedPersist)
     };
-    if m.iter().any(|(k, _)| k == "failed") {
-        return Ok(GroupPhase::Failed(super::query::GroupEnd::Left));
+    if let Some(failed) = m.iter().find(|(k, _)| k == "failed").map(|(_, v)| v) {
+        let Json::String(reason) = failed else {
+            return Err(EngineError::MalformedPersist);
+        };
+        let end = match reason.as_str() {
+            "OfferRejected" => super::query::GroupEnd::OfferRejected,
+            "Kicked" => super::query::GroupEnd::Kicked,
+            "Left" => super::query::GroupEnd::Left,
+            _ => return Err(EngineError::MalformedPersist),
+        };
+        return Ok(GroupPhase::Failed(end));
     }
     let secret = Secret::from_bytes(decode32(b64u, field("secret")?)?);
     let name = match field("name")? {
@@ -1240,7 +1249,23 @@ mod tests {
                 b64,
                 &Json::Object(vec![("failed".into(), Json::Bool(true))])
             )
-            .is_ok()
+            .is_err()
+        );
+        for reason in ["OfferRejected", "Kicked", "Left"] {
+            assert!(
+                parse_group(
+                    b64,
+                    &Json::Object(vec![("failed".into(), Json::String(reason.into()))])
+                )
+                .is_ok()
+            );
+        }
+        assert!(
+            parse_group(
+                b64,
+                &Json::Object(vec![("failed".into(), Json::String("nope".into()))])
+            )
+            .is_err()
         );
         assert!(
             parse_group(

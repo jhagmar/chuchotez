@@ -143,8 +143,8 @@ carries `nonce || seal(media_key, media_bytes)` until `write_blob_ack`.
 `accept_group` posts `TxGroupAccept`; the owner posts `TxGroupRoster` and one
 `TxGroupWrap` per other member. A roster that omits the local signing key
 stores `Kicked`. `reject_group` stores `OfferRejected`. Leave and delete post
-`TxGroupLeave` and store `Left`. Name, photo, and `disappear_after` are
-owner-only. A durable group transaction pings every member whose latest
+`TxGroupLeave` and store `Left`. A folded snapshot restores that failed
+reason. Name, photo, and `disappear_after` are owner-only. A durable group transaction pings every member whose latest
 `TxPrefs.wake` is set. A folded snapshot restores a group's members,
 channels, and photo, along with the secret, name, owner, and epoch. An
 offer row keeps that photo across reload.
