@@ -34,4 +34,4 @@ chuchotez_ci-target` (or `docker compose down -v`) rebuilds that cache.
 Codecov upload stays on GitHub.
 
 `ci/Dockerfile` pins Ubuntu 24.04, Rust 1.98.0, cargo-llvm-cov, cargo-deny,
-reuse, and CodeQL bundle 2.27.0.
+reuse, and CodeQL bundle 2.27.7.

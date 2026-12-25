@@ -2,16 +2,16 @@
 # run; this file only pins the runner.
 #
 # Ubuntu 24.04 matches ubuntu-latest. Rust 1.98.0 matches rust-toolchain.toml
-# and .github/workflows/ci.yml. CodeQL bundle 2.27.0 matches
-# github/codeql-action v4.38.0. reuse 6.2.0 matches fsfe/reuse-action v6
+# and .github/workflows/ci.yml. CodeQL bundle 2.27.7 matches
+# github/codeql-action v4.39.7. reuse 6.3.0 matches fsfe/reuse-action v6
 # (image fsfe/reuse:6).
 
 FROM ubuntu:24.04 AS ci
 
 ARG RUST_VERSION=1.98.0
-ARG CARGO_LLVM_COV=0.9.1
-ARG CARGO_DENY=0.20.2
-ARG REUSE=6.2.0
+ARG CARGO_LLVM_COV=0.9.4
+ARG CARGO_DENY=0.22.3
+ARG REUSE=6.3.0
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV RUSTUP_HOME=/opt/rustup
@@ -53,7 +53,7 @@ CMD ["/src/ci/ci.sh"]
 
 FROM ci AS codeql
 
-ARG CODEQL_BUNDLE=2.27.0
+ARG CODEQL_BUNDLE=2.27.7
 
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \
