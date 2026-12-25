@@ -1532,17 +1532,20 @@ Length is 512.
 
 **Ticket host string.** `text(packed(Ticket))`.
 
-**Persist tx record.** The host appends raw bytes. `key` is the unlocked DEK.
+**Persist tx record.** The host appends raw bytes. `sealer_id` is this
+device's `DeviceId`. `persist_key` is `expand(DEK, "chuchotez/1/persist" ||
+sealer_id)`.
 
 ```
-seq     integer    0 ≤ seq < 2^64 − 1
-nonce   byte[12]   be<32>u(1) || be<64>u(seq)
-record  = nonce || lock(key, nonce, DurableBody)
+seq        integer    0 ≤ seq < 2^64 − 1
+sealer_id  byte[32]
+nonce      byte[12]   "PS01" || be<64>u(seq)
+record     = sealer_id || nonce || lock(persist_key, nonce, DurableBody)
 ```
 
-`1` in the high four bytes is persist format version. `seq` is unique for that
-DEK. Fold includes only watermark txs. The command log holds durable txs not
-in the watermark plus persist seqs of engine txs still unfolder.
+`seq` is unique for that sealer. Fold includes only watermark txs. The
+command log holds durable txs not in the watermark plus persist seqs of
+engine txs still unfolder.
 
 ---
 
@@ -1550,8 +1553,9 @@ in the watermark plus persist seqs of engine txs still unfolder.
 
 The library is bound to `Defaults`. Named operations mint transactions with
 host `Rng` when they need entropy. `ingestPacket` / merge of a complete
-`DurableBody` is deterministic. Mutators return persist records (`nonce ||
-lock` with the unlocked DEK) for new durable txs in merge order, plus
+`DurableBody` is deterministic. Mutators return persist records
+(`sealer_id || nonce || lock` with `persist_key`) for new durable txs in
+merge order, plus
 `poll.write_durable` and `poll.write_ephemeral` packets on the minting
 device, plus `poll.blob_put` when `sendMedia` minted pointers. Reload is `applyFolded` of the folded snapshot, then `apply` of each
 log record. `tick` is the clock. `poll` is the `DurableChannel` / `EphemeralChannel` / blob and Tag query for
@@ -1683,7 +1687,7 @@ type ReceiveTicketOk = MutateOk & { conversationId: ConversationId }
 type CreateGroupOk = MutateOk & { conversationId: ConversationId }
 type CreateSyncOk = MutateOk & { conversationId: ConversationId }
 type FoldOk = MutateOk & { snapshot: PersistBytes; seq: number }
-type WrapDekOk = { header: Uint8Array }
+type WrapDekOk = { header: Uint8Array; state: EngineState }
 
 type DurableLocator = { channel: DurableChannel; tag: Tag }
 type EphemeralLocator = { channel: EphemeralChannel; tag: Tag }
@@ -1863,7 +1867,7 @@ declare class Engine {
   constructor(defaults: Defaults)
   unlock(header: Uint8Array, secret: UnlockSecret): Result<void>
   lock(): void
-  wrapDek(secret: UnlockSecret): Result<WrapDekOk>
+  wrapDek(state: EngineState, policy: Policy, secret: UnlockSecret): Result<WrapDekOk>
   fold(state: EngineState): Result<FoldOk>
   getDefaults(state: EngineState): Result<Defaults>
   setDefaults(state: EngineState, defaults: Defaults): Result<MutateOk>
@@ -2118,8 +2122,10 @@ unless EngineState has no users. Until an engine `TxEngineCreateUser` tx is merg
 and `identityId` of 32 zero bytes. `setDeviceName` is required after
 `TicketReceived` before intro mint. `fold` is `WrongPhase` when `seq` includes
 a persist record whose tx is outside the watermark. Fold MAY drop txs with
-`expire_at` ≤ ticked now from the snapshot. `wrapDek` returns a
-`VaultHeader` wrapping the held DEK. `setConversationPrefs` on a Group:
+`expire_at` ≤ ticked now from the snapshot. `wrapDek` takes `EngineState`,
+`Policy`, and an unlock secret, mints this device's keys for that `Policy`,
+and returns a `VaultHeader` wrapping the held DEK with the updated state.
+`setConversationPrefs` on a Group:
 receipts, typing, online, and wake are this member’s `TxPrefs`;
 `disappear_after` is owner-only group-wide; `notification_privacy` is
 local-only. `setGroupName` / `setGroupPhoto` are owner-only. `deleteIdentity`
@@ -2276,13 +2282,14 @@ snapshot sealed with the DEK; the host stores those bytes as the folded file
 and drops log records whose txs are in the watermark. Folded file:
 
 ```
-fold_nonce   byte[12]   be<32>u(1) || be<64>u(seq)
-snapshot     = fold_nonce || seal(dek, fold_nonce, folded_bytes)
+sealer_id    byte[32]
+fold_nonce   byte[12]   "FD01" || be<64>u(seq)
+fold_key     = expand(dek, "chuchotez/1/fold" || sealer_id)
+snapshot     = sealer_id || fold_nonce || seal(fold_key, fold_nonce, folded_bytes)
 ```
 
 `folded_bytes` is the Engine snapshot of watermark txs through `seq`. Fold MAY
-omit txs with `expire_at` ≤ ticked now. `1` in
-the high four bytes is folded-snapshot format version. Reload is `unlock`,
+omit txs with `expire_at` ≤ ticked now. Reload is `unlock`,
 `applyFolded` of the snapshot, then `apply` of remaining log records.
 
 The inviter wraps DEK to the invitee device `encryption_pk` (from the invitee

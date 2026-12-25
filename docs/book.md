@@ -73,8 +73,8 @@ RFC 8785, SHA-256, Argon2id, the Intake KEM (generate, wrap, unwrap), and Sign
 at `create_sync_invite`. Chuchotez stores no suite of its own.
 
 **EngineState** is a CRDT of durable transactions keyed by `tx_id`. Named
-mutators mint payloads, persist `nonce || lock(DEK, DurableBody)` with empty
-AAD (persist version 1 in the nonce high four bytes), and return `MutateOk`
+mutators mint payloads, persist `sealer_id || nonce || lock(persist_key, DurableBody)`
+with empty AAD (persist nonce tag `PS01`), and return `MutateOk`
 (`state`, persist records, Wake pings). Methods that mint an id also return
 that id. `tick` is the clock; a first successful `tick` is required before
 `poll` and mints. `tick` with `now` less than the last ticked now is

@@ -224,10 +224,9 @@ fn linked_devices_do_not_reuse_a_persist_nonce() {
     let (bob_user, _) = engine.create_user(bob_ready, &rng).expect("bob user");
     let a = &ada_user.persist()[0];
     let b = &bob_user.persist()[0];
-    let an = if a.len() > 44 { &a[32..44] } else { &a[..12] };
-    let bn = if b.len() > 44 { &b[32..44] } else { &b[..12] };
     assert_ne!(
-        an, bn,
-        "linked devices seal persist records under distinct nonces"
+        &a[..32],
+        &b[..32],
+        "linked devices seal persist records under distinct sealer ids"
     );
 }

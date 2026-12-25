@@ -256,12 +256,42 @@ impl Engine {
         )
     }
 
+    pub(super) fn sealer_id(state: &EngineState) -> Result<super::super::DeviceId, EngineError> {
+        state
+            .device
+            .keys
+            .as_ref()
+            .map(|keys| keys.id)
+            .ok_or(EngineError::MalformedPersist)
+    }
+
+    pub(super) fn vault_key(
+        &self,
+        label: &[u8],
+        sealer: super::super::DeviceId,
+    ) -> Result<AeadKey, EngineError> {
+        let dek = self.require_dek()?;
+        let mut info = Vec::with_capacity(label.len() + 32);
+        info.extend_from_slice(label);
+        info.extend_from_slice(sealer.as_bytes());
+        Ok(AeadKey::from_bytes(
+            expand(
+                self.suite.hmac(),
+                &HmacSha256Key::from_bytes(*dek.as_bytes()),
+                &info,
+            )
+            .into_bytes(),
+        ))
+    }
+
     pub(super) fn persist_record(
         &self,
+        state: &EngineState,
         seq: PersistSeq,
         body: &DurableBody,
     ) -> Result<Vec<u8>, EngineError> {
-        let dek = self.require_dek()?;
+        let sealer = Self::sealer_id(state)?;
+        let key = self.vault_key(b"chuchotez/1/persist", sealer)?;
         if seq.as_u64() == u64::MAX {
             return Err(EngineError::MalformedPersist);
         }
@@ -276,8 +306,9 @@ impl Engine {
         nonce_bytes[..4].copy_from_slice(&PERSIST_TAG);
         nonce_bytes[4..].copy_from_slice(&seq.as_u64().to_be_bytes());
         let nonce = AeadNonce::from_bytes(nonce_bytes);
-        let ct = self.suite.aead().seal(dek, &nonce, b"", &packed);
-        let mut out = Vec::with_capacity(AEAD_NONCE_LEN + ct.len());
+        let ct = self.suite.aead().seal(&key, &nonce, b"", &packed);
+        let mut out = Vec::with_capacity(32 + AEAD_NONCE_LEN + ct.len());
+        out.extend_from_slice(sealer.as_bytes());
         out.extend_from_slice(&nonce_bytes);
         out.extend_from_slice(&ct);
         Ok(out)
@@ -421,12 +452,12 @@ impl Engine {
         };
         if let Some(existing) = state.body(&tx_id) {
             if existing.payload == body.payload {
-                let persist = self.persist_record(state.next_seq, &existing)?;
+                let persist = self.persist_record(state, state.next_seq, &existing)?;
                 return Ok((tx_id, existing.clone(), persist));
             }
             return Err(EngineError::Equivocation);
         }
-        let persist = self.persist_record(state.next_seq, &body)?;
+        let persist = self.persist_record(state, state.next_seq, &body)?;
         let seq = state.next_seq;
         state.persist_log.insert(seq, tx_id);
         state.next_seq = state.next_seq.saturating_add(1);
@@ -442,6 +473,10 @@ impl Engine {
         payloads: Vec<TxPayload>,
     ) -> Result<MutateOk, EngineError> {
         let conversation_id = self.engine_conversation_id()?;
+        let mut state = state;
+        if let Some(rng) = rng {
+            self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        }
         let mut ok = self.mutate_on(state, conv_secret, conversation_id, payloads.clone())?;
         if let Some(rng) = rng {
             self.fan_engine_to_sync(&mut ok.state, rng, &payloads)?;

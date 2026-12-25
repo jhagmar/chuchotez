@@ -6,14 +6,15 @@ Published versions of this repository.
 
 `v1::Engine` is bound to `Defaults`. Policy is per identity. `EngineState` is
 a CRDT of durable transactions keyed by `tx_id`. Mutators return persist
-records `nonce || lock(DEK, DurableBody)` with empty AAD. `wrap_dek` /
-`unlock` / `lock` hold the DEK under Argon2id or a PRF wrap. `tick` is
+records `sealer_id || nonce || lock(persist_key, DurableBody)` with empty
+AAD. `wrap_dek` / `unlock` / `lock` hold the DEK under Argon2id or a PRF
+wrap. `tick` is
 required before `poll` and mints. Ticket host strings are
 `text(packed(Ticket))`. Query `Conversation` / `Handshake` are enums
 (`HandshakeInviter`, `HandshakeInvitee`, `FailedReason`, `GroupQuery`);
 an established direct message and an established synchronization are their
 own `Conversation` arms. `ConversationListRow` carries
-`Conversation`. The stored row is that phase. Fold version 1 writes users,
+`Conversation`. The stored row is that phase. Fold nonce tag `FD01` writes users,
 identities, and those conversations, with Sync on the device. `std_suite` adds SHA-256 (`LibcruxSha256`) and
 Argon2id (`RustcryptoArgon2id`). Kem wrap/unwrap and Sign sign/verify ship
 for Classic, PostQuantum, and Hybrid. `ADDRESS_MAX_LEN` is 256. Persistent

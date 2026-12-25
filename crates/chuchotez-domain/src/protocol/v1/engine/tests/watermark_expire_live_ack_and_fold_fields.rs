@@ -212,7 +212,10 @@ fn watermark_expire_live_ack_and_fold_fields() {
         .expect("tx");
     engine.fold(media).expect("fmedia");
     fn seal_fold(engine: &Engine, json: Json, seq: u64) -> Vec<u8> {
-        let dek = engine.dek.as_ref().expect("dek");
+        let sealer = crate::protocol::v1::DeviceId::from_bytes([0; 32]);
+        let key = engine
+            .vault_key(b"chuchotez/1/fold", sealer)
+            .expect("fold key");
         let canonical = engine.suite.canonical_json().encode(&json);
         let packed = engine.suite.compress().compress(&canonical);
         let mut nonce_bytes = [0u8; AEAD_NONCE_LEN];
@@ -221,8 +224,9 @@ fn watermark_expire_live_ack_and_fold_fields() {
         let ct = engine
             .suite
             .aead()
-            .seal(dek, &AeadNonce::from_bytes(nonce_bytes), b"", &packed);
-        let mut snapshot = Vec::with_capacity(AEAD_NONCE_LEN + ct.len());
+            .seal(&key, &AeadNonce::from_bytes(nonce_bytes), b"", &packed);
+        let mut snapshot = Vec::with_capacity(32 + AEAD_NONCE_LEN + ct.len());
+        snapshot.extend_from_slice(sealer.as_bytes());
         snapshot.extend_from_slice(&nonce_bytes);
         snapshot.extend_from_slice(&ct);
         snapshot

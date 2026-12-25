@@ -22,7 +22,7 @@ fn persist_nonce_starts_with_ps01() {
     let (engine, rng, state) = unlock();
     let (created, _) = engine.create_user(state, &rng).expect("user");
     let rec = &created.persist()[0];
-    assert_eq!(&rec[..4], b"PS01");
+    assert_eq!(&rec[32..36], b"PS01");
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn fold_nonce_starts_with_fd01() {
     let (engine, rng, state) = unlock();
     let (created, _) = engine.create_user(state, &rng).expect("user");
     let folded = engine.fold(created.state).expect("fold");
-    assert_eq!(&folded.snapshot[..4], b"FD01");
+    assert_eq!(&folded.snapshot[32..36], b"FD01");
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn apply_refuses_a_persist_nonce_that_is_not_ps01() {
     let (engine, rng, state) = unlock();
     let (created, _) = engine.create_user(state, &rng).expect("user");
     let mut rec = created.persist()[0].clone();
-    rec[..4].copy_from_slice(b"FD01");
+    rec[32..36].copy_from_slice(b"FD01");
     assert_eq!(
         engine.apply(EngineState::new(), &rec).unwrap_err(),
         EngineError::MalformedPersist,
@@ -140,7 +140,7 @@ fn apply_refuses_legacy_version_one_nonce() {
     let (engine, rng, state) = unlock();
     let (created, _) = engine.create_user(state, &rng).expect("user");
     let mut rec = created.persist()[0].clone();
-    rec[..4].copy_from_slice(&1u32.to_be_bytes());
+    rec[32..36].copy_from_slice(&1u32.to_be_bytes());
     assert_eq!(
         engine.apply(EngineState::new(), &rec).unwrap_err(),
         EngineError::MalformedPersist

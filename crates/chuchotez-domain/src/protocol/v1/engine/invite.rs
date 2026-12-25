@@ -26,6 +26,7 @@ impl Engine {
         persistents: Option<Vec<DurableChannel>>,
     ) -> Result<(MutateOk, ConversationId), EngineError> {
         let now = Self::require_tick(&state)?;
+        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let expires = UnixSeconds::from_u64(expires);
         if expires <= now {
             return Err(EngineError::ExpiresNotAfterNow);
@@ -67,7 +68,7 @@ impl Engine {
             },
             payload,
         };
-        let persist = self.persist_record(state.next_seq, &body)?;
+        let persist = self.persist_record(&state, state.next_seq, &body)?;
         state.next_seq = state.next_seq.saturating_add(1);
         state.put_dm_inviter(
             user_id,
@@ -143,6 +144,7 @@ impl Engine {
         ticket_host_string: &str,
     ) -> Result<(MutateOk, ConversationId), EngineError> {
         let now = Self::require_tick(&state)?;
+        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let ticket = self.parse_ticket_host_string(ticket_host_string)?;
         let conversation_id = ConversationId::from(rng.random32());
         state.put_dm_invitee(
@@ -208,6 +210,7 @@ impl Engine {
         persistents: Option<Vec<DurableChannel>>,
     ) -> Result<(MutateOk, ConversationId), EngineError> {
         let now = Self::require_tick(&state)?;
+        self.ensure_device_keys(&mut state, rng, policy)?;
         if sync_peer_count(&state) >= 4 {
             return Err(EngineError::MemberCap);
         }
@@ -266,7 +269,7 @@ impl Engine {
             },
             payload,
         };
-        let persist = self.persist_record(state.next_seq, &body)?;
+        let persist = self.persist_record(&state, state.next_seq, &body)?;
         state.next_seq = state.next_seq.saturating_add(1);
         let ticket = Ticket {
             secret,
@@ -310,9 +313,10 @@ impl Engine {
             return Err(EngineError::EmptyEngineRequired);
         }
         let now = Self::require_tick(&state)?;
+        let mut state = state;
+        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let ticket = self.parse_ticket_host_string(ticket_host_string)?;
         let conversation_id = ConversationId::from(rng.random32());
-        let mut state = state;
         state.put_sync_invitee(
             conversation_id,
             InviteePhase::TicketReceived {

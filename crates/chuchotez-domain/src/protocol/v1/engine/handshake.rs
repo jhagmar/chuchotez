@@ -670,7 +670,7 @@ impl Engine {
     /// store `FailedReason`.
     pub fn ingest_list(
         &mut self,
-        state: EngineState,
+        mut state: EngineState,
         rng: &dyn Rng,
         channel: DurableChannel,
         tag: Tag,
@@ -678,6 +678,7 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
+        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
         if hits.is_empty() {
             return Err(EngineError::UnknownTag);
@@ -708,6 +709,7 @@ impl Engine {
         body: &[u8],
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
+        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
         if hits.is_empty() {
             return self.finish_established(state, rng, LiveChannel::Durable(&channel), &tag, body);
@@ -733,6 +735,7 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
+        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Ephemeral(&channel), &tag, now);
         if hits.is_empty() {
             return self.finish_established(state, rng, LiveChannel::Eph(&channel), &tag, body);
@@ -1023,7 +1026,7 @@ impl Engine {
             self.hold_sync_dek(state, ct)?;
         }
         let seq = state.next_seq;
-        let persist = self.persist_record(seq, &durable)?;
+        let persist = self.persist_record(state, seq, &durable)?;
         state.persist_log.insert(seq, part.tx_id);
         state.next_seq = state.next_seq.saturating_add(1);
         state.insert_body(part.tx_id, durable)?;
