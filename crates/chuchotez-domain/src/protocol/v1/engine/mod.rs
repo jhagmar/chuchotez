@@ -35,11 +35,14 @@ pub use state::EngineState;
 
 use super::{AeadKey, Defaults, DisplayName, Suite};
 
-/// Persist format version in the nonce high four bytes.
-pub(super) const PERSIST_VERSION: u32 = 1;
+/// Persist nonce tag in the high four bytes.
+pub(super) const PERSIST_TAG: [u8; 4] = *b"PS01";
+
+/// Folded snapshot nonce tag in the high four bytes.
+pub(super) const FOLD_TAG: [u8; 4] = *b"FD01";
 
 /// Folded snapshot format version.
-pub(super) const FOLD_VERSION: u32 = 1;
+pub(super) const FOLD_VERSION: u32 = u32::from_be_bytes(FOLD_TAG);
 
 pub(super) const SPAWN_SECRET_INFO: &[u8] = b"chuchotez/1/spawn-secret";
 pub(super) const SPAWN_CONVERSATION_ID_INFO: &[u8] = b"chuchotez/1/spawn-conversation-id";

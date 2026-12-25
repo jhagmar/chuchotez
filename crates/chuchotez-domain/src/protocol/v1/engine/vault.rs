@@ -12,7 +12,7 @@ use super::super::{
     Secret, Tag, UnixSeconds,
 };
 use super::query::*;
-use super::{Engine, EngineState, PERSIST_VERSION};
+use super::{Engine, EngineState, PERSIST_TAG};
 use crate::protocol::Rng;
 impl Engine {
     /// Wrap the held DEK, minting one from `rng` when absent.
@@ -250,7 +250,7 @@ impl Engine {
         let packed = self.suite.compress().compress(&canonical);
         let _ = self.suite.hash().hash(&packed);
         let mut nonce_bytes = [0u8; AEAD_NONCE_LEN];
-        nonce_bytes[..4].copy_from_slice(&PERSIST_VERSION.to_be_bytes());
+        nonce_bytes[..4].copy_from_slice(&PERSIST_TAG);
         nonce_bytes[4..].copy_from_slice(&seq.as_u64().to_be_bytes());
         let nonce = AeadNonce::from_bytes(nonce_bytes);
         let ct = self.suite.aead().seal(dek, &nonce, b"", &packed);
