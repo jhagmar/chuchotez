@@ -283,7 +283,13 @@ fn roster_with_an_older_epoch_is_ignored() {
         .sign(policy, &sign_sk, &bytes, &pair.rng.random32())
         .expect("sig");
     pair.engine
-        .on_group_payload(&mut state, &pair.rng, gid, &TxPayload::GroupRoster(roster))
+        .on_group_payload(
+            &mut state,
+            &pair.rng,
+            gid,
+            &TxPayload::GroupRoster(roster),
+            None,
+        )
         .expect("roster");
     let live = super::super::group::group_live(&state, gid).expect("still");
     assert_eq!(live.epoch, epoch);

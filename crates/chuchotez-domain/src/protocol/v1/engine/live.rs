@@ -762,11 +762,11 @@ impl Engine {
             state.persist_log.insert(seq, part.tx_id);
             state.next_seq = state.next_seq.saturating_add(1);
             state.insert_body(part.tx_id, durable.clone())?;
-            self.on_group_payload(state, rng, cid, &durable.payload)?;
             let sender = state
                 .sort_of(cid)
                 .and_then(|sort| super::helpers::actor_for(sort, &packet_actor(packet)))
                 .unwrap_or_else(Actor::handshake);
+            self.on_group_payload(state, rng, cid, &durable.payload, Some(sender.as_bytes()))?;
             state
                 .established_mut(cid)
                 .expect("row")

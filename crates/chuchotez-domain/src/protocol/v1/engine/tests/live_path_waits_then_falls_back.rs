@@ -900,6 +900,7 @@ fn live_path_waits_then_falls_back() {
             &rng,
             gid,
             &TxPayload::GroupRoster(full.clone()),
+            None,
         )
         .expect("apply-roster");
     assert!(matches!(
@@ -911,7 +912,13 @@ fn live_path_waits_then_falls_back() {
     let mut untouched = member.clone();
     assert!(
         engine
-            .on_group_payload(&mut untouched, &rng, gid, &TxPayload::GroupRoster(bad))
+            .on_group_payload(
+                &mut untouched,
+                &rng,
+                gid,
+                &TxPayload::GroupRoster(bad),
+                None
+            )
             .is_err()
     );
     assert!(matches!(
@@ -992,6 +999,7 @@ fn live_path_waits_then_falls_back() {
             &rng,
             gid,
             &TxPayload::GroupRoster(without_peer),
+            None,
         )
         .expect("kick-roster");
     assert!(matches!(
@@ -1102,6 +1110,7 @@ fn live_path_waits_then_falls_back() {
             &rng,
             gid,
             &TxPayload::GroupInvite(invite.clone()),
+            None,
         )
         .expect("not-local");
     let mut dup_offer = offer_state.clone();
@@ -1111,6 +1120,7 @@ fn live_path_waits_then_falls_back() {
             &rng,
             gid,
             &TxPayload::GroupInvite(invite.clone()),
+            None,
         )
         .expect("dup-offer");
     let mut opened = offer_state.clone();
@@ -1119,7 +1129,7 @@ fn live_path_waits_then_falls_back() {
     short.group_secret_ct.clear();
     assert_eq!(
         engine
-            .on_group_payload(&mut opened, &rng, gid, &TxPayload::GroupInvite(short))
+            .on_group_payload(&mut opened, &rng, gid, &TxPayload::GroupInvite(short), None)
             .unwrap_err(),
         EngineError::MalformedPayload
     );
@@ -1131,6 +1141,7 @@ fn live_path_waits_then_falls_back() {
             &TxPayload::GroupAccept {
                 group_id: crate::protocol::v1::ConversationId::from_bytes([9; 32]),
             },
+            None,
         )
         .expect("no-accept-group");
     engine
@@ -1139,6 +1150,7 @@ fn live_path_waits_then_falls_back() {
             &rng,
             gid,
             &TxPayload::GroupAccept { group_id: gid },
+            None,
         )
         .expect("empty-pending");
     engine
@@ -1147,15 +1159,16 @@ fn live_path_waits_then_falls_back() {
             &rng,
             crate::protocol::v1::ConversationId::from_bytes([8; 32]),
             &roster,
+            None,
         )
         .expect("no-owner");
     let mut still_offer = offer_state.clone();
     engine
-        .on_group_payload(&mut still_offer, &rng, gid, &roster)
+        .on_group_payload(&mut still_offer, &rng, gid, &roster, None)
         .expect("offer-roster");
     let mut failed_phase = left.state.clone();
     engine
-        .on_group_payload(&mut failed_phase, &rng, gid, &roster)
+        .on_group_payload(&mut failed_phase, &rng, gid, &roster, None)
         .expect("failed-roster");
     engine
         .post_roster(

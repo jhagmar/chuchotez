@@ -389,10 +389,11 @@ impl Engine {
         rng: &dyn Rng,
         cid: ConversationId,
         payload: &TxPayload,
+        sender: Option<&[u8]>,
     ) -> Result<(), EngineError> {
         match payload {
             TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
-            TxPayload::GroupAccept { group_id } => self.note_accept(state, rng, *group_id),
+            TxPayload::GroupAccept { group_id } => self.note_accept(state, rng, *group_id, sender),
             TxPayload::GroupRoster(roster) => self.note_roster(state, cid, roster),
             _ => Ok(()),
         }
@@ -518,14 +519,27 @@ impl Engine {
         state: &mut EngineState,
         rng: &dyn Rng,
         group_id: ConversationId,
+        sender: Option<&[u8]>,
     ) -> Result<(), EngineError> {
         let Some(live) = group_live(state, group_id) else {
             return Ok(());
         };
-        if live.pending.is_empty() {
+        let Some(pending) = sender
+            .and_then(|pk| {
+                live.pending
+                    .iter()
+                    .find(|p| p.signing_pk.as_bytes() == pk)
+                    .cloned()
+            })
+            .or_else(|| {
+                sender
+                    .is_none()
+                    .then(|| live.pending.first().cloned())
+                    .flatten()
+            })
+        else {
             return Ok(());
-        }
-        let pending = live.pending[0].clone();
+        };
         let member = GroupMember {
             signing_pk: pending.signing_pk.clone(),
             encryption_pk: pending.encryption_pk.clone(),
@@ -575,6 +589,11 @@ impl Engine {
             _ => return Ok(()),
         };
         self.verify_roster(&owner_signing_pk, roster)?;
+        if let Some(GroupPhase::Live(live)) = group_phase(state, cid)
+            && roster.epoch <= live.epoch
+        {
+            return Ok(());
+        }
         let (_, _, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
         if !roster
             .members
@@ -586,19 +605,33 @@ impl Engine {
             }
             return Ok(());
         }
+        let (persistents, ephemerals, pending, chains) = match group_phase(state, cid) {
+            Some(GroupPhase::Live(live)) => (
+                live.persistents.clone(),
+                live.ephemerals.clone(),
+                live.pending.clone(),
+                live.chains.clone(),
+            ),
+            _ => (
+                self.defaults.persistents().to_vec(),
+                self.defaults.ephemerals().to_vec(),
+                Vec::new(),
+                super::chains::EstablishedChains::default(),
+            ),
+        };
         if let Some(phase) = group_phase_mut(state, cid) {
             *phase = GroupPhase::Live(Box::new(GroupLive {
                 secret,
                 name,
                 photo,
                 owner_signing_pk,
-                persistents: self.defaults.persistents().to_vec(),
-                ephemerals: self.defaults.ephemerals().to_vec(),
+                persistents,
+                ephemerals,
                 members: roster.members.clone(),
-                pending: Vec::new(),
+                pending,
                 epoch: roster.epoch,
                 log,
-                chains: super::chains::EstablishedChains::default(),
+                chains,
             }));
         }
         Ok(())
