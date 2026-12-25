@@ -939,6 +939,13 @@ pub(super) fn group_json(
             ("name".into(), Json::String(offer.name.as_str().into())),
             ("owner".into(), bstr(&offer.owner_signing_pk)),
             ("from".into(), bstr(offer.from_conversation_id.as_bytes())),
+            (
+                "photo".into(),
+                match &offer.photo {
+                    Some(pic) => bstr(pic.as_bytes()),
+                    None => Json::Null,
+                },
+            ),
         ]),
         GroupPhase::Live(live) => Json::Object(vec![
             ("secret".into(), bstr(live.secret.as_bytes())),
@@ -1022,7 +1029,13 @@ pub(super) fn parse_group(
         return Ok(GroupPhase::Offer(GroupOffer {
             secret,
             name,
-            photo: None,
+            photo: match optional_field(m, "photo") {
+                Some(Json::Null) | None => None,
+                Some(other) => Some(
+                    ProfilePic::try_from(decode_vec(b64u, other)?.as_slice())
+                        .map_err(|_| EngineError::MalformedPersist)?,
+                ),
+            },
             owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(owner),
             from_conversation_id: from,
         }));
@@ -1249,6 +1262,34 @@ mod tests {
                     ("name".into(), Json::String("G".into())),
                     ("owner".into(), Json::String(b64.encode(&[2; 32]))),
                     ("from".into(), Json::String(b64.encode(&[3; 32]))),
+                ])
+            )
+            .is_ok()
+        );
+        assert!(
+            parse_group(
+                b64,
+                &Json::Object(vec![
+                    ("offer".into(), Json::Bool(true)),
+                    ("secret".into(), Json::String(b64.encode(&[1; 32]))),
+                    ("name".into(), Json::String("G".into())),
+                    ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    ("from".into(), Json::String(b64.encode(&[3; 32]))),
+                    ("photo".into(), Json::String(b64.encode(&[1]))),
+                ])
+            )
+            .is_err()
+        );
+        assert!(
+            parse_group(
+                b64,
+                &Json::Object(vec![
+                    ("offer".into(), Json::Bool(true)),
+                    ("secret".into(), Json::String(b64.encode(&[1; 32]))),
+                    ("name".into(), Json::String("G".into())),
+                    ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    ("from".into(), Json::String(b64.encode(&[3; 32]))),
+                    ("photo".into(), Json::Null),
                 ])
             )
             .is_ok()

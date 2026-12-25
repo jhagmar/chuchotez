@@ -146,7 +146,8 @@ stores `Kicked`. `reject_group` stores `OfferRejected`. Leave and delete post
 `TxGroupLeave` and store `Left`. Name, photo, and `disappear_after` are
 owner-only. A durable group transaction pings every member whose latest
 `TxPrefs.wake` is set. A folded snapshot restores a group's members,
-channels, and photo, along with the secret, name, owner, and epoch.
+channels, and photo, along with the secret, name, owner, and epoch. An
+offer row keeps that photo across reload.
 
 `create_sync_invite` keeps at most 4 peers besides this device. On confirm
 the inviter seals the DEK to the invitee device encryption key as KEM
