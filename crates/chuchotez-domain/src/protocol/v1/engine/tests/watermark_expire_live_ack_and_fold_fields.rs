@@ -33,12 +33,15 @@ fn watermark_expire_live_ack_and_fold_fields() {
     .expect("def");
     let mut engine = Engine::new(test_suite(), defaults);
     let rng = CounterRng::new();
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("wrap");
-    let ticked = engine
-        .tick(EngineState::new(), 1_700_000_000)
-        .expect("tick");
+    let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
     let (created, uid) = engine.create_user(ticked.state, &rng).expect("user");
     let mut exp = created.state.clone();
     let expired_tx = Tag::from_bytes([0x22; 32]);

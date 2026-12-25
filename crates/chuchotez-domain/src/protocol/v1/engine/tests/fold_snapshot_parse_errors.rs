@@ -1,17 +1,20 @@
 use super::super::{Engine, EngineState, FOLD_VERSION};
 use crate::protocol::v1::fixtures::{CounterRng, test_engine};
-use crate::protocol::v1::{AEAD_NONCE_LEN, AeadNonce, EngineError, Json, UnlockSecret};
+use crate::protocol::v1::{AEAD_NONCE_LEN, AeadNonce, EngineError, Json, Policy, UnlockSecret};
 
 #[test]
 fn fold_snapshot_parse_errors() {
     let mut engine = test_engine();
     let rng = CounterRng::new();
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("wrap");
-    let _ = engine
-        .tick(EngineState::new(), 1_700_000_000)
-        .expect("tick");
+    let _ = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
     fn seal_fold(engine: &Engine, json: Json, seq: u64) -> Vec<u8> {
         let dek = engine.dek.as_ref().expect("dek");
         let canonical = engine.suite.canonical_json().encode(&json);

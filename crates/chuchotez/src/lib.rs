@@ -33,11 +33,11 @@
 //! .expect("defaults");
 //! let mut engine = v1::std_engine(defaults);
 //! let rng = HostRng;
-//! let _ = engine
-//!     .wrap_dek(&rng, &v1::UnlockSecret::Passphrase("passpass".into()))
+//! let wrapped = engine
+//!     .wrap_dek(v1::EngineState::new(), &rng, v1::Policy::Classic, &v1::UnlockSecret::Passphrase("passpass".into()))
 //!     .expect("wrap");
 //! let ticked = engine
-//!     .tick(v1::EngineState::new(), 1_700_000_000)
+//!     .tick(wrapped.state, 1_700_000_000)
 //!     .expect("tick");
 //! let (created, user_id) = engine.create_user(ticked.state, &rng).expect("user");
 //! let (created, identity_id) = engine
@@ -117,12 +117,15 @@ mod tests {
     fn host_keeps_engine_and_engine_state() {
         let mut engine = v1::std_engine(sample_defaults());
         let rng = HostRng;
-        engine
-            .wrap_dek(&rng, &v1::UnlockSecret::Passphrase("passpass".into()))
+        let wrapped = engine
+            .wrap_dek(
+                v1::EngineState::new(),
+                &rng,
+                v1::Policy::Classic,
+                &v1::UnlockSecret::Passphrase("passpass".into()),
+            )
             .expect("wrap");
-        let ticked = engine
-            .tick(v1::EngineState::new(), 1_700_000_000)
-            .expect("tick");
+        let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
         let (created, user_id) = engine.create_user(ticked.state, &rng).expect("user");
         let (created, identity_id) = engine
             .create_identity(created.state, &rng, user_id, v1::Policy::Classic)
@@ -141,12 +144,15 @@ mod tests {
     fn std_engine_ingests_invite_notice() {
         let mut engine = v1::std_engine(sample_defaults());
         let rng = CounterRng(Cell::new(0));
-        engine
-            .wrap_dek(&rng, &v1::UnlockSecret::Passphrase("passpass".into()))
+        let wrapped = engine
+            .wrap_dek(
+                v1::EngineState::new(),
+                &rng,
+                v1::Policy::Classic,
+                &v1::UnlockSecret::Passphrase("passpass".into()),
+            )
             .expect("wrap");
-        let ticked = engine
-            .tick(v1::EngineState::new(), 1_700_000_000)
-            .expect("tick");
+        let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
         let (created, user_id) = engine.create_user(ticked.state, &rng).expect("user");
         let (created, identity_id) = engine
             .create_identity(created.state, &rng, user_id, v1::Policy::Classic)
@@ -220,11 +226,16 @@ mod tests {
     fn std_engine_opens_chat_packets_whose_deflate_ends_in_zero() {
         let mut engine = v1::std_engine(sample_defaults());
         let rng = CounterRng(Cell::new(0));
-        engine
-            .wrap_dek(&rng, &v1::UnlockSecret::Passphrase("passpass".into()))
+        let wrapped = engine
+            .wrap_dek(
+                v1::EngineState::new(),
+                &rng,
+                v1::Policy::Classic,
+                &v1::UnlockSecret::Passphrase("passpass".into()),
+            )
             .expect("wrap");
         let now = 1_700_000_000;
-        let ticked = engine.tick(v1::EngineState::new(), now).expect("tick");
+        let ticked = engine.tick(wrapped.state, now).expect("tick");
         let (created, uid) = engine.create_user(ticked.state, &rng).expect("user");
         let (created, iid) = engine
             .create_identity(created.state, &rng, uid, v1::Policy::Classic)

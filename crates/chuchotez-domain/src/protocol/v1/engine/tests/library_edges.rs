@@ -7,16 +7,19 @@ use crate::protocol::v1::{ConversationId, EngineError, IdentityId, Policy, Unloc
 fn library_edges() {
     let mut engine = test_engine();
     let rng = CounterRng::new();
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("wrap");
     assert_eq!(
         engine.apply_folded(&[]).unwrap_err(),
         EngineError::MalformedPersist
     );
-    let mut ticked = engine
-        .tick(EngineState::new(), 1_700_000_000)
-        .expect("tick");
+    let mut ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
     ticked.state.set_next_seq(u64::MAX);
     assert_eq!(
         engine.create_user(ticked.state.clone(), &rng).unwrap_err(),

@@ -19,12 +19,15 @@ fn host_cycle_acks_a_post_and_a_blob() {
     .expect("def");
     let mut engine = Engine::new(test_engine().suite.clone(), defaults);
     let rng = CounterRng::new();
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("wrap");
-    let ticked = engine
-        .tick(EngineState::new(), 1_700_000_000)
-        .expect("tick");
+    let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
     assert!(
         engine
             .poll(&ticked.state)

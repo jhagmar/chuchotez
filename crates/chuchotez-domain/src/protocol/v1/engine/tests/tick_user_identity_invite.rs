@@ -10,15 +10,23 @@ fn tick_user_identity_invite() {
         engine.tick(EngineState::new(), 10).unwrap_err(),
         EngineError::Locked
     );
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("wrap");
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Prf([8; 32]))
+    let wrapped = engine
+        .wrap_dek(
+            wrapped.state,
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Prf([8; 32]),
+        )
         .expect("prf");
-    let ticked = engine
-        .tick(EngineState::new(), 1_700_000_000)
-        .expect("tick");
+    let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
     assert_eq!(
         engine.tick(ticked.state.clone(), 1).unwrap_err(),
         EngineError::ClockWentBackwards
@@ -382,7 +390,12 @@ fn tick_user_identity_invite() {
     );
     assert_eq!(
         engine
-            .wrap_dek(&rng, &UnlockSecret::Passphrase("short".into()))
+            .wrap_dek(
+                EngineState::new(),
+                &rng,
+                Policy::Classic,
+                &UnlockSecret::Passphrase("short".into())
+            )
             .unwrap_err(),
         EngineError::UnlockFailed
     );
@@ -391,14 +404,24 @@ fn tick_user_identity_invite() {
         Err(EngineError::UnlockFailed)
     );
     let header = engine
-        .wrap_dek(&rng, &UnlockSecret::Prf([8; 32]))
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Prf([8; 32]),
+        )
         .expect("prfh");
     engine.lock();
     engine
         .unlock(&header.header, &UnlockSecret::Prf([8; 32]))
         .expect("prfu");
     let pass_h = engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("ph");
     engine.lock();
     assert_eq!(
@@ -409,7 +432,12 @@ fn tick_user_identity_invite() {
         .unlock(&pass_h.header, &UnlockSecret::Passphrase("passpass".into()))
         .expect("pu");
     let prf_h = engine
-        .wrap_dek(&rng, &UnlockSecret::Prf([8; 32]))
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Prf([8; 32]),
+        )
         .expect("pr2");
     engine.lock();
     assert_eq!(

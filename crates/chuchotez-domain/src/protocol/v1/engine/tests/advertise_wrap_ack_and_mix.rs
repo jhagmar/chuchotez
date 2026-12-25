@@ -69,12 +69,15 @@ fn advertise_wrap_ack_and_mix() {
 
     let mut engine = test_engine();
     let rng = CounterRng::new();
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("wrap");
-    let ticked = engine
-        .tick(EngineState::new(), 1_700_000_000)
-        .expect("tick");
+    let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
     let (created, uid) = engine.create_user(ticked.state, &rng).expect("user");
     let (created, iid) = engine
         .create_identity(created.state, &rng, uid, Policy::Classic)
@@ -714,8 +717,7 @@ fn advertise_wrap_ack_and_mix() {
     );
 
     let mut boom = Engine::new(suite_with_kem(Arc::new(BoomKem)), engine.defaults().clone());
-    boom.wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
-        .expect("bwrap");
+    boom.dek = engine.dek.clone();
     let mut boom_state = invited.state.clone();
     let peer = vec![6u8; 32];
     let peer_hash = Tag::from_bytes(engine.suite.hash().hash(&peer));
@@ -798,8 +800,13 @@ fn advertise_wrap_ack_and_mix() {
         suite_with_kem(Arc::new(ShortWrap)),
         engine.defaults().clone(),
     );
-    short
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = short
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("swrap");
     let mut short_state = invited.state.clone();
     short_state.put_dm(
@@ -1000,8 +1007,13 @@ fn advertise_wrap_ack_and_mix() {
         ),
         engine.defaults().clone(),
     );
-    huge.wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
-        .expect("hwrap");
+    huge.wrap_dek(
+        EngineState::new(),
+        &rng,
+        Policy::Classic,
+        &UnlockSecret::Passphrase("passpass".into()),
+    )
+    .expect("hwrap");
     let mut huge_state = invited.state.clone();
     assert_eq!(
         huge.post_handshake_packets(&mut huge_state, &rng, cid, &secret, notice_tx)

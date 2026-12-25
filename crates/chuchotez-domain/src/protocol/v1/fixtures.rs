@@ -520,8 +520,8 @@ mod tests {
     };
     use crate::protocol::Rng;
     use crate::protocol::v1::{
-        Aead, Argon2id, Base64Url, CanonicalJson, Compress, HmacSha256, Kem, Policy, Sha256, Sign,
-        UnlockSecret,
+        Aead, Argon2id, Base64Url, CanonicalJson, Compress, EngineState, HmacSha256, Kem, Policy,
+        Sha256, Sign, UnlockSecret,
     };
 
     #[test]
@@ -636,7 +636,12 @@ mod tests {
         let _ = sample_defaults();
         let mut engine = test_engine();
         let header = engine
-            .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+            .wrap_dek(
+                EngineState::new(),
+                &rng,
+                Policy::Classic,
+                &UnlockSecret::Passphrase("passpass".into()),
+            )
             .expect("wrap");
         engine.lock();
         engine

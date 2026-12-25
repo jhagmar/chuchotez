@@ -14,11 +14,16 @@ fn heal_searches_then_retransmits_and_falls_back() {
 
     let mut engine = test_engine();
     let rng = CounterRng::new();
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("wrap");
     let now = 1_700_000_000u64;
-    let ticked = engine.tick(EngineState::new(), now).expect("tick");
+    let ticked = engine.tick(wrapped.state, now).expect("tick");
     let (created, uid) = engine.create_user(ticked.state, &rng).expect("user");
     let (created, iid) = engine
         .create_identity(created.state, &rng, uid, Policy::Classic)
@@ -133,10 +138,15 @@ fn heal_searches_then_retransmits_and_falls_back() {
     )
     .expect("def");
     let mut live_engine = Engine::new(engine.suite.clone(), defaults);
-    live_engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = live_engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("lw");
-    let ticked = live_engine.tick(EngineState::new(), now).expect("lt");
+    let ticked = live_engine.tick(wrapped.state, now).expect("lt");
     let (created, uid) = live_engine.create_user(ticked.state, &rng).expect("lu");
     let (created, iid) = live_engine
         .create_identity(created.state, &rng, uid, Policy::Classic)

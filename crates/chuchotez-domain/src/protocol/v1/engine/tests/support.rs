@@ -36,11 +36,16 @@ pub(super) fn established_pair() -> Pair {
 
 pub(super) fn established_pair_with(mut engine: Engine) -> Pair {
     let rng = CounterRng::new();
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("wrap");
     let now = 1_700_000_000;
-    let ticked = engine.tick(EngineState::new(), now).expect("tick");
+    let ticked = engine.tick(wrapped.state, now).expect("tick");
     let (created, uid) = engine.create_user(ticked.state, &rng).expect("user");
     let (created, iid) = engine
         .create_identity(created.state, &rng, uid, Policy::Classic)

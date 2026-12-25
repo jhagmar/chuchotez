@@ -3,26 +3,46 @@
 use super::super::chain::{join, mk, next_fragment, packed_tx, seal_packet, set_xor_for, step};
 use super::super::codec::{durable_body_to_json, vault_header_to_json};
 use super::super::hmac::{HmacSha256Key, expand};
+use super::super::kem::KemSeed;
 use super::super::payload::{
     ConversationSort, DurableBody, Hlc, PERSIST_MAX_UNCOMPRESSED, TxPayload, UnlockSecret, VAULT_M,
     VAULT_P, VAULT_T, VaultHeader, time_bin,
 };
+use super::super::sign::SignSeed;
 use super::super::{
     AEAD_NONCE_LEN, Actor, AeadKey, AeadNonce, ConversationId, EngineError, Json, PersistSeq,
-    Secret, Tag, UnixSeconds,
+    Policy, Secret, Tag, UnixSeconds,
 };
 use super::query::*;
+use super::state::DeviceKeys;
 use super::{Engine, EngineState, PERSIST_TAG};
 use crate::protocol::Rng;
 impl Engine {
     /// Wrap the held DEK, minting one from `rng` when absent.
     pub fn wrap_dek(
         &mut self,
+        mut state: EngineState,
         rng: &dyn Rng,
+        policy: Policy,
         secret: &UnlockSecret,
     ) -> Result<WrapDekOk, EngineError> {
         if self.dek.is_none() {
             self.dek = Some(AeadKey::from_bytes(rng.random32().into_bytes()));
+        }
+        if state.device.keys.is_none() {
+            state.device.keys = Some(DeviceKeys {
+                id: super::super::DeviceId::from(rng.random32()),
+                enc: self
+                    .suite
+                    .kem()
+                    .generate(policy, &KemSeed::from_pair(rng.random32(), rng.random32()))
+                    .map_err(|_| EngineError::MalformedPayload)?,
+                sign: self
+                    .suite
+                    .sign()
+                    .generate(policy, &SignSeed::from_pair(rng.random32(), rng.random32()))
+                    .map_err(|_| EngineError::MalformedPayload)?,
+            });
         }
         let dek = self.dek.as_ref().expect("dek");
         let salt: [u8; 16] = rng.random32().into_bytes()[..16].try_into().expect("16");
@@ -73,7 +93,10 @@ impl Engine {
             .suite
             .compress()
             .compress(&self.suite.canonical_json().encode(&json));
-        Ok(WrapDekOk { header: packed })
+        Ok(WrapDekOk {
+            header: packed,
+            state,
+        })
     }
 
     /// Derive the KEK and hold the DEK.

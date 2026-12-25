@@ -80,10 +80,12 @@ that id. `tick` is the clock; a first successful `tick` is required before
 `poll` and mints. `tick` with `now` less than the last ticked now is
 `ClockWentBackwards`. Equal now is ok.
 
-`wrap_dek` returns a packed `VaultHeader` wrapping the held DEK (minted from
-`Rng` when absent) under a passphrase (UTF-8 length 8..=1024) or a 32-byte
-PRF secret. `unlock` holds that DEK. `lock` drops it. `fold` writes a sealed
-snapshot of watermark txs (fold version 1 in the nonce). The snapshot is the
+`wrap_dek` takes `EngineState`, `Policy`, and an unlock secret. It returns a
+packed `VaultHeader` wrapping the held DEK (minted from `Rng` when absent)
+under a passphrase (UTF-8 length 8..=1024) or a 32-byte PRF secret, and the
+state with this device's keys minted for that `Policy`. `unlock` holds that
+DEK. `lock` drops it. `fold` writes a sealed snapshot of watermark txs (fold
+nonce tag `FD01`). The snapshot is the
 state tree: users, identities, and conversation phases, with Sync
 conversations on the device. Query `Conversation` is a projection of that
 phase. `WrongPhase` when a

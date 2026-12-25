@@ -15,12 +15,15 @@ fn established_sync() -> (
 ) {
     let mut engine = test_engine();
     let rng = CounterRng::new();
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("wrap");
-    let ticked = engine
-        .tick(EngineState::new(), 1_700_000_000)
-        .expect("tick");
+    let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
     let (invited, sid) = engine
         .create_sync_invite(
             ticked.state,

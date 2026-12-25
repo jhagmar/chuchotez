@@ -32,10 +32,15 @@ fn live_path_waits_then_falls_back() {
     .expect("def");
     let mut engine = Engine::new(test_engine().suite.clone(), defaults);
     let rng = CounterRng::new();
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("wrap");
-    let ticked = engine.tick(EngineState::new(), now).expect("tick");
+    let ticked = engine.tick(wrapped.state, now).expect("tick");
     let (created, uid) = engine.create_user(ticked.state, &rng).expect("user");
     let (created, iid) = engine
         .create_identity(created.state, &rng, uid, Policy::Classic)

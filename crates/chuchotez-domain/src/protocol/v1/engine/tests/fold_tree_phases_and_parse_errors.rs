@@ -11,11 +11,16 @@ fn fold_tree_phases_and_parse_errors() {
     };
     let mut engine = test_engine();
     let rng = CounterRng::new();
-    engine
-        .wrap_dek(&rng, &UnlockSecret::Passphrase("passpass".into()))
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
         .expect("wrap");
     let ticked = engine
-        .tick(EngineState::new(), 1_700_000_000)
+        .tick(wrapped.state, 1_700_000_000)
         .expect("tick")
         .state;
     let (user_state, uid) = engine.create_user(ticked, &rng).expect("user");
