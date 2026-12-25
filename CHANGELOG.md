@@ -53,7 +53,8 @@ row. `PersistSeq`, `UnixSeconds`, `TimeBin`, `PacketSeq`, `PacketEpoch`,
 `FragIndex`, and `ActorId` are branded. When 50 durable packets have been
 sent since the last `TxAdvertise`, `TxWrap`, or `TxAck`, the next send mints
 the one still owed. Every 8th durable packet mixes when the FIFO holds 8
-agreed shareds. At most 8 unused advertised secret keys are kept.
+agreed shareds. A mix consumes that shared and drops it from the known
+wraps. At most 8 unused advertised secret keys are kept.
 `apply_folded` refuses a snapshot that carries more than 8 unused advertised
 keys. A set-XOR mismatch binary-searches `tx_id`s until one
 id, then want/have, and retransmits the missing tx. While live, heal uses

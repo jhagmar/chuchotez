@@ -160,6 +160,22 @@ impl Engine {
         mix(self.suite.hmac(), chain, sort, &shared).ok()
     }
 
+    /// Drop the agreed shared that a mix just consumed.
+    pub(super) fn drop_mixed_shared(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        from_us: bool,
+        epoch: u64,
+    ) {
+        let Some(wrap_tx) = next_shared_tx(state, cid, from_us, epoch) else {
+            return;
+        };
+        if let Some(chains) = state.established_mut(cid) {
+            chains.ratchet.known.retain(|row| row.wrap_tx != wrap_tx);
+        }
+    }
+
     pub(super) fn note_sent_packet(&self, state: &mut EngineState, cid: ConversationId) {
         if let Some(chains) = state.established_mut(cid) {
             chains.ratchet.since = chains.ratchet.since.saturating_add(1);
@@ -327,6 +343,24 @@ fn next_shared(
     from_us: bool,
     epoch: u64,
 ) -> Option<Secret> {
+    next_shared_row(state, cid, from_us, epoch).map(|(_, shared)| shared)
+}
+
+fn next_shared_tx(
+    state: &EngineState,
+    cid: ConversationId,
+    from_us: bool,
+    epoch: u64,
+) -> Option<Tag> {
+    next_shared_row(state, cid, from_us, epoch).map(|(id, _)| id)
+}
+
+fn next_shared_row(
+    state: &EngineState,
+    cid: ConversationId,
+    from_us: bool,
+    epoch: u64,
+) -> Option<(Tag, Secret)> {
     let agreed = agreed_shareds(state, cid, from_us);
     let epoch = usize::try_from(epoch).ok()?;
     if agreed.len() < epoch.saturating_add(MIX_READY) {
@@ -336,7 +370,7 @@ fn next_shared(
 }
 
 /// Shared secrets both sides have acknowledged, in the order they should be mixed.
-fn agreed_shareds(state: &EngineState, cid: ConversationId, from_us: bool) -> Vec<Secret> {
+fn agreed_shareds(state: &EngineState, cid: ConversationId, from_us: bool) -> Vec<(Tag, Secret)> {
     let Some(chains) = state.established(cid) else {
         return Vec::new();
     };
@@ -349,7 +383,7 @@ fn agreed_shareds(state: &EngineState, cid: ConversationId, from_us: bool) -> Ve
         .map(|k| (k.wrap_tx, k.shared))
         .collect();
     rows.sort_by_key(|(id, _)| *id);
-    rows.into_iter().map(|(_, shared)| shared).collect()
+    rows
 }
 
 /// Whether an acknowledgement of this hash is already stored.

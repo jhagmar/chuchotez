@@ -207,6 +207,11 @@ impl Engine {
             self.post_live(state, rng, cid, secret, owed, &owed_payload)?;
             chain = self.sending_chain(state, cid, secret, &route)?;
         }
+        if let Some(mixed) = self.mixed_chain(state, cid, route.sort, &chain, true) {
+            let epoch = chain.epoch.as_u64();
+            chain = mixed;
+            self.drop_mixed_shared(state, cid, true, epoch);
+        }
         let body = state.body(&tx_id).expect("tx").clone();
         let mut packed = super::super::chain::packed_tx(&self.suite, &body);
         let set_xor = set_xor_for(state.body_pairs(), cid);
@@ -646,8 +651,21 @@ impl Engine {
                     .and_then(|chains| chains.skipped_mks.get(&actor).cloned())
                     .unwrap_or_default();
                 cached.retain(|e| e.expires_at > now);
-                if let Ok(opened) = open_at(&self.suite, &start, None, &cached, now.as_u64(), body)
-                {
+                let mixed = self.mixed_chain(state, cid, sort, &start, false);
+                if let Ok(opened) = open_at(
+                    &self.suite,
+                    &start,
+                    mixed.as_ref(),
+                    &cached,
+                    now.as_u64(),
+                    body,
+                ) {
+                    if mixed
+                        .as_ref()
+                        .is_some_and(|mixed| opened.chain.epoch == mixed.epoch)
+                    {
+                        self.drop_mixed_shared(state, cid, false, start.epoch.as_u64());
+                    }
                     cached.extend(opened.skipped.clone());
                     cached.retain(|e| e.expires_at > now);
                     if let Some(chains) = state.established_mut(cid) {

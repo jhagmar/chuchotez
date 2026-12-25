@@ -100,7 +100,8 @@ seconds without an answer they continue on Persistent. Reload is
 Wrap uses an `encaps_pk` whose advertise tx is in the watermark. A shared
 enters the mix FIFO after a watermarked `ratchet_ack` of that `kem_ct`. Every
 8th durable packet mixes when that FIFO holds 8 agreed shareds; otherwise
-`packet_seq` increments on the current epoch. At most 8 unused advertised
+`packet_seq` increments on the current epoch. A mix consumes that shared and
+drops it from `ratchet.known`. At most 8 unused advertised
 secret keys are kept. `apply_folded` refuses a snapshot that carries more
 than 8 unused advertised keys.
 

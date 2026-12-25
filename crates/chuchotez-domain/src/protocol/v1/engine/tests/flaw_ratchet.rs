@@ -63,18 +63,54 @@ fn ratchet_known_drops_after_the_wrap_is_mixed() {
     let cid = pair.ada_ids.conversation_id;
     {
         let chains = pair.ada.established_mut(cid).expect("row");
-        chains
-            .ratchet
-            .known
-            .push(super::super::chains::KnownShared {
-                wrap_tx: Tag::from_bytes([0xb1; 32]),
-                shared: crate::protocol::v1::Secret::from_bytes([3; 32]),
-                ct_hash: Tag::from_bytes([0xb2; 32]),
-                from_us: true,
-                encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![4; 32]),
-            });
+        for i in 0..8u8 {
+            chains
+                .ratchet
+                .known
+                .push(super::super::chains::KnownShared {
+                    wrap_tx: Tag::from_bytes([0xb1 + i; 32]),
+                    shared: crate::protocol::v1::Secret::from_bytes([3 + i; 32]),
+                    ct_hash: Tag::from_bytes([0xc1 + i; 32]),
+                    from_us: true,
+                    encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![4; 32]),
+                });
+        }
     }
-    for i in 0..8 {
+    for i in 0..8u8 {
+        pair.ada
+            .insert_body(
+                Tag::from_bytes([0xb1 + i; 32]),
+                DurableBody {
+                    conversation_id: cid,
+                    hlc: Hlc {
+                        wall_ms: 1,
+                        counter: 0,
+                    },
+                    payload: TxPayload::Wrap {
+                        advertise_tx: Tag::from_bytes([0; 32]),
+                        kem_ct: vec![i; 32],
+                    },
+                },
+            )
+            .expect("wrap");
+        pair.ada
+            .insert_body(
+                Tag::from_bytes([0xd1 + i; 32]),
+                DurableBody {
+                    conversation_id: cid,
+                    hlc: Hlc {
+                        wall_ms: 1,
+                        counter: 0,
+                    },
+                    payload: TxPayload::Ack {
+                        ratchet_ack: Tag::from_bytes([0xc1 + i; 32]),
+                    },
+                },
+            )
+            .expect("ack");
+    }
+    pair.ada.cover_last_acks();
+    for i in 0..9 {
         pair.ada = pair
             .engine
             .send_text(pair.ada, &pair.rng, pair.ada_ids, &format!("mix-{i}"), None)
@@ -82,5 +118,5 @@ fn ratchet_known_drops_after_the_wrap_is_mixed() {
             .state;
     }
     let known = pair.ada.established(cid).expect("row").ratchet.known.len();
-    assert_eq!(known, 0, "mixed shareds leave ratchet.known");
+    assert_eq!(known, 7, "a mixed shared leaves ratchet.known");
 }

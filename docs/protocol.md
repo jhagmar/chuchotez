@@ -1364,6 +1364,7 @@ Mix: when the FIFO holds 8 agreed `shared` values (wrap sent and
 `ratchet_ack` received, and the wrap’s durable tx is in the watermark), every
 8th durable packet is a mix: `root' = expand(root, mix_label || shared)`,
 `epoch + 1`, `packet_seq` 0, and that mix’s `kem_ct` is omitted (consumed).
+The consumed shared leaves the known wraps.
 When a mix is due and the FIFO is empty, the send increments `packet_seq` on
 the current epoch. EngineState keeps at most 8 unused advertised `sk` values
 and drops the oldest unused when a ninth is advertised. `applyFolded`
