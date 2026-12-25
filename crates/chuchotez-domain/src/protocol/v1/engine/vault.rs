@@ -453,6 +453,9 @@ impl Engine {
         if let Some(existing) = state.body(&tx_id) {
             if existing.payload == body.payload {
                 let persist = self.persist_record(state, state.next_seq, &existing)?;
+                let seq = state.next_seq;
+                state.persist_log.insert(seq, tx_id);
+                state.next_seq = state.next_seq.saturating_add(1);
                 return Ok((tx_id, existing.clone(), persist));
             }
             return Err(EngineError::Equivocation);
