@@ -9,7 +9,7 @@ use super::super::{
 use super::helpers::*;
 use super::query::*;
 use super::state::*;
-use super::{Engine, EngineState, FOLD_VERSION, PERSIST_TAG};
+use super::{Engine, EngineState, FOLD_TAG, FOLD_VERSION, PERSIST_TAG};
 use std::collections::{BTreeMap, BTreeSet};
 impl Engine {
     /// Fold a snapshot of watermark txs. `WrongPhase` when a persist seq's tx
@@ -142,7 +142,7 @@ impl Engine {
             .ok_or(EngineError::BodyTooLarge)?;
         let packed = self.suite.compress().compress(&canonical);
         let mut nonce_bytes = [0u8; AEAD_NONCE_LEN];
-        nonce_bytes[..4].copy_from_slice(&FOLD_VERSION.to_be_bytes());
+        nonce_bytes[..4].copy_from_slice(&FOLD_TAG);
         nonce_bytes[4..].copy_from_slice(&seq.as_u64().to_be_bytes());
         let ct = self
             .suite

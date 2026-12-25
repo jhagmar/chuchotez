@@ -41,7 +41,7 @@ pub(super) const PERSIST_TAG: [u8; 4] = *b"PS01";
 /// Folded snapshot nonce tag in the high four bytes.
 pub(super) const FOLD_TAG: [u8; 4] = *b"FD01";
 
-/// Folded snapshot format version.
+/// Folded snapshot format version as the big-endian integer of [`FOLD_TAG`].
 pub(super) const FOLD_VERSION: u32 = u32::from_be_bytes(FOLD_TAG);
 
 pub(super) const SPAWN_SECRET_INFO: &[u8] = b"chuchotez/1/spawn-secret";
