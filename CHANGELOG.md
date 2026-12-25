@@ -78,7 +78,8 @@ durable group
 tx pings every member whose latest `TxPrefs.wake` is set.
 `create_sync_invite` keeps at most 4 peers besides this device. Confirm
 seals the DEK to the invitee encryption key and posts that body in
-`poll`. The other device holds the key after it ingests the body. `kick_device` of another device drops that link and makes new sending
+`poll`. The other device holds the key after it ingests the body. Holding
+that wrap is `WrongPhase` when a DEK is already held. `kick_device` of another device drops that link and makes new sending
 keys for the Sync conversations that remain. A folded snapshot restores
 kicked device ids, and `apply` of a kick record notes that id. `leave_sync` clears this device's Sync rows. Engine txs
 also post on each established Sync live path. Query views for an
