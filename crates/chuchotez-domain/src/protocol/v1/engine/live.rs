@@ -30,13 +30,13 @@ pub(super) enum LiveChannel<'a> {
     Eph(&'a EphemeralChannel),
 }
 
-struct LiveRoute {
-    sort: ConversationSort,
-    persistents: Vec<DurableChannel>,
-    ephemerals: Vec<EphemeralChannel>,
-    send_tag_key: TagKey,
-    eph_send_tag_key: TagKey,
-    actor: Actor,
+pub(super) struct LiveRoute {
+    pub(super) sort: ConversationSort,
+    pub(super) persistents: Vec<DurableChannel>,
+    pub(super) ephemerals: Vec<EphemeralChannel>,
+    pub(super) send_tag_key: TagKey,
+    pub(super) eph_send_tag_key: TagKey,
+    pub(super) actor: Actor,
 }
 
 pub(super) fn live_persistent_only(sort: ConversationSort, payload: &TxPayload) -> bool {
@@ -351,7 +351,7 @@ impl Engine {
     }
 
     /// Chain position the next packet should use. A packet still waiting for a live acknowledgement stays ahead of the stored chain.
-    fn sending_chain(
+    pub(super) fn sending_chain(
         &self,
         state: &EngineState,
         cid: ConversationId,
@@ -427,7 +427,7 @@ impl Engine {
     }
 
     /// Channels, actor, and tag key for sending on this established conversation.
-    fn live_route(&self, state: &EngineState, cid: ConversationId) -> Option<LiveRoute> {
+    pub(super) fn live_route(&self, state: &EngineState, cid: ConversationId) -> Option<LiveRoute> {
         if let Some(route) = self.group_route(state, cid) {
             return Some(route);
         }

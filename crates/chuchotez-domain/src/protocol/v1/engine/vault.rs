@@ -365,10 +365,7 @@ impl Engine {
         actor: Actor,
         count_since: bool,
     ) -> Result<(), EngineError> {
-        let secret = state
-            .ticket(conversation_id)
-            .map(|t| t.secret)
-            .ok_or(EngineError::UnknownIds)?;
+        let secret = self.conv_secret(state, &conversation_id)?;
         let now = state.ticked;
         if let Some(chains) = state.chains_mut(conversation_id)
             && chains.heal.on_ephemeral
