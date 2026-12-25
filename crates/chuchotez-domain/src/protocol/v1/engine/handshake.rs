@@ -952,6 +952,16 @@ impl Engine {
             prune_cached_mks(state);
             return Ok(Vec::new());
         };
+        if !state.frags.contains_key(&part.tx_id) {
+            let n = state
+                .frags
+                .values()
+                .filter(|set| set.conversation_id == hit.cid)
+                .count();
+            if n >= 32 {
+                return Ok(Vec::new());
+            }
+        }
         let set = state.frags.entry(part.tx_id).or_insert_with(|| FragSet {
             conversation_id: hit.cid,
             parts: BTreeMap::new(),

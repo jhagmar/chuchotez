@@ -702,6 +702,16 @@ impl Engine {
         let Some(part) = frag_parts(packet) else {
             return Ok(Vec::new());
         };
+        if !state.frags.contains_key(&part.tx_id) {
+            let n = state
+                .frags
+                .values()
+                .filter(|set| set.conversation_id == cid)
+                .count();
+            if n >= 32 {
+                return Ok(Vec::new());
+            }
+        }
         let set = state
             .frags
             .entry(part.tx_id)

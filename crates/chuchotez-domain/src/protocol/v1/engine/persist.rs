@@ -15,6 +15,8 @@ impl Engine {
     /// Fold a snapshot of watermark txs. `WrongPhase` when a persist seq's tx
     /// is outside the watermark.
     pub fn fold(&self, state: EngineState) -> Result<FoldOk, EngineError> {
+        let mut state = state;
+        cap_frags(&mut state);
         let sealer = state
             .device
             .keys
@@ -332,6 +334,9 @@ impl Engine {
             }
         }
         if let Some(Json::Array(items)) = get("frags") {
+            if items.len() > 32 {
+                return Err(EngineError::MalformedPersist);
+            }
             for item in items {
                 let Json::Object(m) = item else {
                     return Err(EngineError::MalformedPersist);
@@ -471,5 +476,20 @@ impl Engine {
                 .map_err(|_| EngineError::MalformedPersist)?;
         }
         Ok(state)
+    }
+}
+
+fn cap_frags(state: &mut EngineState) {
+    let mut by_cid: BTreeMap<ConversationId, Vec<Tag>> = BTreeMap::new();
+    for (tx_id, set) in &state.frags {
+        by_cid.entry(set.conversation_id).or_default().push(*tx_id);
+    }
+    for ids in by_cid.values() {
+        if ids.len() <= 32 {
+            continue;
+        }
+        for tx_id in ids.iter().skip(32) {
+            state.frags.remove(tx_id);
+        }
     }
 }
