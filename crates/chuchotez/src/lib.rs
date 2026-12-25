@@ -33,11 +33,11 @@
 //! .expect("defaults");
 //! let mut engine = v1::std_engine(defaults);
 //! let rng = HostRng;
-//! let _ = engine
-//!     .wrap_dek(&rng, &v1::UnlockSecret::Passphrase("passpass".into()))
+//! let wrapped = engine
+//!     .wrap_dek(v1::EngineState::new(), &rng, v1::Policy::Classic, &v1::UnlockSecret::Passphrase("passpass".into()))
 //!     .expect("wrap");
 //! let ticked = engine
-//!     .tick(v1::EngineState::new(), 1_700_000_000)
+//!     .tick(wrapped.state, 1_700_000_000)
 //!     .expect("tick");
 //! let (created, user_id) = engine.create_user(ticked.state, &rng).expect("user");
 //! let (created, identity_id) = engine
@@ -117,12 +117,15 @@ mod tests {
     fn host_keeps_engine_and_engine_state() {
         let mut engine = v1::std_engine(sample_defaults());
         let rng = HostRng;
-        engine
-            .wrap_dek(&rng, &v1::UnlockSecret::Passphrase("passpass".into()))
+        let wrapped = engine
+            .wrap_dek(
+                v1::EngineState::new(),
+                &rng,
+                v1::Policy::Classic,
+                &v1::UnlockSecret::Passphrase("passpass".into()),
+            )
             .expect("wrap");
-        let ticked = engine
-            .tick(v1::EngineState::new(), 1_700_000_000)
-            .expect("tick");
+        let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
         let (created, user_id) = engine.create_user(ticked.state, &rng).expect("user");
         let (created, identity_id) = engine
             .create_identity(created.state, &rng, user_id, v1::Policy::Classic)
@@ -141,12 +144,15 @@ mod tests {
     fn std_engine_ingests_invite_notice() {
         let mut engine = v1::std_engine(sample_defaults());
         let rng = CounterRng(Cell::new(0));
-        engine
-            .wrap_dek(&rng, &v1::UnlockSecret::Passphrase("passpass".into()))
+        let wrapped = engine
+            .wrap_dek(
+                v1::EngineState::new(),
+                &rng,
+                v1::Policy::Classic,
+                &v1::UnlockSecret::Passphrase("passpass".into()),
+            )
             .expect("wrap");
-        let ticked = engine
-            .tick(v1::EngineState::new(), 1_700_000_000)
-            .expect("tick");
+        let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
         let (created, user_id) = engine.create_user(ticked.state, &rng).expect("user");
         let (created, identity_id) = engine
             .create_identity(created.state, &rng, user_id, v1::Policy::Classic)
@@ -190,7 +196,7 @@ mod tests {
         let rows = engine
             .list_conversations(&ingested.state, user_id, identity_id)
             .expect("rows");
-        assert!(matches!(
+        let invite_received = matches!(
             rows[0].conversation,
             v1::Conversation::HandshakeDm(v1::Handshake::Invitee(
                 v1::HandshakeInvitee::InviteReceived {
@@ -198,6 +204,154 @@ mod tests {
                     ..
                 }
             ))
-        ));
+        );
+        assert!(invite_received);
+    }
+
+    fn ack_all(engine: &v1::Engine, mut state: v1::EngineState) -> v1::EngineState {
+        loop {
+            let poll = engine.poll(&state).expect("poll");
+            if poll.write_durable.is_empty() {
+                return state;
+            }
+            for w in poll.write_durable {
+                state = engine
+                    .write_ack(state, w.channel, w.tag, &w.body)
+                    .expect("ack")
+                    .state;
+            }
+        }
+    }
+
+    #[test]
+    fn std_engine_opens_chat_packets_whose_deflate_ends_in_zero() {
+        let mut engine = v1::std_engine(sample_defaults());
+        let rng = CounterRng(Cell::new(0));
+        let wrapped = engine
+            .wrap_dek(
+                v1::EngineState::new(),
+                &rng,
+                v1::Policy::Classic,
+                &v1::UnlockSecret::Passphrase("passpass".into()),
+            )
+            .expect("wrap");
+        let now = 1_700_000_000;
+        let ticked = engine.tick(wrapped.state, now).expect("tick");
+        let (created, uid) = engine.create_user(ticked.state, &rng).expect("user");
+        let (created, iid) = engine
+            .create_identity(created.state, &rng, uid, v1::Policy::Classic)
+            .expect("id");
+        let named = engine
+            .set_display_name(created.state, &rng, uid, iid, "Ada")
+            .expect("name");
+        let (invited, cid) = engine
+            .create_invite(named.state, &rng, uid, iid, 1_800_000_000, None)
+            .expect("inv");
+        let ids = v1::ConversationRef {
+            user_id: uid,
+            identity_id: iid,
+            conversation_id: cid,
+        };
+        let ticket = engine.ticket_host_string(&invited.state, &ids).expect("t");
+        let notice: Vec<_> = engine.poll(&invited.state).expect("p").write_durable;
+        let mut ada = ack_all(&engine, invited.state);
+        let ie_tick = engine.tick(v1::EngineState::new(), now).expect("it");
+        let (ie_user, ie_uid) = engine.create_user(ie_tick.state, &rng).expect("iu");
+        let (ie_id, ie_iid) = engine
+            .create_identity(ie_user.state, &rng, ie_uid, v1::Policy::Classic)
+            .expect("ii");
+        let ie_named = engine
+            .set_display_name(ie_id.state, &rng, ie_uid, ie_iid, "Bob")
+            .expect("in");
+        let (received, _) = engine
+            .receive_ticket(ie_named.state, &rng, ie_uid, ie_iid, &ticket)
+            .expect("recv");
+        let notice_bodies: Vec<_> = notice.iter().map(|w| w.body.clone()).collect();
+        let minted = engine
+            .ingest_list(
+                received.state,
+                &rng,
+                notice[0].channel.clone(),
+                notice[0].tag,
+                &notice_bodies,
+            )
+            .expect("notice");
+        let intro: Vec<_> = engine.poll(&minted.state).expect("ip").write_durable;
+        let mut bob = ack_all(&engine, minted.state);
+        let intro_bodies: Vec<_> = intro.iter().map(|w| w.body.clone()).collect();
+        ada = engine
+            .ingest_list(
+                ada,
+                &rng,
+                intro[0].channel.clone(),
+                intro[0].tag,
+                &intro_bodies,
+            )
+            .expect("intro")
+            .state;
+        let owner_intro: Vec<_> = engine.poll(&ada).expect("oip").write_durable;
+        ada = ack_all(&engine, ada);
+        let owner_bodies: Vec<_> = owner_intro.iter().map(|w| w.body.clone()).collect();
+        bob = engine
+            .ingest_list(
+                bob,
+                &rng,
+                owner_intro[0].channel.clone(),
+                owner_intro[0].tag,
+                &owner_bodies,
+            )
+            .expect("ieintro")
+            .state;
+        let ie_ids = v1::ConversationRef {
+            user_id: ie_uid,
+            identity_id: ie_iid,
+            conversation_id: cid,
+        };
+        bob = engine
+            .confirm_established(bob, &rng, ie_ids)
+            .expect("ieconf")
+            .state;
+        ada = engine
+            .confirm_established(ada, &rng, ids)
+            .expect("conf")
+            .state;
+        let child = engine
+            .list_conversations(&ada, uid, iid)
+            .expect("list")
+            .into_iter()
+            .find_map(|row| match row.conversation {
+                v1::Conversation::DirectMessage(_) => Some(row.conversation_id),
+                _ => None,
+            })
+            .expect("child");
+        let bob_child = engine
+            .list_conversations(&bob, ie_uid, ie_iid)
+            .expect("blist")
+            .into_iter()
+            .find_map(|row| match row.conversation {
+                v1::Conversation::DirectMessage(_) => Some(row.conversation_id),
+                _ => None,
+            })
+            .expect("bchild");
+        let ada_ids = v1::ConversationRef {
+            user_id: uid,
+            identity_id: iid,
+            conversation_id: child,
+        };
+        for n in 0..400u32 {
+            let sent = engine
+                .send_text(ada, &rng, ada_ids, &format!("m{n}"), None)
+                .expect("send");
+            ada = sent.state;
+            let writes: Vec<_> = engine.poll(&ada).expect("sp").write_durable;
+            ada = ack_all(&engine, ada);
+            for w in writes {
+                bob = engine
+                    .ingest_packet(bob, &rng, w.channel, w.tag, &w.body)
+                    .expect("chat packet")
+                    .state;
+            }
+        }
+        let _ = bob_child;
     }
 }

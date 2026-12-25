@@ -88,4 +88,23 @@ mod tests {
         assert_eq!(format!("{port:?}"), "LibcruxKem");
         assert!(port.wrap(Policy::Classic, &[], &seed).is_err());
     }
+
+    #[test]
+    fn unwrap_with_the_wrong_secret_still_returns_ok_for_mlkem_and_xwing() {
+        let port = LibcruxKem;
+        let seed_a = KemSeed::from_bytes([3; KEM_SEED_LEN]);
+        let seed_b = KemSeed::from_bytes([4; KEM_SEED_LEN]);
+        let wrap_seed = KemSeed::from_bytes([9; KEM_SEED_LEN]);
+        for policy in [Policy::PostQuantum, Policy::Hybrid] {
+            let a = port.generate(policy, &seed_a).expect("a");
+            let b = port.generate(policy, &seed_b).expect("b");
+            let (_ss, ct) = port
+                .wrap(policy, a.public_bytes(), &wrap_seed)
+                .expect("wrap");
+            let opened = port
+                .unwrap(policy, b.secret_bytes(), &ct)
+                .expect("implicit rejection still returns a shared secret");
+            assert_eq!(opened.len(), 32);
+        }
+    }
 }

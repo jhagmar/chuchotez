@@ -378,6 +378,8 @@ pub enum TxPayload {
     },
     /// Encaps wrap.
     Wrap {
+        /// Advertise transaction this wrap answers.
+        advertise_tx: Tag,
         /// KEM ciphertext.
         kem_ct: Vec<u8>,
     },
@@ -685,6 +687,8 @@ pub struct TxGroupWrap {
     pub from: super::sign::SigningPublicKey,
     /// Wrap ciphertext.
     pub kem_ct: Vec<u8>,
+    /// Advertise transaction this wrap answers.
+    pub advertise_tx: Tag,
 }
 
 /// Vault header.
@@ -758,9 +762,10 @@ pub(crate) fn time_bin(unix_seconds: UnixSeconds) -> TimeBin {
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn pad(bytes: &[u8], n: usize) -> Result<Vec<u8>, ()> {
-    (bytes.len() <= n)
+    (bytes.len() < n)
         .then(|| {
             let mut out = bytes.to_vec();
+            out.push(0x01);
             out.resize(n, 0);
             out
         })
@@ -768,8 +773,13 @@ pub(crate) fn pad(bytes: &[u8], n: usize) -> Result<Vec<u8>, ()> {
 }
 
 pub(crate) fn unpad(bytes: &[u8]) -> &[u8] {
-    let n = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
-    &bytes[..n]
+    let Some(i) = bytes.iter().rposition(|&b| b != 0) else {
+        return &[];
+    };
+    if bytes[i] != 0x01 {
+        return &[];
+    }
+    &bytes[..i]
 }
 
 #[cfg(test)]
@@ -874,8 +884,8 @@ mod tests {
         let p = pad(b"hi", PACKET_PAD_LEN).expect("pad");
         assert_eq!(p.len(), PACKET_PAD_LEN);
         assert_eq!(unpad(&p), b"hi");
-        assert!(pad(&[0u8; PACKET_PAD_LEN + 1], PACKET_PAD_LEN).is_err());
+        assert!(pad(&[0u8; PACKET_PAD_LEN], PACKET_PAD_LEN).is_err());
         assert!(unpad(&[0u8; 4]).is_empty());
-        assert_eq!(pad(b"", 2).expect("z"), vec![0, 0]);
+        assert_eq!(pad(b"", 2).expect("z"), vec![0x01, 0]);
     }
 }

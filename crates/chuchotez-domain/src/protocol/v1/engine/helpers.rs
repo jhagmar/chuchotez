@@ -322,6 +322,9 @@ pub(super) fn rekey_conversation(
     from: ConversationId,
     to: ConversationId,
 ) {
+    if from != to && state.sort_of(to).is_some() {
+        return;
+    }
     state.rekey_row(from, to);
     for frag in state.frags.values_mut() {
         frag.conversation_id = rekey_cid(frag.conversation_id, from, to);

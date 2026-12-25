@@ -63,6 +63,7 @@ pub(super) enum RatchetTx {
         encaps_pk: super::super::EncryptionPublicKey,
     },
     Wrap {
+        advertise_tx: Tag,
         kem_ct: Vec<u8>,
     },
     Ack {
@@ -149,6 +150,7 @@ pub(super) enum EngineTx {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum SyncTx {
     Engine(EngineTx),
+    Ratchet(RatchetTx),
     Name { name: DisplayName },
 }
 
@@ -239,7 +241,13 @@ impl RatchetTx {
     pub(super) fn from_payload(payload: TxPayload) -> Option<Self> {
         match payload {
             TxPayload::Advertise { encaps_pk } => Some(Self::Advertise { encaps_pk }),
-            TxPayload::Wrap { kem_ct } => Some(Self::Wrap { kem_ct }),
+            TxPayload::Wrap {
+                advertise_tx,
+                kem_ct,
+            } => Some(Self::Wrap {
+                advertise_tx,
+                kem_ct,
+            }),
             TxPayload::Ack { ratchet_ack } => Some(Self::Ack { ratchet_ack }),
             _ => None,
         }
@@ -250,7 +258,11 @@ impl RatchetTx {
             Self::Advertise { encaps_pk } => TxPayload::Advertise {
                 encaps_pk: encaps_pk.clone(),
             },
-            Self::Wrap { kem_ct } => TxPayload::Wrap {
+            Self::Wrap {
+                advertise_tx,
+                kem_ct,
+            } => TxPayload::Wrap {
+                advertise_tx: *advertise_tx,
                 kem_ct: kem_ct.clone(),
             },
             Self::Ack { ratchet_ack } => TxPayload::Ack {
@@ -458,6 +470,9 @@ impl SyncTx {
         if let Some(engine) = EngineTx::from_payload(payload.clone()) {
             return Some(Self::Engine(engine));
         }
+        if let Some(ratchet) = RatchetTx::from_payload(payload.clone()) {
+            return Some(Self::Ratchet(ratchet));
+        }
         match payload {
             TxPayload::Name { name } => Some(Self::Name { name }),
             _ => None,
@@ -467,6 +482,7 @@ impl SyncTx {
     pub(super) fn to_payload(&self) -> TxPayload {
         match self {
             Self::Engine(engine) => engine.to_payload(),
+            Self::Ratchet(ratchet) => ratchet.to_payload(),
             Self::Name { name } => TxPayload::Name { name: name.clone() },
         }
     }

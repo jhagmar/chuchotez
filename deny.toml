@@ -21,7 +21,6 @@ unused-allowed-license = "allow"
 multiple-versions = "deny"
 wildcards = "deny"
 skip = [
-    { crate = "shlex@1", reason = "bindgen 0.72 (crabgrind via libcrux-secrets) requires shlex 1; cc requires shlex 2" },
     { crate = "syn@3", reason = "serde_derive (hax-lib-macros-types) requires syn 3; libcrux macros require syn 2" },
     { crate = "hax-lib@0.3.7", reason = "core-models requires hax-lib 0.3.7; libcrux requires hax-lib 0.4.2" },
     { crate = "hax-lib-macros@0.3.7", reason = "core-models requires hax-lib-macros 0.3.7; libcrux requires 0.4.2" },

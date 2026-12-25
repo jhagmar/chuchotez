@@ -6,13 +6,23 @@ use super::super::payload::{
     ConversationSort, PacketHealHalfXor, PacketHealHave, PacketHealWant, PacketPlain, time_bin,
 };
 use super::super::{
-    ConversationId, DurableChannel, EngineError, EphemeralChannel, Tag, UnixSeconds,
+    ConversationId, DurableChannel, EngineError, EphemeralChannel, Secret, Tag, UnixSeconds,
 };
 use super::Engine;
 use super::helpers::{invite_tag, notice_for};
+use super::live::bin_tag;
 use super::query::{DurableWrite, EphemeralWrite};
 use super::state::{EngineState, Heal, HealProbe};
 use crate::protocol::Rng;
+
+struct HealSend {
+    secret: Secret,
+    sort: ConversationSort,
+    actor: Actor,
+    tag: Tag,
+    durable: Vec<DurableChannel>,
+    ephemeral: Vec<EphemeralChannel>,
+}
 
 pub(super) const FALLBACK_SECS: u64 = 3;
 pub(super) const LIVE_SECS: u64 = 30;
@@ -62,6 +72,7 @@ impl Engine {
         for cid in cids {
             let needs = state.chains(cid).is_some_and(|c| {
                 c.heal.needs_reseal
+                    || (!c.heal.probes.is_empty() && c.heal.sent_at.is_none())
                     || now
                         .is_some_and(|now| fallback_due(state, cid, now) && c.heal.ready.is_empty())
             });
@@ -153,7 +164,9 @@ impl Engine {
             return Ok(());
         };
         let due = state.chains(cid).is_some_and(|c| {
-            c.heal.needs_reseal || (fallback_due(state, cid, now) && c.heal.ready.is_empty())
+            c.heal.needs_reseal
+                || (!c.heal.probes.is_empty() && c.heal.sent_at.is_none())
+                || (fallback_due(state, cid, now) && c.heal.ready.is_empty())
         });
         if due {
             self.post_heal(state, rng, cid)?;
@@ -324,10 +337,12 @@ impl Engine {
         cid: ConversationId,
     ) -> Result<(), EngineError> {
         let now = state.ticked.ok_or(EngineError::NotTicked)?;
-        let Some(secret) = state.ticket(cid).map(|t| t.secret) else {
+        let Some(send) = self.heal_send(state, cid, now)? else {
             return Ok(());
         };
-        let (durable_ch, eph_ch) = channels(state, cid);
+        let secret = send.secret;
+        let durable_ch = send.durable;
+        let eph_ch = send.ephemeral;
         let probes = state
             .chains(cid)
             .map(|c| c.heal.probes.clone())
@@ -335,16 +350,12 @@ impl Engine {
         if probes.is_empty() || (durable_ch.is_empty() && eph_ch.is_empty()) {
             return Ok(());
         }
-        let sort = if state.is_sync(cid) {
-            ConversationSort::HandshakeSync
-        } else {
-            ConversationSort::HandshakeDm
-        };
-        let actor = Actor::handshake();
-        let tag = invite_tag(self.suite.hmac(), secret.as_bytes(), time_bin(now));
+        let sort = send.sort;
+        let actor = send.actor;
+        let tag = send.tag;
         let origin = match state.chains(cid).and_then(|c| c.send.get(&actor).cloned()) {
             Some(chain) => chain,
-            None => join(self.suite.hmac(), &secret, sort, &[])?,
+            None => join(self.suite.hmac(), &secret, sort, actor.as_bytes())?,
         };
         let live = state
             .chains(cid)
@@ -400,20 +411,23 @@ impl Engine {
             chains.heal.sealed_from = None;
             chains.heal.sealed_to = None;
             chains.heal.fell_back = true;
-            chains.send.insert(actor, cursor);
+            chains.send.insert(actor.clone(), cursor);
         }
         Ok(())
     }
 
     /// The ephemeral answer did not arrive in time, so post the durable copies that were sealed for this search.
-    fn commit_ready(&self, state: &mut EngineState, cid: ConversationId) {
+    pub(super) fn commit_ready(&self, state: &mut EngineState, cid: ConversationId) {
         let chains = state.chains(cid).expect("heal row");
         let ready = chains.heal.ready.clone();
         let sealed_to = chains.heal.sealed_to.clone();
-        let (durable_ch, _) = channels(state, cid);
-        let secret = state.ticket(cid).map(|t| t.secret).expect("ticket");
         let now = state.ticked.expect("ticked");
-        let tag = invite_tag(self.suite.hmac(), secret.as_bytes(), time_bin(now));
+        let Some(send) = self.heal_send(state, cid, now).ok().flatten() else {
+            return;
+        };
+        let durable_ch = send.durable;
+        let tag = send.tag;
+        let actor = send.actor;
         for body in ready {
             for ch in &durable_ch {
                 state.writes.push(DurableWrite {
@@ -424,9 +438,7 @@ impl Engine {
             }
         }
         let chains = state.chains_mut(cid).expect("heal row");
-        chains
-            .send
-            .insert(Actor::handshake(), sealed_to.expect("sealed"));
+        chains.send.insert(actor, sealed_to.expect("sealed"));
         chains.heal.ready.clear();
         chains.heal.sealed_from = None;
         chains.heal.sealed_to = None;
@@ -436,7 +448,7 @@ impl Engine {
     }
 
     /// Send the transactions the search decided the other side is missing.
-    fn retransmit(
+    pub(super) fn retransmit(
         &self,
         state: &mut EngineState,
         rng: &dyn Rng,
@@ -444,23 +456,61 @@ impl Engine {
         ids: &[Tag],
     ) -> Result<(), EngineError> {
         let now = state.ticked.expect("ticked");
-        let secret = state.ticket(cid).expect("ticket").secret;
-        let (durable_ch, _) = channels(state, cid);
-        if durable_ch.is_empty() {
+        let Some(send) = self.heal_send(state, cid, now)? else {
+            return Ok(());
+        };
+        if send.durable.is_empty() {
             return Ok(());
         }
-        let sort = if state.is_sync(cid) {
-            ConversationSort::HandshakeSync
-        } else {
-            ConversationSort::HandshakeDm
-        };
-        let tag = invite_tag(self.suite.hmac(), secret.as_bytes(), time_bin(now));
-        let actor = Actor::handshake();
         for id in ids {
             #[rustfmt::skip]
-            self.write_chain_packets(state, rng, cid, sort, &durable_ch, tag, *id, actor.clone(), false)?;
+            self.write_chain_packets(state, rng, cid, send.sort, &send.durable, send.tag, *id, send.actor.clone(), false)?;
         }
         Ok(())
+    }
+
+    fn heal_send(
+        &self,
+        state: &EngineState,
+        cid: ConversationId,
+        now: UnixSeconds,
+    ) -> Result<Option<HealSend>, EngineError> {
+        if let Some(ticket) = state.ticket(cid) {
+            let sort = if state.is_sync(cid) {
+                ConversationSort::HandshakeSync
+            } else {
+                ConversationSort::HandshakeDm
+            };
+            let ephemeral = notice_for(state, cid)
+                .map(|n| n.ephemerals.clone())
+                .unwrap_or_default();
+            return Ok(Some(HealSend {
+                secret: ticket.secret,
+                sort,
+                actor: Actor::handshake(),
+                tag: invite_tag(self.suite.hmac(), ticket.secret.as_bytes(), time_bin(now)),
+                durable: ticket.persistents.clone(),
+                ephemeral,
+            }));
+        }
+        let Some(route) = self.live_route(state, cid) else {
+            return Ok(None);
+        };
+        let secret = self.conv_secret(state, &cid)?;
+        let tag = bin_tag(
+            self.suite.hmac(),
+            route.send_tag_key,
+            route.sort.persist_label().expect("label"),
+            time_bin(now),
+        );
+        Ok(Some(HealSend {
+            secret,
+            sort: route.sort,
+            actor: route.actor,
+            tag,
+            durable: route.persistents,
+            ephemeral: route.ephemerals,
+        }))
     }
 }
 
@@ -480,10 +530,7 @@ fn sealed_matches(chains: &super::state::PacketChains) -> bool {
     let Some(from) = &chains.heal.sealed_from else {
         return false;
     };
-    match chains.send.get(&Actor::handshake()) {
-        Some(chain) => same_chain(chain, from),
-        None => true,
-    }
+    chains.send.values().any(|chain| same_chain(chain, from)) || chains.send.is_empty()
 }
 
 /// Same root, stepping key, epoch, and sequence. Used to notice that the chain moved after a seal.
@@ -495,26 +542,11 @@ fn same_chain(a: &SendChain, b: &SendChain) -> bool {
 fn heal_cids(state: &EngineState) -> Vec<ConversationId> {
     let mut ids = Vec::new();
     state.for_each_chains(|cid, chains| {
-        if chains.heal.on_ephemeral {
+        if chains.heal.on_ephemeral || !chains.heal.probes.is_empty() || chains.heal.needs_reseal {
             ids.push(cid);
         }
     });
     ids
-}
-
-/// Durable and ephemeral channels this conversation posts on.
-fn channels(
-    state: &EngineState,
-    cid: ConversationId,
-) -> (Vec<DurableChannel>, Vec<EphemeralChannel>) {
-    let durable = state
-        .ticket(cid)
-        .map(|t| t.persistents.clone())
-        .unwrap_or_default();
-    let ephemeral = notice_for(state, cid)
-        .map(|n| n.ephemerals.clone())
-        .unwrap_or_default();
-    (durable, ephemeral)
 }
 
 /// Transaction ids stored for this conversation. Their XOR is the set fingerprint.

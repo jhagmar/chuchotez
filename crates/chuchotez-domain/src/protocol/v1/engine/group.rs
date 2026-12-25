@@ -389,10 +389,11 @@ impl Engine {
         rng: &dyn Rng,
         cid: ConversationId,
         payload: &TxPayload,
+        sender: Option<&[u8]>,
     ) -> Result<(), EngineError> {
         match payload {
             TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
-            TxPayload::GroupAccept { group_id } => self.note_accept(state, rng, *group_id),
+            TxPayload::GroupAccept { group_id } => self.note_accept(state, rng, *group_id, sender),
             TxPayload::GroupRoster(roster) => self.note_roster(state, cid, roster),
             _ => Ok(()),
         }
@@ -518,14 +519,27 @@ impl Engine {
         state: &mut EngineState,
         rng: &dyn Rng,
         group_id: ConversationId,
+        sender: Option<&[u8]>,
     ) -> Result<(), EngineError> {
         let Some(live) = group_live(state, group_id) else {
             return Ok(());
         };
-        if live.pending.is_empty() {
+        let Some(pending) = sender
+            .and_then(|pk| {
+                live.pending
+                    .iter()
+                    .find(|p| p.signing_pk.as_bytes() == pk)
+                    .cloned()
+            })
+            .or_else(|| {
+                sender
+                    .is_none()
+                    .then(|| live.pending.first().cloned())
+                    .flatten()
+            })
+        else {
             return Ok(());
-        }
-        let pending = live.pending[0].clone();
+        };
         let member = GroupMember {
             signing_pk: pending.signing_pk.clone(),
             encryption_pk: pending.encryption_pk.clone(),
@@ -575,6 +589,11 @@ impl Engine {
             _ => return Ok(()),
         };
         self.verify_roster(&owner_signing_pk, roster)?;
+        if let Some(GroupPhase::Live(live)) = group_phase(state, cid)
+            && roster.epoch <= live.epoch
+        {
+            return Ok(());
+        }
         let (_, _, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
         if !roster
             .members
@@ -586,19 +605,33 @@ impl Engine {
             }
             return Ok(());
         }
+        let (persistents, ephemerals, pending, chains) = match group_phase(state, cid) {
+            Some(GroupPhase::Live(live)) => (
+                live.persistents.clone(),
+                live.ephemerals.clone(),
+                live.pending.clone(),
+                live.chains.clone(),
+            ),
+            _ => (
+                self.defaults.persistents().to_vec(),
+                self.defaults.ephemerals().to_vec(),
+                Vec::new(),
+                super::chains::EstablishedChains::default(),
+            ),
+        };
         if let Some(phase) = group_phase_mut(state, cid) {
             *phase = GroupPhase::Live(Box::new(GroupLive {
                 secret,
                 name,
                 photo,
                 owner_signing_pk,
-                persistents: self.defaults.persistents().to_vec(),
-                ephemerals: self.defaults.ephemerals().to_vec(),
+                persistents,
+                ephemerals,
                 members: roster.members.clone(),
-                pending: Vec::new(),
+                pending,
                 epoch: roster.epoch,
                 log,
-                chains: super::chains::EstablishedChains::default(),
+                chains,
             }));
         }
         Ok(())
@@ -638,7 +671,7 @@ impl Engine {
             #[rustfmt::skip]
             let kem_ct = seal_group_secret(self, rng, policy, &member.encryption_pk, secret.as_bytes())?;
             #[rustfmt::skip]
-            let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupWrap(TxGroupWrap { to: member.signing_pk, from: owner_pk.clone(), kem_ct }))?;
+            let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupWrap(TxGroupWrap { to: member.signing_pk, from: owner_pk.clone(), kem_ct, advertise_tx: tx_id }))?;
             #[rustfmt::skip]
             self.post_live(state, rng, ids.conversation_id, &secret, tx_id, &body.payload)?;
         }
@@ -906,6 +939,13 @@ pub(super) fn group_json(
             ("name".into(), Json::String(offer.name.as_str().into())),
             ("owner".into(), bstr(&offer.owner_signing_pk)),
             ("from".into(), bstr(offer.from_conversation_id.as_bytes())),
+            (
+                "photo".into(),
+                match &offer.photo {
+                    Some(pic) => bstr(pic.as_bytes()),
+                    None => Json::Null,
+                },
+            ),
         ]),
         GroupPhase::Live(live) => Json::Object(vec![
             ("secret".into(), bstr(live.secret.as_bytes())),
@@ -973,8 +1013,17 @@ pub(super) fn parse_group(
             .map(|(_, v)| v)
             .ok_or(EngineError::MalformedPersist)
     };
-    if m.iter().any(|(k, _)| k == "failed") {
-        return Ok(GroupPhase::Failed(super::query::GroupEnd::Left));
+    if let Some(failed) = m.iter().find(|(k, _)| k == "failed").map(|(_, v)| v) {
+        let Json::String(reason) = failed else {
+            return Err(EngineError::MalformedPersist);
+        };
+        let end = match reason.as_str() {
+            "OfferRejected" => super::query::GroupEnd::OfferRejected,
+            "Kicked" => super::query::GroupEnd::Kicked,
+            "Left" => super::query::GroupEnd::Left,
+            _ => return Err(EngineError::MalformedPersist),
+        };
+        return Ok(GroupPhase::Failed(end));
     }
     let secret = Secret::from_bytes(decode32(b64u, field("secret")?)?);
     let name = match field("name")? {
@@ -989,7 +1038,13 @@ pub(super) fn parse_group(
         return Ok(GroupPhase::Offer(GroupOffer {
             secret,
             name,
-            photo: None,
+            photo: match optional_field(m, "photo") {
+                Some(Json::Null) | None => None,
+                Some(other) => Some(
+                    ProfilePic::try_from(decode_vec(b64u, other)?.as_slice())
+                        .map_err(|_| EngineError::MalformedPersist)?,
+                ),
+            },
             owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(owner),
             from_conversation_id: from,
         }));
@@ -1194,7 +1249,23 @@ mod tests {
                 b64,
                 &Json::Object(vec![("failed".into(), Json::Bool(true))])
             )
-            .is_ok()
+            .is_err()
+        );
+        for reason in ["OfferRejected", "Kicked", "Left"] {
+            assert!(
+                parse_group(
+                    b64,
+                    &Json::Object(vec![("failed".into(), Json::String(reason.into()))])
+                )
+                .is_ok()
+            );
+        }
+        assert!(
+            parse_group(
+                b64,
+                &Json::Object(vec![("failed".into(), Json::String("nope".into()))])
+            )
+            .is_err()
         );
         assert!(
             parse_group(
@@ -1216,6 +1287,34 @@ mod tests {
                     ("name".into(), Json::String("G".into())),
                     ("owner".into(), Json::String(b64.encode(&[2; 32]))),
                     ("from".into(), Json::String(b64.encode(&[3; 32]))),
+                ])
+            )
+            .is_ok()
+        );
+        assert!(
+            parse_group(
+                b64,
+                &Json::Object(vec![
+                    ("offer".into(), Json::Bool(true)),
+                    ("secret".into(), Json::String(b64.encode(&[1; 32]))),
+                    ("name".into(), Json::String("G".into())),
+                    ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    ("from".into(), Json::String(b64.encode(&[3; 32]))),
+                    ("photo".into(), Json::String(b64.encode(&[1]))),
+                ])
+            )
+            .is_err()
+        );
+        assert!(
+            parse_group(
+                b64,
+                &Json::Object(vec![
+                    ("offer".into(), Json::Bool(true)),
+                    ("secret".into(), Json::String(b64.encode(&[1; 32]))),
+                    ("name".into(), Json::String("G".into())),
+                    ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    ("from".into(), Json::String(b64.encode(&[3; 32]))),
+                    ("photo".into(), Json::Null),
                 ])
             )
             .is_ok()

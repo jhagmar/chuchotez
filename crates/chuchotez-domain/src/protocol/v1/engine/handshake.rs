@@ -380,8 +380,10 @@ impl Engine {
         self.require_ids(&state, ids)?;
         let secret = self.conv_secret(&state, &ids.conversation_id)?;
         let mut ok = self.mutate_on(state, &secret, ids.conversation_id, vec![payload.clone()])?;
-        #[rustfmt::skip]
-        self.deliver_live(&mut ok.state, rng, ids.conversation_id, &secret, std::slice::from_ref(&payload))?;
+        if ok.state.established_secret(ids.conversation_id).is_some() {
+            #[rustfmt::skip]
+            self.deliver_live(&mut ok.state, rng, ids.conversation_id, &secret, std::slice::from_ref(&payload))?;
+        }
         Ok(ok)
     }
 
@@ -670,7 +672,7 @@ impl Engine {
     /// store `FailedReason`.
     pub fn ingest_list(
         &mut self,
-        state: EngineState,
+        mut state: EngineState,
         rng: &dyn Rng,
         channel: DurableChannel,
         tag: Tag,
@@ -678,6 +680,7 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
+        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
         if hits.is_empty() {
             return Err(EngineError::UnknownTag);
@@ -708,6 +711,7 @@ impl Engine {
         body: &[u8],
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
+        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
         if hits.is_empty() {
             return self.finish_established(state, rng, LiveChannel::Durable(&channel), &tag, body);
@@ -733,6 +737,7 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
+        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Ephemeral(&channel), &tag, now);
         if hits.is_empty() {
             return self.finish_established(state, rng, LiveChannel::Eph(&channel), &tag, body);
@@ -949,6 +954,16 @@ impl Engine {
             prune_cached_mks(state);
             return Ok(Vec::new());
         };
+        if !state.frags.contains_key(&part.tx_id) {
+            let n = state
+                .frags
+                .values()
+                .filter(|set| set.conversation_id == hit.cid)
+                .count();
+            if n >= 32 {
+                return Ok(Vec::new());
+            }
+        }
         let set = state.frags.entry(part.tx_id).or_insert_with(|| FragSet {
             conversation_id: hit.cid,
             parts: BTreeMap::new(),
@@ -1023,7 +1038,7 @@ impl Engine {
             self.hold_sync_dek(state, ct)?;
         }
         let seq = state.next_seq;
-        let persist = self.persist_record(seq, &durable)?;
+        let persist = self.persist_record(state, seq, &durable)?;
         state.persist_log.insert(seq, part.tx_id);
         state.next_seq = state.next_seq.saturating_add(1);
         state.insert_body(part.tx_id, durable)?;

@@ -73,17 +73,19 @@ RFC 8785, SHA-256, Argon2id, the Intake KEM (generate, wrap, unwrap), and Sign
 at `create_sync_invite`. Chuchotez stores no suite of its own.
 
 **EngineState** is a CRDT of durable transactions keyed by `tx_id`. Named
-mutators mint payloads, persist `nonce || lock(DEK, DurableBody)` with empty
-AAD (persist version 1 in the nonce high four bytes), and return `MutateOk`
+mutators mint payloads, persist `sealer_id || nonce || lock(persist_key, DurableBody)`
+with empty AAD (persist nonce tag `PS01`), and return `MutateOk`
 (`state`, persist records, Wake pings). Methods that mint an id also return
 that id. `tick` is the clock; a first successful `tick` is required before
 `poll` and mints. `tick` with `now` less than the last ticked now is
 `ClockWentBackwards`. Equal now is ok.
 
-`wrap_dek` returns a packed `VaultHeader` wrapping the held DEK (minted from
-`Rng` when absent) under a passphrase (UTF-8 length 8..=1024) or a 32-byte
-PRF secret. `unlock` holds that DEK. `lock` drops it. `fold` writes a sealed
-snapshot of watermark txs (fold version 1 in the nonce). The snapshot is the
+`wrap_dek` takes `EngineState`, `Policy`, and an unlock secret. It returns a
+packed `VaultHeader` wrapping the held DEK (minted from `Rng` when absent)
+under a passphrase (UTF-8 length 8..=1024) or a 32-byte PRF secret, and the
+state with this device's keys minted for that `Policy`. `unlock` holds that
+DEK. `lock` drops it. `fold` writes a sealed snapshot of watermark txs (fold
+nonce tag `FD01`). The snapshot is the
 state tree: users, identities, and conversation phases, with Sync
 conversations on the device. Query `Conversation` is a projection of that
 phase. `WrongPhase` when a
@@ -94,14 +96,19 @@ retransmits the missing tx under the current sending-chain keys. While the
 conversation is live, heal packets go out on Ephemeral; after 3 ticked
 seconds without an answer they continue on Persistent. Reload is
 `apply_folded` then `apply` of remaining persist records. When 50 durable packets have been sent since the last
-`TxAdvertise`, `TxWrap`, or `TxAck`, the next send mints the one still owed.
+`TxAdvertise`, `TxWrap`, or `TxAck` on an established DM, group, or Sync
+row, the next send mints the one still owed. A Sync row stores those
+ratchet transactions with the engine payloads and device `TxName`.
 Wrap uses an `encaps_pk` whose advertise tx is in the watermark. A shared
 enters the mix FIFO after a watermarked `ratchet_ack` of that `kem_ct`. Every
 8th durable packet mixes when that FIFO holds 8 agreed shareds; otherwise
-`packet_seq` increments on the current epoch. At most 8 unused advertised
-secret keys are kept.
+`packet_seq` increments on the current epoch. A mix consumes that shared and
+drops it from `ratchet.known`. At most 8 unused advertised
+secret keys are kept. `apply_folded` refuses a snapshot that carries more
+than 8 unused advertised keys.
 
-Established DM and Sync sends with a nonempty `ephemerals` list enqueue on
+Live delivery requires an established DM, group, or Sync row
+(`WrongPhase` on a handshake). Established DM and Sync sends with a nonempty `ephemerals` list enqueue on
 every EphemeralChannel first, sealed with `eph_mk`. A matching ephemeral
 `PacketXorAck` omits Persistent. `tick` three seconds later enqueues that
 512-byte body on every DurableChannel. `TxAdvertise`, `TxWrap`, and `TxAck`
@@ -123,7 +130,8 @@ the established DM is the newest 1000 chat transactions after
 `(hlc, tx_id)` sort. Handshake, ratchet, name, photo, prefs, group, and
 engine payloads are omitted, as are txs with `expire_at` ≤ ticked now.
 Typing clears 6 ticked seconds after the signal. Reload has empty typing
-and presence. A durable DM send pings the peer `Wake` when that
+and presence. A folded snapshot restores the chat sender of each stored
+tx. A durable DM send pings the peer `Wake` when that
 subscription is set.
 
 `sendMedia` takes 1..=4 attachments on an established DM. Each attachment
@@ -140,21 +148,24 @@ carries `nonce || seal(media_key, media_bytes)` until `write_blob_ack`.
 `accept_group` posts `TxGroupAccept`; the owner posts `TxGroupRoster` and one
 `TxGroupWrap` per other member. A roster that omits the local signing key
 stores `Kicked`. `reject_group` stores `OfferRejected`. Leave and delete post
-`TxGroupLeave` and store `Left`. Name, photo, and `disappear_after` are
-owner-only. A durable group transaction pings every member whose latest
+`TxGroupLeave` and store `Left`. A folded snapshot restores that failed
+reason. Name, photo, and `disappear_after` are owner-only. A durable group transaction pings every member whose latest
 `TxPrefs.wake` is set. A folded snapshot restores a group's members,
-channels, and photo, along with the secret, name, owner, and epoch.
+channels, and photo, along with the secret, name, owner, and epoch. An
+offer row keeps that photo across reload.
 
 `create_sync_invite` keeps at most 4 peers besides this device. On confirm
 the inviter seals the DEK to the invitee device encryption key as KEM
 ciphertext, a 12-byte nonce, and an AEAD under
 `expand(shared, "chuchotez/1/sync-dek")`. On confirm that sealed key is a
 body in `poll`. The other device opens it from the body it ingests and then
-holds that key. A sync intro carries that device's id, and the established
+holds that key. Holding that wrap is `WrongPhase` when this engine already
+holds a DEK or the state has no Sync handshake. A sync intro carries that device's id, and the established
 row stores the peer's id. `kick_device` of this device is `WrongPhase`. An id
 that is not a peer is `UnknownIds`. Kicking
 another device drops that device's link and makes new sending keys for the
-Sync conversations that remain.
+Sync conversations that remain. A folded snapshot restores `device.kicked`,
+and `apply` of a kick record notes that device id.
 `leave_sync` clears this device's Sync rows. Once a Synchronization exists,
 engine transactions also post on that live path.
 

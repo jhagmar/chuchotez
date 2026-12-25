@@ -64,10 +64,12 @@ impl core::fmt::Debug for PingTarget {
 }
 
 /// Vault header bytes.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct WrapDekOk {
     /// Packed header.
     pub header: Vec<u8>,
+    /// State after minting this device's keys.
+    pub state: EngineState,
 }
 
 /// Mapper work for the ticked now.

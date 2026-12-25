@@ -81,6 +81,16 @@ pub(super) fn device_json(b64u: &dyn Base64Url, device: &Device) -> Json {
                 .unwrap_or(Json::Null),
         ),
         ("conversations".into(), Json::Array(conversations)),
+        (
+            "kicked".into(),
+            Json::Array(
+                device
+                    .kicked
+                    .iter()
+                    .map(|id| bstr(b64u, id.as_bytes()))
+                    .collect(),
+            ),
+        ),
     ];
     if let Some(ct) = &device.dek_ct {
         members.push(("dek_ct".into(), bstr(b64u, ct)));
@@ -169,6 +179,19 @@ pub(super) fn install_device(
         let (cid, node) = parse_device_conv(b64u, conv)?;
         state.put_sync(cid, node);
     }
+    state.device.kicked = match optional(m, "kicked") {
+        None => Vec::new(),
+        Some(Json::Array(items)) => {
+            let mut kicked = Vec::new();
+            for item in items {
+                kicked.push(super::super::DeviceId::from_bytes(decode_fold32(
+                    b64u, item,
+                )?));
+            }
+            kicked
+        }
+        Some(_) => return Err(EngineError::MalformedPersist),
+    };
     Ok(())
 }
 
@@ -255,13 +278,23 @@ fn identity_chain_json(
     kind: &IdentityConversation,
 ) -> Vec<(String, Json)> {
     match kind {
-        IdentityConversation::DmHandshake { chains, .. } => chains_json(b64u, cid, chains, None),
-        IdentityConversation::DirectMessage { chains, .. } => {
-            chains_json(b64u, cid, chains, Some(&chains.ratchet))
+        IdentityConversation::DmHandshake { chains, .. } => {
+            chains_json(b64u, cid, chains, None, None)
         }
-        IdentityConversation::Group(super::party::GroupPhase::Live(live)) => {
-            chains_json(b64u, cid, &live.chains, Some(&live.chains.ratchet))
-        }
+        IdentityConversation::DirectMessage { chains, .. } => chains_json(
+            b64u,
+            cid,
+            chains,
+            Some(&chains.ratchet),
+            Some(&chains.chat_senders),
+        ),
+        IdentityConversation::Group(super::party::GroupPhase::Live(live)) => chains_json(
+            b64u,
+            cid,
+            &live.chains,
+            Some(&live.chains.ratchet),
+            Some(&live.chains.chat_senders),
+        ),
         IdentityConversation::Group(_) => Vec::new(),
     }
 }
@@ -272,10 +305,16 @@ fn device_chain_json(
     kind: &DeviceConversation,
 ) -> Vec<(String, Json)> {
     match kind {
-        DeviceConversation::SyncHandshake { chains, .. } => chains_json(b64u, cid, chains, None),
-        DeviceConversation::Synchronization { chains, .. } => {
-            chains_json(b64u, cid, chains, Some(&chains.ratchet))
+        DeviceConversation::SyncHandshake { chains, .. } => {
+            chains_json(b64u, cid, chains, None, None)
         }
+        DeviceConversation::Synchronization { chains, .. } => chains_json(
+            b64u,
+            cid,
+            chains,
+            Some(&chains.ratchet),
+            Some(&chains.chat_senders),
+        ),
     }
 }
 
@@ -566,6 +605,7 @@ fn chains_json(
     cid: ConversationId,
     chains: &PacketChains,
     ratchet: Option<&super::state::Ratchet>,
+    chat_senders: Option<&BTreeMap<Tag, Actor>>,
 ) -> Vec<(String, Json)> {
     let send: Vec<_> = chains
         .send
@@ -620,6 +660,19 @@ fn chains_json(
     if let Some(ratchet) = ratchet {
         fields.push(("ratchet".into(), ratchet_json(b64u, ratchet)));
     }
+    if let Some(senders) = chat_senders {
+        let rows = senders
+            .iter()
+            .map(|(tx_id, actor)| {
+                Json::Object(vec![
+                    ("tx_id".into(), bstr(b64u, tx_id.as_bytes())),
+                    ("actor_id".into(), bstr(b64u, actor.as_bytes())),
+                    ("actor_role".into(), Json::String(actor.role().into())),
+                ])
+            })
+            .collect();
+        fields.push(("chat_senders".into(), Json::Array(rows)));
+    }
     fields
 }
 
@@ -669,7 +722,7 @@ fn parse_identity_conv(
         return Err(EngineError::MalformedPersist);
     };
     let cid = ConversationId::from_bytes(decode_fold32(b64u, field(m, "conversation_id")?)?);
-    let (packet, ratchet) = parse_chains(b64u, m)?;
+    let (packet, ratchet, chat_senders) = parse_chains(b64u, m)?;
     let kind = if let Some(hs) = optional(m, "handshake") {
         IdentityConversation::DmHandshake {
             party: parse_dm_party(b64u, hs)?,
@@ -684,12 +737,12 @@ fn parse_identity_conv(
             secret: Secret::from_bytes(decode_fold32(b64u, field(d, "secret")?)?),
             parent: ConversationId::from_bytes(decode_fold32(b64u, field(d, "parent")?)?),
             log: BTreeMap::new(),
-            chains: established_from(packet, ratchet),
+            chains: established_from(packet, ratchet, chat_senders),
         }
     } else if let Some(group) = optional(m, "group") {
         let mut phase = super::group::parse_group(b64u, group)?;
         if let super::party::GroupPhase::Live(live) = &mut phase {
-            live.chains = established_from(packet, ratchet);
+            live.chains = established_from(packet, ratchet, chat_senders);
         }
         IdentityConversation::Group(phase)
     } else {
@@ -698,10 +751,15 @@ fn parse_identity_conv(
     Ok((cid, IdentityNode { kind }))
 }
 
-fn established_from(packet: PacketChains, ratchet: Ratchet) -> EstablishedChains {
+fn established_from(
+    packet: PacketChains,
+    ratchet: Ratchet,
+    chat_senders: BTreeMap<Tag, Actor>,
+) -> EstablishedChains {
     EstablishedChains {
         packet,
         ratchet,
+        chat_senders,
         ..EstablishedChains::default()
     }
 }
@@ -714,7 +772,7 @@ fn parse_device_conv(
         return Err(EngineError::MalformedPersist);
     };
     let cid = ConversationId::from_bytes(decode_fold32(b64u, field(m, "conversation_id")?)?);
-    let (packet, ratchet) = parse_chains(b64u, m)?;
+    let (packet, ratchet, chat_senders) = parse_chains(b64u, m)?;
     let kind = if let Some(hs) = optional(m, "handshake") {
         DeviceConversation::SyncHandshake {
             party: parse_sync_party(b64u, hs)?,
@@ -731,7 +789,7 @@ fn parse_device_conv(
             #[rustfmt::skip]
             peer: super::super::DeviceId::from_bytes(decode_fold32(b64u, field(d, "peer")?)?),
             log: BTreeMap::new(),
-            chains: established_from(packet, ratchet),
+            chains: established_from(packet, ratchet, chat_senders),
         }
     } else {
         return Err(EngineError::MalformedPersist);
@@ -907,7 +965,7 @@ fn parse_failure(value: &Json) -> Result<HandshakeFailure, EngineError> {
 fn parse_chains(
     b64u: &dyn Base64Url,
     m: &[(String, Json)],
-) -> Result<(PacketChains, Ratchet), EngineError> {
+) -> Result<(PacketChains, Ratchet, BTreeMap<Tag, Actor>), EngineError> {
     let mut chains = PacketChains::default();
     if let Some(Json::Array(items)) = optional(m, "chains") {
         for item in items {
@@ -995,7 +1053,27 @@ fn parse_chains(
     } else {
         Ratchet::default()
     };
-    Ok((chains, ratchet))
+    let mut chat_senders = BTreeMap::new();
+    if let Some(Json::Array(items)) = optional(m, "chat_senders") {
+        for item in items {
+            let Json::Object(sm) = item else {
+                return Err(EngineError::MalformedPersist);
+            };
+            let tx_id = Tag::from_bytes(decode_fold32(b64u, field(sm, "tx_id")?)?);
+            let actor_bytes = decode_fold_bstr(b64u, field(sm, "actor_id")?)?;
+            let role = match optional(sm, "actor_role") {
+                Some(Json::String(role)) => Some(role.as_str()),
+                Some(_) => return Err(EngineError::MalformedPersist),
+                None => None,
+            };
+            let actor =
+                Actor::from_stored(role, actor_bytes).ok_or(EngineError::MalformedPersist)?;
+            chat_senders.insert(tx_id, actor);
+        }
+    } else if optional(m, "chat_senders").is_some() {
+        return Err(EngineError::MalformedPersist);
+    }
+    Ok((chains, ratchet, chat_senders))
 }
 
 fn parse_ratchet(b64u: &dyn Base64Url, value: &Json) -> Result<super::state::Ratchet, EngineError> {
@@ -1026,6 +1104,9 @@ fn parse_ratchet(b64u: &dyn Base64Url, value: &Json) -> Result<super::state::Rat
             pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(decode_fold_bstr(b64u, field(row, "pk")?)?),
             sk: decode_fold_bstr(b64u, field(row, "sk")?)?,
         });
+    }
+    if unused.len() > 8 {
+        return Err(EngineError::MalformedPersist);
     }
     let Json::Array(known_v) = field(m, "known")? else {
         return Err(EngineError::MalformedPersist);
@@ -1099,5 +1180,12 @@ mod tests {
         assert!(parse_chains(b64, &[("skipped_mks".into(), Json::Array(vec![skipped]))]).is_err());
         let acks = Json::Object(vec![actor, role, ("tx_ids".into(), Json::Array(vec![]))]);
         assert!(parse_chains(b64, &[("last_acks".into(), Json::Array(vec![acks]))]).is_err());
+        let sender = Json::Object(vec![
+            ("tx_id".into(), Json::String(b64.encode(&[2; 32]))),
+            ("actor_id".into(), Json::String(b64.encode(&[3; 32]))),
+        ]);
+        let (_, _, senders) =
+            parse_chains(b64, &[("chat_senders".into(), Json::Array(vec![sender]))]).expect("role");
+        assert_eq!(senders.len(), 1);
     }
 }

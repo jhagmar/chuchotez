@@ -461,6 +461,9 @@ impl Engine {
         state: &EngineState,
         ct: &[u8],
     ) -> Result<(), EngineError> {
+        if self.dek.is_some() || !state.has_sync_handshake() {
+            return Err(EngineError::WrongPhase);
+        }
         self.open_sync_dek(state, ct)
     }
 

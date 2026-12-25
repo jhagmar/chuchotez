@@ -145,7 +145,7 @@ pub(super) struct Device {
 
 /// Encryption and signing keys for this device.
 #[derive(Clone, Debug)]
-pub(super) struct DeviceKeys {
+pub(in crate::protocol::v1) struct DeviceKeys {
     pub(super) id: DeviceId,
     pub(super) enc: KeyPair,
     pub(super) sign: SigningKeyPair,

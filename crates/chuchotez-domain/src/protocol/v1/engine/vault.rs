@@ -3,26 +3,46 @@
 use super::super::chain::{join, mk, next_fragment, packed_tx, seal_packet, set_xor_for, step};
 use super::super::codec::{durable_body_to_json, vault_header_to_json};
 use super::super::hmac::{HmacSha256Key, expand};
+use super::super::kem::KemSeed;
 use super::super::payload::{
     ConversationSort, DurableBody, Hlc, PERSIST_MAX_UNCOMPRESSED, TxPayload, UnlockSecret, VAULT_M,
     VAULT_P, VAULT_T, VaultHeader, time_bin,
 };
+use super::super::sign::SignSeed;
 use super::super::{
     AEAD_NONCE_LEN, Actor, AeadKey, AeadNonce, ConversationId, EngineError, Json, PersistSeq,
-    Secret, Tag, UnixSeconds,
+    Policy, Secret, Tag, UnixSeconds,
 };
 use super::query::*;
-use super::{Engine, EngineState, PERSIST_VERSION};
+use super::state::DeviceKeys;
+use super::{Engine, EngineState, PERSIST_TAG};
 use crate::protocol::Rng;
 impl Engine {
     /// Wrap the held DEK, minting one from `rng` when absent.
     pub fn wrap_dek(
         &mut self,
+        mut state: EngineState,
         rng: &dyn Rng,
+        policy: Policy,
         secret: &UnlockSecret,
     ) -> Result<WrapDekOk, EngineError> {
         if self.dek.is_none() {
             self.dek = Some(AeadKey::from_bytes(rng.random32().into_bytes()));
+        }
+        if state.device.keys.is_none() {
+            state.device.keys = Some(DeviceKeys {
+                id: super::super::DeviceId::from(rng.random32()),
+                enc: self
+                    .suite
+                    .kem()
+                    .generate(policy, &KemSeed::from_pair(rng.random32(), rng.random32()))
+                    .map_err(|_| EngineError::MalformedPayload)?,
+                sign: self
+                    .suite
+                    .sign()
+                    .generate(policy, &SignSeed::from_pair(rng.random32(), rng.random32()))
+                    .map_err(|_| EngineError::MalformedPayload)?,
+            });
         }
         let dek = self.dek.as_ref().expect("dek");
         let salt: [u8; 16] = rng.random32().into_bytes()[..16].try_into().expect("16");
@@ -73,7 +93,10 @@ impl Engine {
             .suite
             .compress()
             .compress(&self.suite.canonical_json().encode(&json));
-        Ok(WrapDekOk { header: packed })
+        Ok(WrapDekOk {
+            header: packed,
+            state,
+        })
     }
 
     /// Derive the KEK and hold the DEK.
@@ -233,12 +256,42 @@ impl Engine {
         )
     }
 
+    pub(super) fn sealer_id(state: &EngineState) -> Result<super::super::DeviceId, EngineError> {
+        state
+            .device
+            .keys
+            .as_ref()
+            .map(|keys| keys.id)
+            .ok_or(EngineError::MalformedPersist)
+    }
+
+    pub(super) fn vault_key(
+        &self,
+        label: &[u8],
+        sealer: super::super::DeviceId,
+    ) -> Result<AeadKey, EngineError> {
+        let dek = self.require_dek()?;
+        let mut info = Vec::with_capacity(label.len() + 32);
+        info.extend_from_slice(label);
+        info.extend_from_slice(sealer.as_bytes());
+        Ok(AeadKey::from_bytes(
+            expand(
+                self.suite.hmac(),
+                &HmacSha256Key::from_bytes(*dek.as_bytes()),
+                &info,
+            )
+            .into_bytes(),
+        ))
+    }
+
     pub(super) fn persist_record(
         &self,
+        state: &EngineState,
         seq: PersistSeq,
         body: &DurableBody,
     ) -> Result<Vec<u8>, EngineError> {
-        let dek = self.require_dek()?;
+        let sealer = Self::sealer_id(state)?;
+        let key = self.vault_key(b"chuchotez/1/persist", sealer)?;
         if seq.as_u64() == u64::MAX {
             return Err(EngineError::MalformedPersist);
         }
@@ -250,11 +303,12 @@ impl Engine {
         let packed = self.suite.compress().compress(&canonical);
         let _ = self.suite.hash().hash(&packed);
         let mut nonce_bytes = [0u8; AEAD_NONCE_LEN];
-        nonce_bytes[..4].copy_from_slice(&PERSIST_VERSION.to_be_bytes());
+        nonce_bytes[..4].copy_from_slice(&PERSIST_TAG);
         nonce_bytes[4..].copy_from_slice(&seq.as_u64().to_be_bytes());
         let nonce = AeadNonce::from_bytes(nonce_bytes);
-        let ct = self.suite.aead().seal(dek, &nonce, b"", &packed);
-        let mut out = Vec::with_capacity(AEAD_NONCE_LEN + ct.len());
+        let ct = self.suite.aead().seal(&key, &nonce, b"", &packed);
+        let mut out = Vec::with_capacity(32 + AEAD_NONCE_LEN + ct.len());
+        out.extend_from_slice(sealer.as_bytes());
         out.extend_from_slice(&nonce_bytes);
         out.extend_from_slice(&ct);
         Ok(out)
@@ -311,10 +365,7 @@ impl Engine {
         actor: Actor,
         count_since: bool,
     ) -> Result<(), EngineError> {
-        let secret = state
-            .ticket(conversation_id)
-            .map(|t| t.secret)
-            .ok_or(EngineError::UnknownIds)?;
+        let secret = self.conv_secret(state, &conversation_id)?;
         let now = state.ticked;
         if let Some(chains) = state.chains_mut(conversation_id)
             && chains.heal.on_ephemeral
@@ -398,12 +449,15 @@ impl Engine {
         };
         if let Some(existing) = state.body(&tx_id) {
             if existing.payload == body.payload {
-                let persist = self.persist_record(state.next_seq, &existing)?;
+                let persist = self.persist_record(state, state.next_seq, &existing)?;
+                let seq = state.next_seq;
+                state.persist_log.insert(seq, tx_id);
+                state.next_seq = state.next_seq.saturating_add(1);
                 return Ok((tx_id, existing.clone(), persist));
             }
             return Err(EngineError::Equivocation);
         }
-        let persist = self.persist_record(state.next_seq, &body)?;
+        let persist = self.persist_record(state, state.next_seq, &body)?;
         let seq = state.next_seq;
         state.persist_log.insert(seq, tx_id);
         state.next_seq = state.next_seq.saturating_add(1);
@@ -419,6 +473,10 @@ impl Engine {
         payloads: Vec<TxPayload>,
     ) -> Result<MutateOk, EngineError> {
         let conversation_id = self.engine_conversation_id()?;
+        let mut state = state;
+        if let Some(rng) = rng {
+            self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        }
         let mut ok = self.mutate_on(state, conv_secret, conversation_id, payloads.clone())?;
         if let Some(rng) = rng {
             self.fan_engine_to_sync(&mut ok.state, rng, &payloads)?;

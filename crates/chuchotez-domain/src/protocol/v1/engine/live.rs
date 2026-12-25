@@ -30,13 +30,13 @@ pub(super) enum LiveChannel<'a> {
     Eph(&'a EphemeralChannel),
 }
 
-struct LiveRoute {
-    sort: ConversationSort,
-    persistents: Vec<DurableChannel>,
-    ephemerals: Vec<EphemeralChannel>,
-    send_tag_key: TagKey,
-    eph_send_tag_key: TagKey,
-    actor: Actor,
+pub(super) struct LiveRoute {
+    pub(super) sort: ConversationSort,
+    pub(super) persistents: Vec<DurableChannel>,
+    pub(super) ephemerals: Vec<EphemeralChannel>,
+    pub(super) send_tag_key: TagKey,
+    pub(super) eph_send_tag_key: TagKey,
+    pub(super) actor: Actor,
 }
 
 pub(super) fn live_persistent_only(sort: ConversationSort, payload: &TxPayload) -> bool {
@@ -107,7 +107,7 @@ impl Engine {
         payloads: &[TxPayload],
     ) -> Result<(), EngineError> {
         if state.established_secret(cid).is_none() {
-            return Ok(());
+            return Err(EngineError::WrongPhase);
         }
         for payload in payloads {
             let tx_id = self.tx_id(secret, payload);
@@ -205,6 +205,12 @@ impl Engine {
         if let Some(owed) = self.mint_if_owed(state, rng, cid, secret)? {
             let owed_payload = state.body(&owed).expect("owed").payload.clone();
             self.post_live(state, rng, cid, secret, owed, &owed_payload)?;
+            chain = self.sending_chain(state, cid, secret, &route)?;
+        }
+        if let Some(mixed) = self.mixed_chain(state, cid, route.sort, &chain, true) {
+            let epoch = chain.epoch.as_u64();
+            chain = mixed;
+            self.drop_mixed_shared(state, cid, true, epoch);
         }
         let body = state.body(&tx_id).expect("tx").clone();
         let mut packed = super::super::chain::packed_tx(&self.suite, &body);
@@ -350,7 +356,7 @@ impl Engine {
     }
 
     /// Chain position the next packet should use. A packet still waiting for a live acknowledgement stays ahead of the stored chain.
-    fn sending_chain(
+    pub(super) fn sending_chain(
         &self,
         state: &EngineState,
         cid: ConversationId,
@@ -426,7 +432,7 @@ impl Engine {
     }
 
     /// Channels, actor, and tag key for sending on this established conversation.
-    fn live_route(&self, state: &EngineState, cid: ConversationId) -> Option<LiveRoute> {
+    pub(super) fn live_route(&self, state: &EngineState, cid: ConversationId) -> Option<LiveRoute> {
         if let Some(route) = self.group_route(state, cid) {
             return Some(route);
         }
@@ -639,14 +645,42 @@ impl Engine {
                     }
                     cursor = step(self.suite.hmac(), &cursor);
                 }
-            } else if let Ok(opened) = open_at(&self.suite, &start, None, &[], now.as_u64(), body) {
-                state
-                    .established_mut(cid)
-                    .expect("row")
-                    .recv
-                    .insert(actor, opened.chain);
-                let persist = self.on_established(state, rng, cid, now, &opened.packet, true)?;
-                return Ok(Some(persist));
+            } else {
+                let mut cached = state
+                    .established(cid)
+                    .and_then(|chains| chains.skipped_mks.get(&actor).cloned())
+                    .unwrap_or_default();
+                cached.retain(|e| e.expires_at > now);
+                let mixed = self.mixed_chain(state, cid, sort, &start, false);
+                if let Ok(opened) = open_at(
+                    &self.suite,
+                    &start,
+                    mixed.as_ref(),
+                    &cached,
+                    now.as_u64(),
+                    body,
+                ) {
+                    if mixed
+                        .as_ref()
+                        .is_some_and(|mixed| opened.chain.epoch == mixed.epoch)
+                    {
+                        self.drop_mixed_shared(state, cid, false, start.epoch.as_u64());
+                    }
+                    cached.extend(opened.skipped.clone());
+                    cached.retain(|e| e.expires_at > now);
+                    let chains = state.established_mut(cid).expect("row");
+                    if cached.is_empty() {
+                        chains.skipped_mks.remove(&actor);
+                    } else {
+                        chains.skipped_mks.insert(actor.clone(), cached);
+                    }
+                    if !opened.from_cache {
+                        chains.recv.insert(actor, opened.chain);
+                    }
+                    let persist =
+                        self.on_established(state, rng, cid, now, &opened.packet, true)?;
+                    return Ok(Some(persist));
+                }
             }
         }
         Ok(None)
@@ -685,6 +719,16 @@ impl Engine {
         let Some(part) = frag_parts(packet) else {
             return Ok(Vec::new());
         };
+        if !state.frags.contains_key(&part.tx_id) {
+            let n = state
+                .frags
+                .values()
+                .filter(|set| set.conversation_id == cid)
+                .count();
+            if n >= 32 {
+                return Ok(Vec::new());
+            }
+        }
         let set = state
             .frags
             .entry(part.tx_id)
@@ -731,6 +775,31 @@ impl Engine {
         let json = self.suite.canonical_json().decode(&canonical).map_err(|_| EngineError::MalformedPayload)?;
             #[rustfmt::skip]
         let durable = durable_body_from_json(self.suite.b64u(), &json).map_err(|_| EngineError::MalformedPayload)?;
+            let engine_payload = matches!(
+                durable.payload,
+                TxPayload::EngineInit
+                    | TxPayload::EngineSetDefaults { .. }
+                    | TxPayload::EngineCreateUser { .. }
+                    | TxPayload::EngineCreateIdentity { .. }
+                    | TxPayload::EngineDeleteUser { .. }
+                    | TxPayload::EngineDeleteIdentity { .. }
+                    | TxPayload::EngineSetDisplayName { .. }
+                    | TxPayload::EngineUnsetDisplayName { .. }
+                    | TxPayload::EngineSetProfilePic { .. }
+                    | TxPayload::EngineSetDeviceName { .. }
+                    | TxPayload::EngineKickDevice { .. }
+            );
+            if !engine_payload && durable.conversation_id != cid {
+                return Err(EngineError::MalformedPayload);
+            }
+            let secret = if engine_payload {
+                self.engine_secret()?
+            } else {
+                self.conv_secret(state, &cid)?
+            };
+            if self.tx_id(&secret, &durable.payload) != part.tx_id {
+                return Err(EngineError::MalformedPayload);
+            }
             if state
                 .body(&part.tx_id)
                 .is_some_and(|existing| existing.payload == durable.payload)
@@ -741,15 +810,15 @@ impl Engine {
         let _gate = self.handshake_ingest_gate(state, cid, &durable.payload)?;
             let seq = state.next_seq;
             #[rustfmt::skip]
-        let rec = self.persist_record(seq, &durable)?;
+        let rec = self.persist_record(state, seq, &durable)?;
             state.persist_log.insert(seq, part.tx_id);
             state.next_seq = state.next_seq.saturating_add(1);
             state.insert_body(part.tx_id, durable.clone())?;
-            self.on_group_payload(state, rng, cid, &durable.payload)?;
             let sender = state
                 .sort_of(cid)
                 .and_then(|sort| super::helpers::actor_for(sort, &packet_actor(packet)))
                 .unwrap_or_else(Actor::handshake);
+            self.on_group_payload(state, rng, cid, &durable.payload, Some(sender.as_bytes()))?;
             state
                 .established_mut(cid)
                 .expect("row")
@@ -795,7 +864,7 @@ pub(super) fn local_material(
 }
 
 /// Tag keys the peer published in the handshake intro. Listen tags are derived from these.
-fn intro_tag_keys(
+pub(super) fn intro_tag_keys(
     state: &EngineState,
     parent: ConversationId,
     signing: &[u8],
@@ -873,7 +942,10 @@ mod tests {
         ));
         assert!(live_persistent_only(
             ConversationSort::Synchronization,
-            &TxPayload::Wrap { kem_ct: vec![] }
+            &TxPayload::Wrap {
+                advertise_tx: Tag::from_bytes([0; 32]),
+                kem_ct: vec![]
+            }
         ));
         assert!(live_persistent_only(
             ConversationSort::DirectMessage,

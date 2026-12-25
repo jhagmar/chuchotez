@@ -9,13 +9,21 @@ use super::super::{
 use super::helpers::*;
 use super::query::*;
 use super::state::*;
-use super::{Engine, EngineState, FOLD_VERSION};
+use super::{Engine, EngineState, FOLD_TAG, FOLD_VERSION, PERSIST_TAG};
 use std::collections::{BTreeMap, BTreeSet};
 impl Engine {
     /// Fold a snapshot of watermark txs. `WrongPhase` when a persist seq's tx
     /// is outside the watermark.
     pub fn fold(&self, state: EngineState) -> Result<FoldOk, EngineError> {
-        let dek = self.require_dek()?;
+        let mut state = state;
+        cap_frags(&mut state);
+        let sealer = state
+            .device
+            .keys
+            .as_ref()
+            .map(|keys| keys.id)
+            .unwrap_or(super::super::DeviceId::from_bytes([0; 32]));
+        let key = self.vault_key(b"chuchotez/1/fold", sealer)?;
         let seq = state.next_seq;
         if seq.as_u64() == u64::MAX {
             return Err(EngineError::MalformedPersist);
@@ -142,13 +150,14 @@ impl Engine {
             .ok_or(EngineError::BodyTooLarge)?;
         let packed = self.suite.compress().compress(&canonical);
         let mut nonce_bytes = [0u8; AEAD_NONCE_LEN];
-        nonce_bytes[..4].copy_from_slice(&FOLD_VERSION.to_be_bytes());
+        nonce_bytes[..4].copy_from_slice(&FOLD_TAG);
         nonce_bytes[4..].copy_from_slice(&seq.as_u64().to_be_bytes());
         let ct = self
             .suite
             .aead()
-            .seal(dek, &AeadNonce::from_bytes(nonce_bytes), b"", &packed);
-        let mut snapshot = Vec::with_capacity(AEAD_NONCE_LEN + ct.len());
+            .seal(&key, &AeadNonce::from_bytes(nonce_bytes), b"", &packed);
+        let mut snapshot = Vec::with_capacity(32 + AEAD_NONCE_LEN + ct.len());
+        snapshot.extend_from_slice(sealer.as_bytes());
         snapshot.extend_from_slice(&nonce_bytes);
         snapshot.extend_from_slice(&ct);
         Ok(FoldOk {
@@ -166,18 +175,27 @@ impl Engine {
         mut state: EngineState,
         persist: &[u8],
     ) -> Result<EngineState, EngineError> {
-        let dek = self.require_dek()?;
-        if persist.len() < AEAD_NONCE_LEN {
+        let _ = self.require_dek()?;
+        if persist.len() < 32 + AEAD_NONCE_LEN {
             return Err(EngineError::MalformedPersist);
         }
-        let nonce_bytes: [u8; AEAD_NONCE_LEN] = persist[..AEAD_NONCE_LEN]
+        let sealer = super::super::DeviceId::from_bytes(
+            persist[..32]
+                .try_into()
+                .map_err(|_| EngineError::MalformedPersist)?,
+        );
+        let nonce_bytes: [u8; AEAD_NONCE_LEN] = persist[32..32 + AEAD_NONCE_LEN]
             .try_into()
             .map_err(|_| EngineError::MalformedPersist)?;
-        let ct = &persist[AEAD_NONCE_LEN..];
+        if nonce_bytes[..4] != PERSIST_TAG {
+            return Err(EngineError::MalformedPersist);
+        }
+        let key = self.vault_key(b"chuchotez/1/persist", sealer)?;
+        let ct = &persist[32 + AEAD_NONCE_LEN..];
         let packed = self
             .suite
             .aead()
-            .open(dek, &AeadNonce::from_bytes(nonce_bytes), b"", ct)
+            .open(&key, &AeadNonce::from_bytes(nonce_bytes), b"", ct)
             .map_err(|_| EngineError::MalformedPersist)?;
         let canonical = self
             .suite
@@ -214,10 +232,17 @@ impl Engine {
             return Err(EngineError::Equivocation);
         }
         let is_confirm = matches!(body.payload, TxPayload::Confirm);
+        let kick = match &body.payload {
+            TxPayload::EngineKickDevice { device_id } => Some(*device_id),
+            _ => None,
+        };
         let conversation_id = body.conversation_id;
         state.insert_body(tx_id, body)?;
         if is_confirm {
             let _ = self.spawn_child(&mut state, conversation_id);
+        }
+        if let Some(device_id) = kick {
+            self.note_device_kick(&mut state, device_id)?;
         }
         let seq = PersistSeq::from_u64(u64::from_be_bytes(
             nonce_bytes[4..]
@@ -234,11 +259,16 @@ impl Engine {
 
     /// Apply a folded snapshot.
     pub fn apply_folded(&self, snapshot: &[u8]) -> Result<EngineState, EngineError> {
-        let dek = self.require_dek()?;
-        if snapshot.len() < AEAD_NONCE_LEN {
+        let _ = self.require_dek()?;
+        if snapshot.len() < 32 + AEAD_NONCE_LEN {
             return Err(EngineError::MalformedPersist);
         }
-        let nonce_bytes: [u8; AEAD_NONCE_LEN] = snapshot[..AEAD_NONCE_LEN]
+        let sealer = super::super::DeviceId::from_bytes(
+            snapshot[..32]
+                .try_into()
+                .map_err(|_| EngineError::MalformedPersist)?,
+        );
+        let nonce_bytes: [u8; AEAD_NONCE_LEN] = snapshot[32..32 + AEAD_NONCE_LEN]
             .try_into()
             .map_err(|_| EngineError::MalformedPersist)?;
         let ver = u32::from_be_bytes(
@@ -249,14 +279,15 @@ impl Engine {
         if ver != FOLD_VERSION {
             return Err(EngineError::MalformedPersist);
         }
+        let key = self.vault_key(b"chuchotez/1/fold", sealer)?;
         let packed = self
             .suite
             .aead()
             .open(
-                dek,
+                &key,
                 &AeadNonce::from_bytes(nonce_bytes),
                 b"",
-                &snapshot[AEAD_NONCE_LEN..],
+                &snapshot[32 + AEAD_NONCE_LEN..],
             )
             .map_err(|_| EngineError::MalformedPersist)?;
         let canonical = self
@@ -310,6 +341,9 @@ impl Engine {
             }
         }
         if let Some(Json::Array(items)) = get("frags") {
+            if items.len() > 32 {
+                return Err(EngineError::MalformedPersist);
+            }
             for item in items {
                 let Json::Object(m) = item else {
                     return Err(EngineError::MalformedPersist);
@@ -449,5 +483,20 @@ impl Engine {
                 .map_err(|_| EngineError::MalformedPersist)?;
         }
         Ok(state)
+    }
+}
+
+fn cap_frags(state: &mut EngineState) {
+    let mut by_cid: BTreeMap<ConversationId, Vec<Tag>> = BTreeMap::new();
+    for (tx_id, set) in &state.frags {
+        by_cid.entry(set.conversation_id).or_default().push(*tx_id);
+    }
+    for ids in by_cid.values() {
+        if ids.len() <= 32 {
+            continue;
+        }
+        for tx_id in ids.iter().skip(32) {
+            state.frags.remove(tx_id);
+        }
     }
 }

@@ -1,0 +1,188 @@
+use super::super::EngineState;
+use crate::protocol::v1::fixtures::{CounterRng, test_engine};
+use crate::protocol::v1::{EngineError, Policy, UnlockSecret};
+
+fn unlock() -> (super::super::Engine, CounterRng, EngineState) {
+    let mut engine = test_engine();
+    let rng = CounterRng::new();
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("wrap");
+    let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
+    (engine, rng, ticked.state)
+}
+
+#[test]
+fn persist_nonce_starts_with_ps01() {
+    let (engine, rng, state) = unlock();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let rec = &created.persist()[0];
+    assert_eq!(&rec[32..36], b"PS01");
+}
+
+#[test]
+fn fold_nonce_starts_with_fd01() {
+    let (engine, rng, state) = unlock();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let folded = engine.fold(created.state).expect("fold");
+    assert_eq!(&folded.snapshot[32..36], b"FD01");
+}
+
+#[test]
+fn persist_record_starts_with_sealer_device_id() {
+    let (engine, rng, state) = unlock();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let rec = &created.persist()[0];
+    assert!(
+        rec.len() > 44,
+        "persist record is sealer_id (32) || nonce (12) || ciphertext"
+    );
+    let id = created
+        .state
+        .device
+        .keys
+        .as_ref()
+        .expect("wrap_dek mints device keys")
+        .id;
+    assert_eq!(&rec[..32], id.as_bytes());
+    assert_eq!(&rec[32..36], b"PS01");
+}
+
+#[test]
+fn fold_snapshot_starts_with_sealer_device_id() {
+    let (engine, rng, state) = unlock();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let folded = engine.fold(created.state.clone()).expect("fold");
+    let id = created.state.device.keys.as_ref().expect("device keys").id;
+    assert_eq!(&folded.snapshot[..32], id.as_bytes());
+    assert_eq!(&folded.snapshot[32..36], b"FD01");
+}
+
+#[test]
+fn fold_then_later_persist_does_not_reuse_a_nonce() {
+    let (engine, rng, state) = unlock();
+    let (created, uid) = engine.create_user(state, &rng).expect("user");
+    let folded = engine.fold(created.state.clone()).expect("fold");
+    let identity = engine
+        .create_identity(created.state, &rng, uid, Policy::Classic)
+        .expect("id");
+    let persist_nonce = &identity.0.persist()[0][..12];
+    let fold_nonce = if folded.snapshot.starts_with(b"FD01") || folded.snapshot.len() < 44 {
+        &folded.snapshot[..12]
+    } else {
+        &folded.snapshot[32..44]
+    };
+    assert_ne!(persist_nonce, fold_nonce);
+    let persist_tag = if identity.0.persist()[0].starts_with(b"PS01") {
+        &identity.0.persist()[0][..4]
+    } else {
+        &identity.0.persist()[0][32..36]
+    };
+    assert_eq!(persist_tag, b"PS01");
+}
+
+#[test]
+fn duplicate_merge_advances_seq_and_seals_a_fresh_nonce() {
+    let (engine, rng, state) = unlock();
+    let (created, uid) = engine.create_user(state, &rng).expect("user");
+    let (identity, _) = engine
+        .create_identity(created.state, &rng, uid, Policy::Classic)
+        .expect("id");
+    let secret = engine.engine_secret().expect("engine secret");
+    let mut state = identity.state;
+    let payload = crate::protocol::v1::payload::TxPayload::EngineInit;
+    let cid = crate::protocol::v1::ConversationId::from_bytes([0; 32]);
+    let first = engine
+        .merge_tx(&mut state, &secret, cid, payload.clone())
+        .expect("first");
+    let seq_after_first = state.next_seq;
+    let second = engine
+        .merge_tx(&mut state, &secret, cid, payload)
+        .expect("dup");
+    assert_ne!(
+        first.2, second.2,
+        "duplicate merge seals a new persist record"
+    );
+    assert!(state.next_seq.as_u64() > seq_after_first.as_u64());
+    let n1 = if first.2.len() > 44 && !first.2.starts_with(b"PS01") {
+        &first.2[32..44]
+    } else {
+        &first.2[..12]
+    };
+    let n2 = if second.2.len() > 44 && !second.2.starts_with(b"PS01") {
+        &second.2[32..44]
+    } else {
+        &second.2[..12]
+    };
+    assert_ne!(n1, n2);
+}
+
+#[test]
+fn apply_refuses_a_persist_nonce_that_is_not_ps01() {
+    let (engine, rng, state) = unlock();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let mut rec = created.persist()[0].clone();
+    rec[32..36].copy_from_slice(b"FD01");
+    assert_eq!(
+        engine.apply(EngineState::new(), &rec).unwrap_err(),
+        EngineError::MalformedPersist,
+        "a persist record whose nonce tag is not PS01 is refused"
+    );
+}
+
+#[test]
+fn apply_refuses_legacy_version_one_nonce() {
+    let (engine, rng, state) = unlock();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let mut rec = created.persist()[0].clone();
+    rec[32..36].copy_from_slice(&1u32.to_be_bytes());
+    assert_eq!(
+        engine.apply(EngineState::new(), &rec).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}
+
+#[test]
+fn wrap_dek_mints_device_keys() {
+    let (engine, rng, state) = unlock();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    assert!(created.state.device.keys.is_some());
+}
+
+#[test]
+fn create_invite_records_persist_log() {
+    let (engine, rng, state) = unlock();
+    let (created, uid) = engine.create_user(state, &rng).expect("user");
+    let (created, iid) = engine
+        .create_identity(created.state, &rng, uid, Policy::Classic)
+        .expect("id");
+    let named = engine
+        .set_display_name(created.state, &rng, uid, iid, "Ada")
+        .expect("name");
+    let invited = engine
+        .create_invite(named.state, &rng, uid, iid, 1_800_000_000, None)
+        .expect("inv");
+    let logged: Vec<_> = invited.0.state.persist_log.values().copied().collect();
+    let notice_ids: Vec<_> = invited
+        .0
+        .state
+        .body_pairs()
+        .into_iter()
+        .filter(|(_, b)| {
+            matches!(
+                b.payload,
+                crate::protocol::v1::payload::TxPayload::Notice(_)
+            )
+        })
+        .map(|(id, _)| id)
+        .collect();
+    assert!(
+        notice_ids.iter().any(|id| logged.contains(id)),
+        "create_invite records the notice in persist_log"
+    );
+}

@@ -15,7 +15,10 @@ impl CanonicalJson for Rfc8785 {
 
     fn decode(&self, bytes: &[u8]) -> Result<Json, CanonicalJsonError> {
         let text = core::str::from_utf8(bytes).map_err(|_| CanonicalJsonError::Invalid)?;
-        let mut p = Parser { rest: text };
+        let mut p = Parser {
+            rest: text,
+            depth: 0,
+        };
         let value = p.value()?;
         p.skip_ws();
         if !p.rest.is_empty() {
@@ -85,6 +88,7 @@ fn write_string(s: &str, out: &mut String) {
 
 struct Parser<'a> {
     rest: &'a str,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -182,11 +186,16 @@ impl<'a> Parser<'a> {
     }
 
     fn array(&mut self) -> Result<Json, CanonicalJsonError> {
+        self.depth = self.depth.saturating_add(1);
+        if self.depth > 32 {
+            return Err(CanonicalJsonError::Invalid);
+        }
         self.rest = self.rest.get(1..).ok_or(CanonicalJsonError::Invalid)?;
         self.skip_ws();
         let mut items = Vec::new();
         if self.rest.starts_with(']') {
             self.rest = &self.rest[1..];
+            self.depth = self.depth.saturating_sub(1);
             return Ok(Json::Array(items));
         }
         loop {
@@ -198,6 +207,7 @@ impl<'a> Parser<'a> {
             }
             if self.rest.starts_with(']') {
                 self.rest = &self.rest[1..];
+                self.depth = self.depth.saturating_sub(1);
                 return Ok(Json::Array(items));
             }
             return Err(CanonicalJsonError::Invalid);
@@ -205,11 +215,16 @@ impl<'a> Parser<'a> {
     }
 
     fn object(&mut self) -> Result<Json, CanonicalJsonError> {
+        self.depth = self.depth.saturating_add(1);
+        if self.depth > 32 {
+            return Err(CanonicalJsonError::Invalid);
+        }
         self.rest = self.rest.get(1..).ok_or(CanonicalJsonError::Invalid)?;
         self.skip_ws();
         let mut members = Vec::new();
         if self.rest.starts_with('}') {
             self.rest = &self.rest[1..];
+            self.depth = self.depth.saturating_sub(1);
             return Ok(Json::Object(members));
         }
         loop {
@@ -229,6 +244,7 @@ impl<'a> Parser<'a> {
             }
             if self.rest.starts_with('}') {
                 self.rest = &self.rest[1..];
+                self.depth = self.depth.saturating_sub(1);
                 return Ok(Json::Object(members));
             }
             return Err(CanonicalJsonError::Invalid);
@@ -365,6 +381,32 @@ mod tests {
                 ("a".into(), Json::Bool(true)),
                 ("b".into(), Json::Bool(false)),
             ])
+        );
+    }
+
+    #[test]
+    fn decode_refuses_nesting_deeper_than_32() {
+        let port = Rfc8785;
+        let mut nested = String::from("true");
+        for _ in 0..33 {
+            nested = format!("[{nested}]");
+        }
+        assert_eq!(
+            port.decode(nested.as_bytes()).unwrap_err(),
+            CanonicalJsonError::Invalid
+        );
+        let mut ok = String::from("true");
+        for _ in 0..32 {
+            ok = format!("[{ok}]");
+        }
+        assert!(port.decode(ok.as_bytes()).is_ok());
+        let mut nested_obj = String::from("true");
+        for _ in 0..33 {
+            nested_obj = format!("{{\"a\":{nested_obj}}}");
+        }
+        assert_eq!(
+            port.decode(nested_obj.as_bytes()).unwrap_err(),
+            CanonicalJsonError::Invalid
         );
     }
 }
