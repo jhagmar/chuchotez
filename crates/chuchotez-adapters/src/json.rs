@@ -367,4 +367,22 @@ mod tests {
             ])
         );
     }
+
+    #[test]
+    fn decode_refuses_nesting_deeper_than_32() {
+        let port = Rfc8785;
+        let mut nested = String::from("true");
+        for _ in 0..33 {
+            nested = format!("[{nested}]");
+        }
+        assert_eq!(
+            port.decode(nested.as_bytes()).unwrap_err(),
+            CanonicalJsonError::Invalid
+        );
+        let mut ok = String::from("true");
+        for _ in 0..32 {
+            ok = format!("[{ok}]");
+        }
+        assert!(port.decode(ok.as_bytes()).is_ok());
+    }
 }

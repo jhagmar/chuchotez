@@ -1,0 +1,29 @@
+//! Engine tests, split by scenario.
+
+mod a_row_rejects_another_phases_transaction;
+mod actor_sort_and_watermark_edges;
+mod advertise_wrap_ack_and_mix;
+mod flaw_fold;
+mod flaw_group;
+mod flaw_heal;
+mod flaw_ingest;
+mod flaw_pad;
+mod flaw_queues;
+mod flaw_ratchet;
+mod flaw_sync;
+mod flaw_vault;
+mod fold_snapshot_parse_errors;
+mod fold_tree_phases_and_parse_errors;
+mod handshake_intros_confirming_and_failures;
+mod handshake_sync_intros;
+mod heal_searches_then_retransmits_and_falls_back;
+mod host_cycle_acks_a_post_and_a_blob;
+mod ingest_list_merges_notice_and_completes_bin;
+mod invite_packets_open_from_ticket_secret;
+mod library_edges;
+mod live_path_sync_uses_device_actor;
+mod live_path_waits_then_falls_back;
+mod query_adt_debug;
+mod support;
+mod tick_user_identity_invite;
+mod watermark_expire_live_ack_and_fold_fields;

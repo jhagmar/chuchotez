@@ -795,7 +795,7 @@ pub(super) fn local_material(
 }
 
 /// Tag keys the peer published in the handshake intro. Listen tags are derived from these.
-fn intro_tag_keys(
+pub(super) fn intro_tag_keys(
     state: &EngineState,
     parent: ConversationId,
     signing: &[u8],

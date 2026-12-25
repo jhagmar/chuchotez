@@ -92,4 +92,17 @@ mod tests {
         assert_eq!(format!("{port:?}"), "Deflate");
         let _ = CompressError::Codec;
     }
+
+    #[test]
+    fn some_deflate_outputs_end_in_zero() {
+        let port = Deflate;
+        let found = (0u16..512).any(|n| {
+            let src = n.to_be_bytes();
+            port.compress(&src).last() == Some(&0)
+        });
+        assert!(
+            found,
+            "raw deflate can end in 0x00, so pad/unpad must be self-delimiting"
+        );
+    }
 }
