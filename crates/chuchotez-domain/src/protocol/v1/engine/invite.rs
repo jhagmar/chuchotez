@@ -69,6 +69,7 @@ impl Engine {
             payload,
         };
         let persist = self.persist_record(&state, state.next_seq, &body)?;
+        state.persist_log.insert(state.next_seq, tx_id);
         state.next_seq = state.next_seq.saturating_add(1);
         state.put_dm_inviter(
             user_id,
@@ -270,6 +271,7 @@ impl Engine {
             payload,
         };
         let persist = self.persist_record(&state, state.next_seq, &body)?;
+        state.persist_log.insert(state.next_seq, tx_id);
         state.next_seq = state.next_seq.saturating_add(1);
         let ticket = Ticket {
             secret,

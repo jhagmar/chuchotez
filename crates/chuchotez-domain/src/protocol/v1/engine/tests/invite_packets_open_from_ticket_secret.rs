@@ -111,6 +111,7 @@ fn invite_packets_open_from_ticket_secret() {
             .into_iter()
             .collect(),
     );
+    acked.cover_last_acks();
     engine.fold(acked).expect("fack");
     let ch = ticket.persistents[0].clone();
     let tag_key =
