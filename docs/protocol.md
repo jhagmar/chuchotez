@@ -1144,6 +1144,7 @@ TxAdvertise = {
 }
 
 TxWrap = {
+  advertise_tx: Tag,
   kem_ct: KemCiphertext,
 }
 
@@ -1195,6 +1196,7 @@ TxGroupWrap = {
   to: SigningPublicKey,
   from: SigningPublicKey,
   kem_ct: KemCiphertext,
+  advertise_tx: Tag,
 }
 
 GroupMember = {

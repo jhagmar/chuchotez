@@ -353,7 +353,11 @@ pub(crate) fn payload_to_json(b64u: &dyn Base64Url, payload: &TxPayload) -> Json
         TxPayload::Advertise { encaps_pk } => {
             members.push(("encaps_pk".into(), bstr(b64u, encaps_pk)));
         }
-        TxPayload::Wrap { kem_ct } => {
+        TxPayload::Wrap {
+            advertise_tx,
+            kem_ct,
+        } => {
+            members.push(("advertise_tx".into(), bstr(b64u, advertise_tx.as_bytes())));
             members.push(("kem_ct".into(), bstr(b64u, kem_ct)));
         }
         TxPayload::Ack { ratchet_ack } => {
@@ -383,6 +387,7 @@ pub(crate) fn payload_to_json(b64u: &dyn Base64Url, payload: &TxPayload) -> Json
             members.push(("to".into(), bstr(b64u, &w.to)));
             members.push(("from".into(), bstr(b64u, &w.from)));
             members.push(("kem_ct".into(), bstr(b64u, &w.kem_ct)));
+            members.push(("advertise_tx".into(), bstr(b64u, w.advertise_tx.as_bytes())));
         }
     }
     Json::Object(members)
@@ -1041,8 +1046,9 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
             })
         }
         "v1-wrap" => {
-            extra_ok(m, &["type", "kem_ct"])?;
+            extra_ok(m, &["type", "advertise_tx", "kem_ct"])?;
             Ok(TxPayload::Wrap {
+                advertise_tx: get_tag(b64u, m, "advertise_tx")?,
                 kem_ct: get_bstr(b64u, m, "kem_ct")?,
             })
         }
@@ -1083,11 +1089,12 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         }
         "v1-group-roster" => Ok(TxPayload::GroupRoster(parse_roster(b64u, m)?)),
         "v1-group-wrap" => {
-            extra_ok(m, &["type", "to", "from", "kem_ct"])?;
+            extra_ok(m, &["type", "to", "from", "kem_ct", "advertise_tx"])?;
             Ok(TxPayload::GroupWrap(TxGroupWrap {
                 to: crate::protocol::v1::SigningPublicKey::from_bytes(get_bstr(b64u, m, "to")?),
                 from: crate::protocol::v1::SigningPublicKey::from_bytes(get_bstr(b64u, m, "from")?),
                 kem_ct: get_bstr(b64u, m, "kem_ct")?,
+                advertise_tx: get_tag(b64u, m, "advertise_tx")?,
             }))
         }
         "v1-group-leave" => {

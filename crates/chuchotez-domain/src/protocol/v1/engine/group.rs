@@ -638,7 +638,7 @@ impl Engine {
             #[rustfmt::skip]
             let kem_ct = seal_group_secret(self, rng, policy, &member.encryption_pk, secret.as_bytes())?;
             #[rustfmt::skip]
-            let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupWrap(TxGroupWrap { to: member.signing_pk, from: owner_pk.clone(), kem_ct }))?;
+            let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupWrap(TxGroupWrap { to: member.signing_pk, from: owner_pk.clone(), kem_ct, advertise_tx: tx_id }))?;
             #[rustfmt::skip]
             self.post_live(state, rng, ids.conversation_id, &secret, tx_id, &body.payload)?;
         }

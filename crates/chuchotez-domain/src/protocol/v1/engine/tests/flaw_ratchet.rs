@@ -34,6 +34,7 @@ fn absorb_peer_wraps_binds_the_named_advertise() {
                     counter: 0,
                 },
                 payload: TxPayload::Wrap {
+                    advertise_tx: Tag::from_bytes([0; 32]),
                     kem_ct: vec![9; kem_len],
                 },
             },

@@ -45,21 +45,23 @@ impl Engine {
             .established(cid)
             .map(|c| c.ratchet.known.iter().map(|k| k.wrap_tx).collect())
             .unwrap_or_default();
-        let wraps: Vec<(Tag, Vec<u8>)> = state
+        let wraps: Vec<(Tag, Tag, Vec<u8>)> = state
             .body_pairs()
             .into_iter()
             .filter_map(|(id, body)| match &body.payload {
-                TxPayload::Wrap { kem_ct }
-                    if body.conversation_id == cid
-                        && !minted.contains(&id)
-                        && !known.contains(&id) =>
+                TxPayload::Wrap {
+                    advertise_tx,
+                    kem_ct,
+                } if body.conversation_id == cid
+                    && !minted.contains(&id)
+                    && !known.contains(&id) =>
                 {
-                    Some((id, kem_ct.clone()))
+                    Some((id, *advertise_tx, kem_ct.clone()))
                 }
                 _ => None,
             })
             .collect();
-        for (wrap_tx, ct) in wraps {
+        for (wrap_tx, advertise_tx, ct) in wraps {
             if ct.len() != kem_ct_len(policy) {
                 continue;
             }
@@ -67,26 +69,27 @@ impl Engine {
                 .established(cid)
                 .map(|c| c.ratchet.unused.clone())
                 .unwrap_or_default();
-            for (index, sk) in unused.iter().enumerate() {
-                let Ok(shared) = self.suite.kem().unwrap(policy, &sk.sk, &ct) else {
-                    continue;
-                };
-                if shared.len() != super::super::kem::KEM_SHARED_LEN {
-                    continue;
-                }
-                let mut bytes = [0u8; 32];
-                bytes.copy_from_slice(&shared);
-                if let Some(chains) = state.established_mut(cid) {
-                    chains.ratchet.unused.remove(index);
-                    chains.ratchet.known.push(KnownShared {
-                        wrap_tx,
-                        shared: Secret::from_bytes(bytes),
-                        ct_hash: digest_tag(self, &ct),
-                        from_us: false,
-                        encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()),
-                    });
-                }
-                break;
+            let Some(index) = unused.iter().position(|sk| sk.tx_id == advertise_tx) else {
+                continue;
+            };
+            let sk = &unused[index];
+            let Ok(shared) = self.suite.kem().unwrap(policy, &sk.sk, &ct) else {
+                continue;
+            };
+            if shared.len() != super::super::kem::KEM_SHARED_LEN {
+                continue;
+            }
+            let mut bytes = [0u8; 32];
+            bytes.copy_from_slice(&shared);
+            if let Some(chains) = state.established_mut(cid) {
+                chains.ratchet.unused.remove(index);
+                chains.ratchet.known.push(KnownShared {
+                    wrap_tx,
+                    shared: Secret::from_bytes(bytes),
+                    ct_hash: digest_tag(self, &ct),
+                    from_us: false,
+                    encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()),
+                });
             }
         }
     }
@@ -278,6 +281,7 @@ impl Engine {
             bytes.copy_from_slice(&shared);
             return Some(Minted {
                 payload: TxPayload::Wrap {
+                    advertise_tx: id,
                     kem_ct: kem_ct.clone(),
                 },
                 effect: Effect::Wrap {

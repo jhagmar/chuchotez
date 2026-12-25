@@ -190,7 +190,10 @@ fn advertise_wrap_ack_and_mix() {
                     wall_ms: 0,
                     counter: 0,
                 },
-                payload: TxPayload::Wrap { kem_ct: ct },
+                payload: TxPayload::Wrap {
+                    advertise_tx: sk_tx,
+                    kem_ct: ct,
+                },
             },
         )
         .expect("tx");
@@ -203,7 +206,10 @@ fn advertise_wrap_ack_and_mix() {
                     wall_ms: 0,
                     counter: 0,
                 },
-                payload: TxPayload::Wrap { kem_ct: vec![1] },
+                payload: TxPayload::Wrap {
+                    advertise_tx: Tag::from_bytes([0; 32]),
+                    kem_ct: vec![1],
+                },
             },
         )
         .expect("tx");
@@ -219,7 +225,10 @@ fn advertise_wrap_ack_and_mix() {
                     wall_ms: 0,
                     counter: 0,
                 },
-                payload: TxPayload::Wrap { kem_ct: reject },
+                payload: TxPayload::Wrap {
+                    advertise_tx: Tag::from_bytes([0; 32]),
+                    kem_ct: reject,
+                },
             },
         )
         .expect("tx");
@@ -235,7 +244,10 @@ fn advertise_wrap_ack_and_mix() {
                     wall_ms: 0,
                     counter: 0,
                 },
-                payload: TxPayload::Wrap { kem_ct: short_ss },
+                payload: TxPayload::Wrap {
+                    advertise_tx: Tag::from_bytes([0; 32]),
+                    kem_ct: short_ss,
+                },
             },
         )
         .expect("tx");
@@ -274,12 +286,14 @@ fn advertise_wrap_ack_and_mix() {
         (
             wrap_a,
             TxPayload::Wrap {
+                advertise_tx: Tag::from_bytes([0; 32]),
                 kem_ct: vec![2; 32],
             },
         ),
         (
             wrap_b,
             TxPayload::Wrap {
+                advertise_tx: Tag::from_bytes([0; 32]),
                 kem_ct: vec![3; 32],
             },
         ),
@@ -489,6 +503,7 @@ fn advertise_wrap_ack_and_mix() {
                         counter: 0,
                     },
                     payload: TxPayload::Wrap {
+                        advertise_tx: Tag::from_bytes([0; 32]),
                         kem_ct: vec![i; 32],
                     },
                 },
@@ -544,6 +559,7 @@ fn advertise_wrap_ack_and_mix() {
                 counter: 0,
             },
             payload: TxPayload::Wrap {
+                advertise_tx: Tag::from_bytes([0; 32]),
                 kem_ct: vec![9; 32],
             },
         },
@@ -594,6 +610,7 @@ fn advertise_wrap_ack_and_mix() {
                     counter: 0,
                 },
                 payload: TxPayload::Wrap {
+                    advertise_tx: Tag::from_bytes([0; 32]),
                     kem_ct: vec![i; 32],
                 },
             },

@@ -63,6 +63,7 @@ pub(super) enum RatchetTx {
         encaps_pk: super::super::EncryptionPublicKey,
     },
     Wrap {
+        advertise_tx: Tag,
         kem_ct: Vec<u8>,
     },
     Ack {
@@ -239,7 +240,13 @@ impl RatchetTx {
     pub(super) fn from_payload(payload: TxPayload) -> Option<Self> {
         match payload {
             TxPayload::Advertise { encaps_pk } => Some(Self::Advertise { encaps_pk }),
-            TxPayload::Wrap { kem_ct } => Some(Self::Wrap { kem_ct }),
+            TxPayload::Wrap {
+                advertise_tx,
+                kem_ct,
+            } => Some(Self::Wrap {
+                advertise_tx,
+                kem_ct,
+            }),
             TxPayload::Ack { ratchet_ack } => Some(Self::Ack { ratchet_ack }),
             _ => None,
         }
@@ -250,7 +257,11 @@ impl RatchetTx {
             Self::Advertise { encaps_pk } => TxPayload::Advertise {
                 encaps_pk: encaps_pk.clone(),
             },
-            Self::Wrap { kem_ct } => TxPayload::Wrap {
+            Self::Wrap {
+                advertise_tx,
+                kem_ct,
+            } => TxPayload::Wrap {
+                advertise_tx: *advertise_tx,
                 kem_ct: kem_ct.clone(),
             },
             Self::Ack { ratchet_ack } => TxPayload::Ack {

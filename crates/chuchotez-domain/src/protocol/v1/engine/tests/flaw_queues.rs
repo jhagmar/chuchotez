@@ -94,6 +94,7 @@ fn wrap_json_includes_advertise_tx() {
     let json = crate::protocol::v1::codec::payload_to_json(
         pair.engine.suite.b64u(),
         &crate::protocol::v1::payload::TxPayload::Wrap {
+            advertise_tx: crate::protocol::v1::Tag::from_bytes([0; 32]),
             kem_ct: vec![1, 2, 3],
         },
     );
@@ -113,6 +114,7 @@ fn group_wrap_json_includes_advertise_tx() {
                 to: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
                 from: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2; 32]),
                 kem_ct: vec![1, 2, 3],
+                advertise_tx: Tag::from_bytes([0; 32]),
             },
         ),
     );

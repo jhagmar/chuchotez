@@ -196,6 +196,7 @@ fn a_row_rejects_another_phases_transaction() {
             body(
                 dm,
                 TxPayload::Wrap {
+                    advertise_tx: Tag::from_bytes([0; 32]),
                     kem_ct: vec![1; 32],
                 },
             ),

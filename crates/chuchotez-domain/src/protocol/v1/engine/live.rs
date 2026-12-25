@@ -890,7 +890,10 @@ mod tests {
         ));
         assert!(live_persistent_only(
             ConversationSort::Synchronization,
-            &TxPayload::Wrap { kem_ct: vec![] }
+            &TxPayload::Wrap {
+                advertise_tx: Tag::from_bytes([0; 32]),
+                kem_ct: vec![]
+            }
         ));
         assert!(live_persistent_only(
             ConversationSort::DirectMessage,

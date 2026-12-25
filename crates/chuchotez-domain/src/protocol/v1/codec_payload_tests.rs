@@ -167,7 +167,10 @@ fn payload_roundtrips() {
     roundtrip(TxPayload::Advertise {
         encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1]),
     });
-    roundtrip(TxPayload::Wrap { kem_ct: vec![2] });
+    roundtrip(TxPayload::Wrap {
+        advertise_tx: Tag::from_bytes([0; 32]),
+        kem_ct: vec![2],
+    });
     roundtrip(TxPayload::Ack { ratchet_ack: tag });
     roundtrip(TxPayload::Name { name: name() });
     roundtrip(TxPayload::Photo {
@@ -205,6 +208,7 @@ fn payload_roundtrips() {
         to: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![1]),
         from: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![2]),
         kem_ct: vec![3],
+        advertise_tx: tag,
     }));
     roundtrip(TxPayload::GroupKick {
         signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),

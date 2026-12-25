@@ -378,6 +378,8 @@ pub enum TxPayload {
     },
     /// Encaps wrap.
     Wrap {
+        /// Advertise transaction this wrap answers.
+        advertise_tx: Tag,
         /// KEM ciphertext.
         kem_ct: Vec<u8>,
     },
@@ -685,6 +687,8 @@ pub struct TxGroupWrap {
     pub from: super::sign::SigningPublicKey,
     /// Wrap ciphertext.
     pub kem_ct: Vec<u8>,
+    /// Advertise transaction this wrap answers.
+    pub advertise_tx: Tag,
 }
 
 /// Vault header.
