@@ -140,6 +140,13 @@ pad(bytes, n) → n bytes | refuse
 `bytes` is not shorter than `n`.
 
 ```
+unpad(bytes) → bytes
+```
+
+`unpad` drops trailing `0x00` bytes and the preceding `0x01`. A body whose
+last non-zero byte is not `0x01` yields empty bytes.
+
+```
 text(bytes) → string
 untext(string) → bytes | refuse
 ```
@@ -153,7 +160,8 @@ parse(bytes) → value | refuse
 ```
 
 `canonical` is the unique byte spelling of a domain value, via the JSON
-mapping `J` in Serialization. `parse` inverts that spelling.
+mapping `J` in Serialization. `parse` inverts that spelling and refuses a
+value whose arrays and objects nest deeper than 32.
 
 ```
 seal(key, nonce, plaintext) → bytes
@@ -893,7 +901,13 @@ tx_id = mac(expand(conversation_secret, "chuchotez/1/tx-id"), canonical(payload)
 on DM or Sync, `group_secret` on a Group, and
 `expand(dek, "chuchotez/1/engine")` on engine txs. A complete `DurableBody`
 enters the CRDT set. Same `tx_id` and same `payload` is one tx. Same
-`tx_id` and a different `payload` is Equivocation.
+`tx_id` and a different `payload` is Equivocation. On an established row,
+ingest recomputes `tx_id` from the opened payload and refuses a body whose
+`conversation_id` is not that row. Handshake ingest rekeys the row to
+`DurableBody.conversation_id` unless that id already names another row.
+EngineState keeps at most 32 incomplete fragment sets per conversation. A
+new fragment set past that bound is dropped. `applyFolded` refuses a
+snapshot that carries more than 32 incomplete fragment sets.
 
 `set_xor` is the XOR of every complete `tx_id` in the conversation set
 (engine set on Synchronization and for engine txs). `PacketTxFragLast`
@@ -1147,7 +1161,12 @@ TxWrap = {
   advertise_tx: Tag,
   kem_ct: KemCiphertext,
 }
+```
 
+`advertise_tx` is the `tx_id` of the `TxAdvertise` whose unused `sk` opens
+`kem_ct`.
+
+```
 TxAck = {
   ratchet_ack: Tag,
 }
@@ -1198,7 +1217,12 @@ TxGroupWrap = {
   kem_ct: KemCiphertext,
   advertise_tx: Tag,
 }
+```
 
+`advertise_tx` is the `tx_id` of the `TxAdvertise` whose unused `sk` opens
+`kem_ct`.
+
+```
 GroupMember = {
   signing_pk: SigningPublicKey,
   encryption_pk: PublicKey,
@@ -1217,10 +1241,14 @@ Persistent/Ephemeral lists (omitted copies `Defaults`), and the creator
 tag keys. `TxGroupRoster.members` carries every accepted member’s keys.
 
 `TxGroupInvite` is small: no wrap list. After `TxGroupAccept` on that DM, the
-owner posts `TxGroupRoster` on the Group Persistent and on each remaining
-member’s DM, then one `TxGroupWrap` per remaining member `encryption_pk`.
-Kick: owner signs a new `TxGroupRoster` without that `signing_pk`; survivors
-mint new sending chains and one `TxGroupWrap` per remaining `encryption_pk`.
+owner promotes the pending invitee whose `signing_pk` matches the accept
+sender, then posts `TxGroupRoster` on the Group Persistent and on each
+remaining member’s DM, then one `TxGroupWrap` per remaining member
+`encryption_pk`. A roster applies only when its `epoch` is greater than the
+stored epoch, and it keeps the live chains and channels of members who
+remain. Kick: owner signs a new `TxGroupRoster` without that `signing_pk`;
+survivors mint new sending chains and one `TxGroupWrap` per remaining
+`encryption_pk`.
 
 #### TxEngine records
 
@@ -1290,7 +1318,9 @@ TxSyncDek = {
 `ct` is the KEM ciphertext, a 12-byte nonce, and an AEAD of the DEK under
 `expand(shared, "chuchotez/1/sync-dek")`. On confirm the inviter posts that
 body in `poll`. The other device opens it from the ingested body and holds
-the DEK.
+the DEK. Holding that wrap is `WrongPhase` when this Engine already holds a
+DEK or the state has no Sync handshake. `openSyncDek` opens the same wrap
+with this device encryption key.
 
 An empty `EngineState` (no engine txs) accepts `createUser`, `setDefaults`,
 and `receiveSyncTicket`. `createUser` and `setDefaults` mint `TxEngineInit`
@@ -1392,10 +1422,11 @@ write set.
 
 #### Live path
 
-DirectMessage and Synchronization durable txs (except `TxAdvertise`,
-`TxWrap`, and `TxAck`, which are always Persistent and MAY also copy on
-Ephemeral) use a live path when the conversation’s `ephemerals` list is
-nonempty.
+Live delivery requires an established DirectMessage, Group, or
+Synchronization row (`WrongPhase` on a handshake). DirectMessage and
+Synchronization durable txs (except `TxAdvertise`, `TxWrap`, and `TxAck`,
+which are always Persistent and MAY also copy on Ephemeral) use a live path
+when the conversation’s `ephemerals` list is nonempty.
 
 Coming online, the Engine MAY mint `PacketPresence` or `PacketPresenceActive`
 on Ephemeral as a liveness probe. After a matching live ack from the required
@@ -1548,9 +1579,11 @@ nonce      byte[12]   "PS01" || be<64>u(seq)
 record     = sealer_id || nonce || lock(persist_key, nonce, DurableBody)
 ```
 
-`seq` is unique for that sealer. Fold includes only watermark txs. The
+`seq` is unique for that sealer. `apply` opens a record only when the nonce
+starts with `PS01`. A duplicate merge reseals the existing body at
+`next_seq` and records that seq. Fold includes only watermark txs. The
 command log holds durable txs not in the watermark plus persist seqs of
-engine txs still unfolder.
+engine txs still unfolded.
 
 ---
 
@@ -1872,7 +1905,12 @@ declare class Engine {
   constructor(defaults: Defaults)
   unlock(header: Uint8Array, secret: UnlockSecret): Result<void>
   lock(): void
-  wrapDek(state: EngineState, policy: Policy, secret: UnlockSecret): Result<WrapDekOk>
+  wrapDek(
+    state: EngineState,
+    rng: Rng,
+    policy: Policy,
+    secret: UnlockSecret,
+  ): Result<WrapDekOk>
   fold(state: EngineState): Result<FoldOk>
   getDefaults(state: EngineState): Result<Defaults>
   setDefaults(state: EngineState, defaults: Defaults): Result<MutateOk>
@@ -1950,6 +1988,7 @@ declare class Engine {
   setDeviceName(state: EngineState, rng: Rng, name: string): Result<MutateOk>
   kickDevice(state: EngineState, rng: Rng, deviceId: DeviceId): Result<MutateOk>
   leaveSync(state: EngineState, rng: Rng): Result<MutateOk>
+  openSyncDek(state: EngineState, ct: Uint8Array): Result<void>
   setDisplayName(
     state: EngineState,
     rng: Rng,
@@ -2028,6 +2067,12 @@ declare class Engine {
     replyTo: Uint8Array | null,
     caption: string | null,
   ): Result<MutateOk>
+  openMedia(
+    state: EngineState,
+    conversationId: ConversationId,
+    hash: Tag,
+    blob: Uint8Array,
+  ): Result<Uint8Array>
   editMessage(
     state: EngineState,
     rng: Rng,
@@ -2096,6 +2141,7 @@ DM are two rows. `createSyncInvite` mints `DeviceId` with `random32()` on the
 first call and device encryption/signing keygen for that Policy. `sendMedia` attachments length is 1..=4; each attachment is one `TxMedia`
 pointer. `packed(DurableBody)` that
 cannot split into ≤ 64 fragments of packet `frag` is `BodyTooLarge`.
+`openMedia` opens `nonce || seal(media_key, media_bytes)` and checks `hash`.
 `createInvite` omitted `persistents` copies `Defaults.persistents`.
 Channel lists freeze at mint. `createInvite` MUST refuse when `expires` is less than or equal to the ticked
 now. `createIdentity` keygen uses that identity’s `Policy` for the lifetime
@@ -2119,7 +2165,9 @@ Owner is in the roster immediately (`GroupEstablished`). Parallel
 including the inviter. `addGroupMember` of a pending invitee is `WrongPhase`.
 `kickGroupMember` on a `GroupOffer` contact drops the offer. `kickDevice` of
 this device is `WrongPhase`. Removing another device drops that device's link
-and makes new sending keys for the conversations that remain. `leaveSync`
+and makes new sending keys for the conversations that remain. Each remaining
+Synchronization secret becomes
+`expand(secret, "chuchotez/1/sync-rekey" || kicked_device_id)`. `leaveSync`
 unlinks this device. Last remaining
 device after leave/kick is legal. `receiveSyncTicket` is `EmptyEngineRequired`
 unless EngineState has no users. Until an engine `TxEngineCreateUser` tx is merged,
@@ -2128,8 +2176,11 @@ and `identityId` of 32 zero bytes. `setDeviceName` is required after
 `TicketReceived` before intro mint. `fold` is `WrongPhase` when `seq` includes
 a persist record whose tx is outside the watermark. Fold MAY drop txs with
 `expire_at` ≤ ticked now from the snapshot. `wrapDek` takes `EngineState`,
-`Policy`, and an unlock secret, mints this device's keys for that `Policy`,
-and returns a `VaultHeader` wrapping the held DEK with the updated state.
+`Rng`, `Policy`, and an unlock secret, mints a DEK when none is held, mints
+this device's keys for that `Policy`, and returns a `VaultHeader` wrapping
+the held DEK with the updated state. `applyFolded` restores chat senders,
+a group offer photo, a failed group reason, and kicked device ids.
+`apply` of a `TxEngineKickDevice` record notes that device id.
 `setConversationPrefs` on a Group:
 receipts, typing, online, and wake are this member’s `TxPrefs`;
 `disappear_after` is owner-only group-wide; `notification_privacy` is
@@ -2152,8 +2203,10 @@ DM and Sync durable sends follow the live path: Ephemeral first, Persistent
 after 3 ticked seconds without the required live XOR-acks, omitted Persistent
 when those acks arrive (`TxAdvertise`, `TxWrap`, and `TxAck` always
 Persistent). Group durable sends are Persistent only. Host retries `post` /
-`send` / blob PUT until success, then `writeAck` / `writeBlobAck`. Mapper
-credentials stay with the host adapter.
+`send` / blob PUT until success, then `writeAck` / `writeBlobAck`.
+`writeAck` removes one matching durable write, or one matching ephemeral
+write when no durable write matches. Mapper credentials stay with the host
+adapter.
 
 ---
 
@@ -2279,12 +2332,13 @@ and writes a new header (`salt` is fresh). Header bytes:
 header file = packed(VaultHeader)
 ```
 
-The host mints `dek` with `random32()`, builds `VaultHeader`, writes the
-header file, then `unlock`s. `Engine.unlock` derives the matching KEK, `open`s
-the wrap, and holds the DEK. After Sync dump-by-heal, `wrapDek` returns a
-header for that held DEK. `Engine.lock` zeros the DEK. `fold` writes a
-snapshot sealed with the DEK; the host stores those bytes as the folded file
-and drops log records whose txs are in the watermark. Folded file:
+`wrapDek` mints `dek` with `random32()` when none is held, builds
+`VaultHeader`, and returns the packed header with the updated state. The
+host writes the header file, then `unlock`s. `Engine.unlock` derives the
+matching KEK, `open`s the wrap, and holds the DEK. `Engine.lock` zeros the
+DEK. `fold` writes a snapshot sealed under `fold_key`; the host stores those
+bytes as the folded file and drops log records whose txs are in the
+watermark. Folded file:
 
 ```
 sealer_id    byte[32]
@@ -2294,8 +2348,9 @@ snapshot     = sealer_id || fold_nonce || seal(fold_key, fold_nonce, folded_byte
 ```
 
 `folded_bytes` is the Engine snapshot of watermark txs through `seq`. Fold MAY
-omit txs with `expire_at` ≤ ticked now. Reload is `unlock`,
-`applyFolded` of the snapshot, then `apply` of remaining log records.
+omit txs with `expire_at` ≤ ticked now. `applyFolded` opens a snapshot only
+when the nonce starts with `FD01`. Reload is `unlock`, `applyFolded` of the
+snapshot, then `apply` of remaining log records.
 
 The inviter wraps DEK to the invitee device `encryption_pk` (from the invitee
 intro) as part of Sync handshake completion so the invitee can `open` persist
