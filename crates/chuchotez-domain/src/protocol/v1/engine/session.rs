@@ -429,7 +429,14 @@ impl Engine {
             .writes
             .retain(|w| !(w.channel == channel && w.tag == tag && w.body.as_slice() == body));
         if state.writes.len() == before {
-            return Err(EngineError::UnknownWrite);
+            let Some(index) = state
+                .eph_writes
+                .iter()
+                .position(|w| w.tag == tag && w.body.as_slice() == body)
+            else {
+                return Err(EngineError::UnknownWrite);
+            };
+            state.eph_writes.remove(index);
         }
         self.advance_ack_phases(&mut state);
         Ok(MutateOk {

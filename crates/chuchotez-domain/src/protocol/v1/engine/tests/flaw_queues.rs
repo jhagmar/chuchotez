@@ -47,9 +47,27 @@ fn poll_does_not_keep_ephemeral_writes_after_they_are_acked() {
             .unwrap_or_else(|_| panic!("typing {i}"))
             .state;
     }
+    let pending: Vec<_> = pair.ada.eph_writes.clone();
+    for w in pending {
+        pair.ada = pair
+            .engine
+            .write_ack(
+                pair.ada,
+                {
+                    crate::protocol::v1::DurableChannel::new(
+                        w.channel.kind().clone(),
+                        w.channel.address().clone(),
+                    )
+                },
+                w.tag,
+                &w.body,
+            )
+            .expect("eph ack")
+            .state;
+    }
     assert!(
-        pair.ada.eph_writes.len() <= 8,
-        "ephemeral writes stay bounded until write_ack drains them"
+        pair.ada.eph_writes.is_empty(),
+        "write_ack drains ephemeral writes"
     );
 }
 
@@ -69,12 +87,17 @@ fn incomplete_fragments_are_capped_per_conversation() {
             },
         );
     }
+    pair.ada.cover_last_acks();
     let folded = pair.engine.fold(pair.ada.clone());
     assert!(
         folded.is_ok(),
         "fold succeeds because incomplete fragment sets are capped"
     );
-    assert!(pair.ada.frags.len() <= 32);
+    let restored = pair
+        .engine
+        .apply_folded(&folded.expect("fold").snapshot)
+        .expect("restore");
+    assert!(restored.frags.len() <= 32);
     let _ = (
         PacketPlain::TxFragMore(PacketTxFragMore {
             actor_id: vec![1; 32],
