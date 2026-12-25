@@ -34,12 +34,20 @@ fn ingest_refuses_a_packet_whose_tx_id_does_not_match_the_payload() {
     let real = pair.engine.tx_id(&secret, &body.payload);
     let forged = Tag::from_bytes([0x5a; 32]);
     assert_ne!(real, forged);
-    let (channel, tag, packet) =
+    let (channel, tag, packets) =
         seal_dm_packet(&pair.engine, &pair.ada, &pair.rng, cid, forged, &body);
-    let ingested = pair
-        .engine
-        .ingest_packet(pair.bob.clone(), &pair.rng, channel, tag, &packet)
-        .map(|ok| ok.state);
+    let mut bob = pair.bob.clone();
+    let mut ingested = Ok(bob.clone());
+    for packet in packets {
+        ingested = pair
+            .engine
+            .ingest_packet(bob, &pair.rng, channel.clone(), tag, &packet)
+            .map(|ok| ok.state);
+        if ingested.is_err() {
+            break;
+        }
+        bob = ingested.clone().expect("state");
+    }
     assert!(
         ingested.is_err(),
         "ingest refuses a packet whose tx_id does not match the payload MAC"
@@ -65,12 +73,20 @@ fn established_ingest_refuses_a_body_for_another_conversation() {
     let body = text_body(other, "cross-row");
     let secret = pair.ada.established_secret(cid).expect("secret");
     let tx_id = pair.engine.tx_id(&secret, &body.payload);
-    let (channel, tag, packet) =
+    let (channel, tag, packets) =
         seal_dm_packet(&pair.engine, &pair.ada, &pair.rng, cid, tx_id, &body);
-    let ingested = pair
-        .engine
-        .ingest_packet(pair.bob.clone(), &pair.rng, channel, tag, &packet)
-        .map(|ok| ok.state);
+    let mut bob = pair.bob.clone();
+    let mut ingested = Ok(bob.clone());
+    for packet in packets {
+        ingested = pair
+            .engine
+            .ingest_packet(bob, &pair.rng, channel.clone(), tag, &packet)
+            .map(|ok| ok.state);
+        if ingested.is_err() {
+            break;
+        }
+        bob = ingested.clone().expect("state");
+    }
     assert!(
         ingested.is_err(),
         "ingest refuses a body whose conversation_id is not the opening row"

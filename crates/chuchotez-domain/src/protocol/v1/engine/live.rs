@@ -758,6 +758,31 @@ impl Engine {
         let json = self.suite.canonical_json().decode(&canonical).map_err(|_| EngineError::MalformedPayload)?;
             #[rustfmt::skip]
         let durable = durable_body_from_json(self.suite.b64u(), &json).map_err(|_| EngineError::MalformedPayload)?;
+            let engine_payload = matches!(
+                durable.payload,
+                TxPayload::EngineInit
+                    | TxPayload::EngineSetDefaults { .. }
+                    | TxPayload::EngineCreateUser { .. }
+                    | TxPayload::EngineCreateIdentity { .. }
+                    | TxPayload::EngineDeleteUser { .. }
+                    | TxPayload::EngineDeleteIdentity { .. }
+                    | TxPayload::EngineSetDisplayName { .. }
+                    | TxPayload::EngineUnsetDisplayName { .. }
+                    | TxPayload::EngineSetProfilePic { .. }
+                    | TxPayload::EngineSetDeviceName { .. }
+                    | TxPayload::EngineKickDevice { .. }
+            );
+            if !engine_payload && durable.conversation_id != cid {
+                return Err(EngineError::MalformedPayload);
+            }
+            let secret = if engine_payload {
+                self.engine_secret()?
+            } else {
+                self.conv_secret(state, &cid)?
+            };
+            if self.tx_id(&secret, &durable.payload) != part.tx_id {
+                return Err(EngineError::MalformedPayload);
+            }
             if state
                 .body(&part.tx_id)
                 .is_some_and(|existing| existing.payload == durable.payload)

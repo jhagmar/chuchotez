@@ -230,7 +230,7 @@ pub(super) fn seal_dm_packet(
 ) -> (
     crate::protocol::v1::DurableChannel,
     crate::protocol::v1::Tag,
-    Vec<u8>,
+    Vec<Vec<u8>>,
 ) {
     use crate::protocol::v1::chain::{
         join, mk, next_fragment, packed_tx, seal_packet, set_xor_for,
@@ -250,20 +250,37 @@ pub(super) fn seal_dm_packet(
             )
             .expect("join")
         });
-    let packed = packed_tx(&engine.suite, body);
+    let mut packed = packed_tx(&engine.suite, body);
     let set_xor = set_xor_for(state.body_pairs(), cid);
-    let (plain, _) = next_fragment(
-        &engine.suite,
-        &packed,
-        packet_tx_id,
-        set_xor,
-        chain.packet_seq.as_u64(),
-        0,
-        actor.as_bytes(),
-    )
-    .expect("frag");
-    let sealed =
-        seal_packet(&engine.suite, rng, &mk(engine.suite.hmac(), &chain), &plain).expect("seal");
+    let mut chain = chain;
+    let mut sealed = Vec::new();
+    let mut frag_i = 0u64;
+    loop {
+        let (plain, n) = next_fragment(
+            &engine.suite,
+            &packed,
+            packet_tx_id,
+            set_xor,
+            chain.packet_seq.as_u64(),
+            frag_i,
+            actor.as_bytes(),
+        )
+        .expect("frag");
+        let finished = matches!(
+            plain,
+            crate::protocol::v1::payload::PacketPlain::TxFragLast(_)
+        );
+        sealed.push(
+            seal_packet(&engine.suite, rng, &mk(engine.suite.hmac(), &chain), &plain)
+                .expect("seal"),
+        );
+        chain = crate::protocol::v1::chain::step(engine.suite.hmac(), &chain);
+        packed = packed.get(n..).unwrap_or_default().to_vec();
+        frag_i = frag_i.saturating_add(1);
+        if finished {
+            break;
+        }
+    }
     let parent = state.established_parent(cid).expect("parent");
     let (send_tag_key, _) =
         super::super::live::intro_tag_keys(state, parent, &signing).expect("tags");
