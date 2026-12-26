@@ -467,6 +467,10 @@ impl Engine {
         if self.dek.is_some() {
             return Err(EngineError::WrongPhase);
         }
+        self.hold_opened_dek(state, ct)
+    }
+
+    fn hold_opened_dek(&mut self, state: &EngineState, ct: &[u8]) -> Result<(), EngineError> {
         let policy = state
             .bodies()
             .iter()
@@ -493,10 +497,13 @@ impl Engine {
         state: &EngineState,
         ct: &[u8],
     ) -> Result<(), EngineError> {
-        if self.dek.is_some() || !state.has_sync_handshake() {
+        if !state.has_sync_handshake() {
             return Err(EngineError::WrongPhase);
         }
-        self.open_sync_dek(state, ct)
+        if self.dek.is_some() && !sync_invitee(state) {
+            return Err(EngineError::WrongPhase);
+        }
+        self.hold_opened_dek(state, ct)
     }
 
     /// Set conversation prefs.
@@ -562,6 +569,15 @@ fn seal_sync_dek(
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&sealed);
     Ok(out)
+}
+
+fn sync_invitee(state: &EngineState) -> bool {
+    state.device.conversations.values().any(|node| {
+        matches!(
+            &node.kind,
+            super::party::DeviceConversation::SyncHandshake { party, .. } if !party.is_inviter()
+        )
+    })
 }
 
 fn open_sync_dek(
