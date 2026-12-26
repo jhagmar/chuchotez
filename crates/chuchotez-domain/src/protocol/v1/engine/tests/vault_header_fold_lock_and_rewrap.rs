@@ -1,0 +1,216 @@
+//! vault header fold lock and rewrap.
+
+use super::support::unlock_tick;
+use crate::protocol::v1::fixtures::{CounterRng, test_engine};
+use crate::protocol::v1::payload::VAULT_MAX_UNCOMPRESSED;
+use crate::protocol::v1::{EngineError, EngineState, Json, Policy, UnlockSecret};
+
+#[test]
+fn two_folds_of_the_same_state_use_distinct_nonces() {
+    let (engine, rng, state) = unlock_tick();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let first = engine.fold(created.state.clone()).expect("fold-a");
+    let second = engine.fold(created.state).expect("fold-b");
+    assert_ne!(
+        &first.snapshot[32..44],
+        &second.snapshot[32..44],
+        "each fold seals under a unique FD01 nonce"
+    );
+}
+
+#[test]
+fn failed_wrap_dek_leaves_the_engine_locked() {
+    let mut engine = test_engine();
+    let rng = CounterRng::new();
+    assert_eq!(
+        engine
+            .wrap_dek(
+                EngineState::new(),
+                &rng,
+                Policy::Classic,
+                &UnlockSecret::Passphrase("short".into()),
+            )
+            .unwrap_err(),
+        EngineError::UnlockFailed
+    );
+    assert_eq!(
+        engine.tick(EngineState::new(), 1).unwrap_err(),
+        EngineError::Locked
+    );
+}
+
+#[test]
+fn rewrap_keeps_the_other_vault_secret() {
+    let mut engine = test_engine();
+    let rng = CounterRng::new();
+    let pass = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("pass");
+    let prf = engine
+        .wrap_dek(
+            pass.state,
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Prf([8; 32]),
+        )
+        .expect("prf");
+    engine.lock();
+    engine
+        .unlock(&prf.header, &UnlockSecret::Passphrase("passpass".into()))
+        .expect("passphrase wrap remains after a PRF rewrap");
+}
+
+#[test]
+fn wrap_dek_refuses_a_non_nfc_passphrase() {
+    let mut engine = test_engine();
+    let rng = CounterRng::new();
+    assert!(
+        engine
+            .wrap_dek(
+                EngineState::new(),
+                &rng,
+                Policy::Classic,
+                &UnlockSecret::Passphrase("passpasse\u{0301}".into()),
+            )
+            .is_err(),
+        "passphrase is Unicode NFC"
+    );
+}
+
+#[test]
+fn unlock_refuses_a_vault_header_with_an_extra_member() {
+    let mut engine = test_engine();
+    let rng = CounterRng::new();
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("wrap");
+    let raw = engine
+        .suite
+        .compress()
+        .decompress(&wrapped.header, VAULT_MAX_UNCOMPRESSED)
+        .expect("z");
+    let json = engine.suite.canonical_json().decode(&raw).expect("j");
+    let Json::Object(mut members) = json else {
+        panic!("header");
+    };
+    members.push(("extra".into(), Json::Bool(true)));
+    let packed = engine
+        .suite
+        .compress()
+        .compress(&engine.suite.canonical_json().encode(&Json::Object(members)));
+    engine.lock();
+    assert_eq!(
+        engine
+            .unlock(&packed, &UnlockSecret::Passphrase("passpass".into()))
+            .unwrap_err(),
+        EngineError::UnlockFailed
+    );
+}
+
+#[test]
+fn apply_folded_refuses_a_forged_tx_id() {
+    let (engine, rng, state) = unlock_tick();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let folded = engine.fold(created.state).expect("fold");
+    let sealer =
+        crate::protocol::v1::DeviceId::from_bytes(folded.snapshot[..32].try_into().unwrap());
+    let nonce =
+        crate::protocol::v1::AeadNonce::from_bytes(folded.snapshot[32..44].try_into().unwrap());
+    let key = engine
+        .vault_key(b"chuchotez/1/fold", sealer)
+        .expect("fold key");
+    let packed = engine
+        .suite
+        .aead()
+        .open(&key, &nonce, b"", &folded.snapshot[44..])
+        .expect("open");
+    let canonical = engine
+        .suite
+        .compress()
+        .decompress(
+            &packed,
+            crate::protocol::v1::payload::PERSIST_MAX_UNCOMPRESSED,
+        )
+        .expect("z");
+    let mut json = engine.suite.canonical_json().decode(&canonical).expect("j");
+    let Json::Object(members) = &mut json else {
+        panic!("snap");
+    };
+    let txs = members
+        .iter_mut()
+        .find(|(k, _)| k == "txs")
+        .map(|(_, v)| v)
+        .expect("txs");
+    let Json::Array(rows) = txs else {
+        panic!("txs");
+    };
+    let Json::Object(row) = &mut rows[0] else {
+        panic!("row");
+    };
+    let tx = row.iter_mut().find(|(k, _)| k == "tx_id").expect("id");
+    tx.1 = Json::String(engine.suite.b64u().encode(&[0x11; 32]));
+    let packed = engine
+        .suite
+        .compress()
+        .compress(&engine.suite.canonical_json().encode(&json));
+    let ct = engine.suite.aead().seal(&key, &nonce, b"", &packed);
+    let mut snapshot = folded.snapshot[..44].to_vec();
+    snapshot.extend_from_slice(&ct);
+    assert_eq!(
+        engine.apply_folded(&snapshot).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}
+
+#[test]
+fn apply_folded_refuses_an_extra_snapshot_member() {
+    let (engine, rng, state) = unlock_tick();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let folded = engine.fold(created.state).expect("fold");
+    let sealer =
+        crate::protocol::v1::DeviceId::from_bytes(folded.snapshot[..32].try_into().unwrap());
+    let nonce =
+        crate::protocol::v1::AeadNonce::from_bytes(folded.snapshot[32..44].try_into().unwrap());
+    let key = engine
+        .vault_key(b"chuchotez/1/fold", sealer)
+        .expect("fold key");
+    let packed = engine
+        .suite
+        .aead()
+        .open(&key, &nonce, b"", &folded.snapshot[44..])
+        .expect("open");
+    let canonical = engine
+        .suite
+        .compress()
+        .decompress(
+            &packed,
+            crate::protocol::v1::payload::PERSIST_MAX_UNCOMPRESSED,
+        )
+        .expect("z");
+    let json = engine.suite.canonical_json().decode(&canonical).expect("j");
+    let Json::Object(mut members) = json else {
+        panic!("snap");
+    };
+    members.push(("extra".into(), Json::Bool(true)));
+    let packed = engine
+        .suite
+        .compress()
+        .compress(&engine.suite.canonical_json().encode(&Json::Object(members)));
+    let ct = engine.suite.aead().seal(&key, &nonce, b"", &packed);
+    let mut snapshot = folded.snapshot[..44].to_vec();
+    snapshot.extend_from_slice(&ct);
+    assert_eq!(
+        engine.apply_folded(&snapshot).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}

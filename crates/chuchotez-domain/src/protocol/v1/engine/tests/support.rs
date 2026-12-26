@@ -2,6 +2,11 @@ use super::super::{Conversation, ConversationRef, Engine, EngineState};
 use crate::protocol::v1::fixtures::{CounterRng, test_engine};
 use crate::protocol::v1::{IdentityId, Policy, UnlockSecret, UserId};
 
+pub(super) use super::support_setup::{
+    confirming_inviter, confirming_pair, established_pair_with_ephemeral, group_live_pair,
+    invitee_ready, open_eph_plain, reseal_handshake, sync_after_user, unlock_tick,
+};
+
 pub(super) fn ack_all(engine: &Engine, mut state: EngineState) -> EngineState {
     loop {
         let poll = engine.poll(&state).expect("p");
