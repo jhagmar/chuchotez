@@ -119,6 +119,8 @@ pub(super) struct EstablishedChains {
     pub(super) typing: Option<TypingNote>,
     /// Latest presence time. Not folded.
     pub(super) presence_at: Option<UnixSeconds>,
+    /// Local notification privacy. `None` uses Defaults.
+    pub(super) notification_privacy: Option<super::super::NotificationPrivacy>,
 }
 
 impl std::ops::Deref for EstablishedChains {

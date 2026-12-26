@@ -281,20 +281,28 @@ fn identity_chain_json(
         IdentityConversation::DmHandshake { chains, .. } => {
             chains_json(b64u, cid, chains, None, None)
         }
-        IdentityConversation::DirectMessage { chains, .. } => chains_json(
-            b64u,
-            cid,
-            chains,
-            Some(&chains.ratchet),
-            Some(&chains.chat_senders),
+        IdentityConversation::DirectMessage { chains, .. } => with_notification_privacy(
+            chains_json(
+                b64u,
+                cid,
+                chains,
+                Some(&chains.ratchet),
+                Some(&chains.chat_senders),
+            ),
+            chains.notification_privacy,
         ),
-        IdentityConversation::Group(super::party::GroupPhase::Live(live)) => chains_json(
-            b64u,
-            cid,
-            &live.chains,
-            Some(&live.chains.ratchet),
-            Some(&live.chains.chat_senders),
-        ),
+        IdentityConversation::Group(super::party::GroupPhase::Live(live)) => {
+            with_notification_privacy(
+                chains_json(
+                    b64u,
+                    cid,
+                    &live.chains,
+                    Some(&live.chains.ratchet),
+                    Some(&live.chains.chat_senders),
+                ),
+                live.chains.notification_privacy,
+            )
+        }
         IdentityConversation::Group(_) => Vec::new(),
     }
 }
@@ -308,12 +316,15 @@ fn device_chain_json(
         DeviceConversation::SyncHandshake { chains, .. } => {
             chains_json(b64u, cid, chains, None, None)
         }
-        DeviceConversation::Synchronization { chains, .. } => chains_json(
-            b64u,
-            cid,
-            chains,
-            Some(&chains.ratchet),
-            Some(&chains.chat_senders),
+        DeviceConversation::Synchronization { chains, .. } => with_notification_privacy(
+            chains_json(
+                b64u,
+                cid,
+                chains,
+                Some(&chains.ratchet),
+                Some(&chains.chat_senders),
+            ),
+            chains.notification_privacy,
         ),
     }
 }
@@ -676,6 +687,19 @@ fn chains_json(
     fields
 }
 
+fn with_notification_privacy(
+    mut fields: Vec<(String, Json)>,
+    privacy: Option<super::super::NotificationPrivacy>,
+) -> Vec<(String, Json)> {
+    if let Some(privacy) = privacy {
+        fields.push((
+            "notification_privacy".into(),
+            Json::String(privacy.as_str().into()),
+        ));
+    }
+    fields
+}
+
 fn ratchet_json(b64u: &dyn Base64Url, ratchet: &super::state::Ratchet) -> Json {
     let minted = ratchet
         .minted
@@ -723,6 +747,7 @@ fn parse_identity_conv(
     };
     let cid = ConversationId::from_bytes(decode_fold32(b64u, field(m, "conversation_id")?)?);
     let (packet, ratchet, chat_senders) = parse_chains(b64u, m)?;
+    let notification_privacy = parse_notification_privacy(m)?;
     let kind = if let Some(hs) = optional(m, "handshake") {
         IdentityConversation::DmHandshake {
             party: parse_dm_party(b64u, hs)?,
@@ -733,22 +758,37 @@ fn parse_identity_conv(
         let Json::Object(d) = dm else {
             return Err(EngineError::MalformedPersist);
         };
+        let mut chains = established_from(packet, ratchet, chat_senders);
+        chains.notification_privacy = notification_privacy;
         IdentityConversation::DirectMessage {
             secret: Secret::from_bytes(decode_fold32(b64u, field(d, "secret")?)?),
             parent: ConversationId::from_bytes(decode_fold32(b64u, field(d, "parent")?)?),
             log: BTreeMap::new(),
-            chains: established_from(packet, ratchet, chat_senders),
+            chains,
         }
     } else if let Some(group) = optional(m, "group") {
         let mut phase = super::group::parse_group(b64u, group)?;
         if let super::party::GroupPhase::Live(live) = &mut phase {
             live.chains = established_from(packet, ratchet, chat_senders);
+            live.chains.notification_privacy = notification_privacy;
         }
         IdentityConversation::Group(phase)
     } else {
         return Err(EngineError::MalformedPersist);
     };
     Ok((cid, IdentityNode { kind }))
+}
+
+fn parse_notification_privacy(
+    m: &[(String, Json)],
+) -> Result<Option<super::super::NotificationPrivacy>, EngineError> {
+    match optional(m, "notification_privacy") {
+        None => Ok(None),
+        Some(Json::String(s)) => super::super::NotificationPrivacy::parse(s)
+            .map(Some)
+            .ok_or(EngineError::MalformedPersist),
+        Some(_) => Err(EngineError::MalformedPersist),
+    }
 }
 
 fn established_from(
@@ -773,6 +813,7 @@ fn parse_device_conv(
     };
     let cid = ConversationId::from_bytes(decode_fold32(b64u, field(m, "conversation_id")?)?);
     let (packet, ratchet, chat_senders) = parse_chains(b64u, m)?;
+    let notification_privacy = parse_notification_privacy(m)?;
     let kind = if let Some(hs) = optional(m, "handshake") {
         DeviceConversation::SyncHandshake {
             party: parse_sync_party(b64u, hs)?,
@@ -783,13 +824,15 @@ fn parse_device_conv(
         let Json::Object(d) = sync else {
             return Err(EngineError::MalformedPersist);
         };
+        let mut chains = established_from(packet, ratchet, chat_senders);
+        chains.notification_privacy = notification_privacy;
         DeviceConversation::Synchronization {
             secret: Secret::from_bytes(decode_fold32(b64u, field(d, "secret")?)?),
             parent: ConversationId::from_bytes(decode_fold32(b64u, field(d, "parent")?)?),
             #[rustfmt::skip]
             peer: super::super::DeviceId::from_bytes(decode_fold32(b64u, field(d, "peer")?)?),
             log: BTreeMap::new(),
-            chains: established_from(packet, ratchet, chat_senders),
+            chains,
         }
     } else {
         return Err(EngineError::MalformedPersist);

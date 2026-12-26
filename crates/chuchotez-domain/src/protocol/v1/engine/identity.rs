@@ -485,6 +485,9 @@ impl Engine {
             wake: prefs.wake,
         });
         let mut ok = self.mint_on(state, _rng, &ids, payload.clone())?;
+        if let Some(chains) = ok.state.established_mut(ids.conversation_id) {
+            chains.notification_privacy = Some(prefs.notification_privacy);
+        }
         if super::group::group_live(&ok.state, ids.conversation_id).is_some() {
             let secret = self.conv_secret(&ok.state, &ids.conversation_id)?;
             ok = self.finish_chat(ok, ids.conversation_id, &secret, &payload)?;

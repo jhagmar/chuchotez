@@ -227,7 +227,10 @@ pub(super) fn local_prefs(
         disappear_after: peer.disappear_after,
         wake_endpoint: peer.wake_endpoint,
         vapid_pk: peer.vapid_pk,
-        notification_privacy: engine.defaults.notification_privacy(),
+        notification_privacy: state
+            .established(cid)
+            .and_then(|chains| chains.notification_privacy)
+            .unwrap_or_else(|| engine.defaults.notification_privacy()),
     }
 }
 
