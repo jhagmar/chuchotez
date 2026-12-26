@@ -409,4 +409,21 @@ mod tests {
             CanonicalJsonError::Invalid
         );
     }
+
+    #[test]
+    fn parse_inverts_canonical() {
+        let port = Rfc8785;
+        assert_eq!(
+            port.decode(b"{ \"a\": 1 }").unwrap_err(),
+            CanonicalJsonError::Invalid
+        );
+        assert_eq!(
+            port.decode(br#"{"b":1,"a":2}"#).unwrap_err(),
+            CanonicalJsonError::Invalid
+        );
+        assert_eq!(
+            port.decode(br#"{"a":1,"a":2}"#).unwrap_err(),
+            CanonicalJsonError::Invalid
+        );
+    }
 }

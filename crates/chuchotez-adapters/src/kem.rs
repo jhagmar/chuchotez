@@ -107,4 +107,46 @@ mod tests {
             assert_eq!(opened.len(), 32);
         }
     }
+
+    #[test]
+    fn wrap_seed_split_matches_the_protocol() {
+        let port = LibcruxKem;
+        let keys_seed = KemSeed::from_bytes([3; KEM_SEED_LEN]);
+        let wrap_a = [9u8; KEM_SEED_LEN];
+        let mut wrap_b = wrap_a;
+        wrap_b[32] ^= 1;
+        wrap_b[63] ^= 1;
+        let pq = port.generate(Policy::PostQuantum, &keys_seed).expect("pq");
+        let hybrid = port.generate(Policy::Hybrid, &keys_seed).expect("hy");
+        let (_, pq_a) = port
+            .wrap(
+                Policy::PostQuantum,
+                pq.public_bytes(),
+                &KemSeed::from_bytes(wrap_a),
+            )
+            .expect("pq-a");
+        let (_, pq_b) = port
+            .wrap(
+                Policy::PostQuantum,
+                pq.public_bytes(),
+                &KemSeed::from_bytes(wrap_b),
+            )
+            .expect("pq-b");
+        let (_, hy_a) = port
+            .wrap(
+                Policy::Hybrid,
+                hybrid.public_bytes(),
+                &KemSeed::from_bytes([9; KEM_SEED_LEN]),
+            )
+            .expect("hy-a");
+        let (_, hy_b) = port
+            .wrap(
+                Policy::Hybrid,
+                hybrid.public_bytes(),
+                &KemSeed::from_bytes(wrap_b),
+            )
+            .expect("hy-b");
+        assert_eq!(hy_a, hy_b, "Hybrid wrap consumes the first 32 seed bytes");
+        assert_ne!(pq_a, pq_b, "PostQuantum wrap consumes all 64 seed bytes");
+    }
 }

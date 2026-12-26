@@ -141,6 +141,15 @@ mod tests {
     }
 
     #[test]
+    fn book_describes_shipped_live_path_and_group_mint() {
+        let book = include_str!("../../../docs/book.md");
+        assert!(
+            !book.contains("Live-path sends and group mint wait on later slices."),
+            "book.md describes shipped live-path sends and group mint"
+        );
+    }
+
+    #[test]
     fn std_engine_ingests_invite_notice() {
         let mut engine = v1::std_engine(sample_defaults());
         let rng = CounterRng(Cell::new(0));
