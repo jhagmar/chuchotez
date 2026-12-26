@@ -155,6 +155,28 @@ fn lock_drops_the_held_dek() {
 }
 
 #[test]
+fn apply_refuses_a_conversation_body_when_the_row_secret_is_missing() {
+    let (engine, rng, state) = unlock();
+    let (created, uid) = engine.create_user(state, &rng).expect("user");
+    let (created, iid) = engine
+        .create_identity(created.state, &rng, uid, Policy::Classic)
+        .expect("id");
+    let named = engine
+        .set_display_name(created.state, &rng, uid, iid, "Ada")
+        .expect("name");
+    let invited = engine
+        .create_invite(named.state, &rng, uid, iid, 1_800_000_000, None)
+        .expect("inv");
+    let rec = invited.0.persist()[0].clone();
+    let mut state = invited.0.state;
+    let _ = state.drop_conversation(invited.1);
+    assert_eq!(
+        engine.apply(state, &rec).unwrap_err(),
+        EngineError::UnknownIds
+    );
+}
+
+#[test]
 fn wrap_dek_mints_device_keys() {
     let (engine, rng, state) = unlock();
     let (created, _) = engine.create_user(state, &rng).expect("user");

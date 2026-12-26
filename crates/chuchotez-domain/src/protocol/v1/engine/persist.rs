@@ -3,8 +3,8 @@
 use super::super::codec::{durable_body_from_json, durable_body_to_json, durable_json};
 use super::super::payload::{PACKET_NONCE_LEN, PERSIST_MAX_UNCOMPRESSED, TxPayload};
 use super::super::{
-    AEAD_NONCE_LEN, AeadNonce, ConversationId, EngineError, FragIndex, Json, PersistSeq, Secret,
-    Tag, TagKey, TimeBin, UnixSeconds,
+    AEAD_NONCE_LEN, AeadNonce, ConversationId, EngineError, FragIndex, Json, PersistSeq, Tag,
+    TagKey, TimeBin, UnixSeconds,
 };
 use super::helpers::*;
 use super::query::*;
@@ -221,9 +221,7 @@ impl Engine {
             | TxPayload::EngineSetProfilePic { .. }
             | TxPayload::EngineSetDeviceName { .. }
             | TxPayload::EngineKickDevice { .. } => self.engine_secret()?,
-            _ => self
-                .conv_secret(&state, &body.conversation_id)
-                .unwrap_or(Secret::from_bytes(*body.conversation_id.as_bytes())),
+            _ => self.conv_secret(&state, &body.conversation_id)?,
         };
         let tx_id = self.tx_id(&secret, &body.payload);
         if let Some(existing) = state.body(&tx_id)
