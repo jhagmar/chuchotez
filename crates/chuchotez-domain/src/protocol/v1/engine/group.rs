@@ -422,6 +422,7 @@ impl Engine {
             TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
             TxPayload::GroupAccept { group_id } => self.note_accept(state, rng, *group_id, sender),
             TxPayload::GroupRoster(roster) => self.note_roster(state, cid, roster),
+            TxPayload::GroupLeave => self.note_leave(state, cid, sender),
             _ => Ok(()),
         }
     }
@@ -589,6 +590,22 @@ impl Engine {
                 conversation_id: group_id,
             },
         )
+    }
+
+    fn note_leave(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        sender: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        let Some(pk) = sender else {
+            return Ok(());
+        };
+        if let Some(live) = live_mut(state, cid) {
+            live.members
+                .retain(|member| member.signing_pk.as_bytes() != pk);
+        }
+        Ok(())
     }
 
     fn note_roster(
