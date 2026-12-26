@@ -298,11 +298,34 @@ impl Engine {
             signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk.to_vec()),
         };
         let mut ok = self.mint_on(state, rng, &ids, payload)?;
+        let (_, _, local_signing, _, _) =
+            self.identity_secret(&ok.state, &ids.user_id, &ids.identity_id)?;
         let live = live_mut(&mut ok.state, ids.conversation_id).expect("live");
         live.members.retain(|m| {
             m.signing_pk != crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk)
         });
         live.epoch = live.epoch.saturating_add(1);
+        let mut info = b"chuchotez/1/group-rekey".to_vec();
+        info.extend_from_slice(signing_pk);
+        live.secret = Secret::from_bytes(
+            expand(
+                self.suite.hmac(),
+                &HmacSha256Key::from_bytes(*live.secret.as_bytes()),
+                &info,
+            )
+            .into_bytes(),
+        );
+        live.chains.send.clear();
+        live.chains.recv.clear();
+        let chain = super::super::chain::join(
+            self.suite.hmac(),
+            &live.secret,
+            super::super::payload::ConversationSort::Group,
+            &local_signing,
+        )?;
+        live.chains
+            .send
+            .insert(crate::protocol::v1::Actor::signing(local_signing), chain);
         self.post_roster(&mut ok.state, rng, ids)?;
         Ok(ok)
     }
