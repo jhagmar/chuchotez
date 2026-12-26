@@ -742,6 +742,17 @@ impl Engine {
                 parts: std::collections::BTreeMap::new(),
                 last_i: None,
             });
+        if let Some(existing) = set.parts.get(&part.frag_i)
+            && existing != &part.frag
+        {
+            return Err(EngineError::Equivocation);
+        }
+        if let Some(prev_last) = set.last_i
+            && let Some(new_last) = part.last_i
+            && prev_last != new_last
+        {
+            return Err(EngineError::Equivocation);
+        }
         set.parts.insert(part.frag_i, part.frag);
         if let Some(last) = part.last_i {
             set.last_i = Some(last);
@@ -802,14 +813,14 @@ impl Engine {
             } else {
                 self.conv_secret(state, &cid)?
             };
+            if let Some(existing) = state.body(&part.tx_id) {
+                if existing.payload == durable.payload {
+                    return Ok(Vec::new());
+                }
+                return Err(EngineError::Equivocation);
+            }
             if self.tx_id(&secret, &durable.payload) != part.tx_id {
                 return Err(EngineError::MalformedPayload);
-            }
-            if state
-                .body(&part.tx_id)
-                .is_some_and(|existing| existing.payload == durable.payload)
-            {
-                return Ok(Vec::new());
             }
             #[rustfmt::skip]
         let _gate = self.handshake_ingest_gate(state, cid, &durable.payload)?;
