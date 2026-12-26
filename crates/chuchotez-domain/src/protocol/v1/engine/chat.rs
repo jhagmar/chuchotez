@@ -1,7 +1,7 @@
 //! Established chat bounds, history, typing, presence, and wake pings.
 
 use super::super::payload::{TxPayload, TxText};
-use super::super::unicode::is_combining;
+use super::super::unicode::{is_combining, is_nfc};
 use super::super::{ConversationId, EngineError, Tag, UnixSeconds, Wake};
 use super::Engine;
 use super::helpers::{invitee_intro_for, inviter_intro_for};
@@ -50,11 +50,7 @@ impl Engine {
 
     pub(super) fn chat_text(&self, value: &str) -> Result<(), EngineError> {
         let chars = value.chars().count();
-        if value.is_empty()
-            || value.len() > 16_384
-            || chars > 4096
-            || value.chars().any(is_combining)
-        {
+        if value.is_empty() || value.len() > 16_384 || chars > 4096 || !is_nfc(value) {
             return Err(EngineError::MalformedPayload);
         }
         Ok(())
