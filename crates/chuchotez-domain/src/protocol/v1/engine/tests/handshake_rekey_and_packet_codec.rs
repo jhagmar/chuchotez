@@ -239,10 +239,11 @@ fn handshake_rekey_and_packet_codec() {
         payload: other_notice,
     };
     let packed_clash = packed_tx(&engine.suite, &clash_body);
+    let clash_tx = engine.tx_id(&secret, &clash_body.payload);
     let pkts = fragment_body(
         &engine.suite,
         &packed_clash,
-        Tag::from_bytes([0x44; 32]),
+        clash_tx,
         Tag::from_bytes([0; 32]),
         chain.packet_seq.as_u64(),
         &[],

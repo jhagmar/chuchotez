@@ -19,6 +19,45 @@ pub(super) fn bare_invitee(
     (created.state, uid, iid)
 }
 
+pub(super) fn exchange_confirm(
+    engine: &mut Engine,
+    rng: &CounterRng,
+    ada: EngineState,
+    bob: EngineState,
+) -> (EngineState, EngineState) {
+    let ada_conf: Vec<_> = engine
+        .poll(&ada)
+        .expect("acp")
+        .write_durable
+        .into_iter()
+        .map(|w| (w.channel, w.tag, w.body))
+        .collect();
+    let bob_conf: Vec<_> = engine
+        .poll(&bob)
+        .expect("bcp")
+        .write_durable
+        .into_iter()
+        .map(|w| (w.channel, w.tag, w.body))
+        .collect();
+    let mut ada = ack_all(engine, ada);
+    let mut bob = ack_all(engine, bob);
+    if let Some(first) = ada_conf.first() {
+        let bodies: Vec<Vec<u8>> = ada_conf.iter().map(|w| w.2.clone()).collect();
+        bob = engine
+            .ingest_list(bob, rng, first.0.clone(), first.1, &bodies)
+            .expect("bob-confirm")
+            .state;
+    }
+    if let Some(first) = bob_conf.first() {
+        let bodies: Vec<Vec<u8>> = bob_conf.iter().map(|w| w.2.clone()).collect();
+        ada = engine
+            .ingest_list(ada, rng, first.0.clone(), first.1, &bodies)
+            .expect("ada-confirm")
+            .state;
+    }
+    (ada, bob)
+}
+
 pub(super) fn ack_all(engine: &Engine, mut state: EngineState) -> EngineState {
     loop {
         let poll = engine.poll(&state).expect("p");
@@ -157,8 +196,40 @@ pub(super) fn established_pair_with(mut engine: Engine) -> Pair {
     let confirmed = engine
         .confirm_established(inv_conf, &rng, ids)
         .expect("conf");
+    let ada_conf: Vec<_> = engine
+        .poll(&confirmed.state)
+        .expect("acp")
+        .write_durable
+        .into_iter()
+        .map(|w| (w.channel, w.tag, w.body))
+        .collect();
+    let bob_conf: Vec<_> = engine
+        .poll(&confirmed_ie.state)
+        .expect("bcp")
+        .write_durable
+        .into_iter()
+        .map(|w| (w.channel, w.tag, w.body))
+        .collect();
+    let mut ada_state = ack_all(&engine, confirmed.state);
+    let mut bob_state = ack_all(&engine, confirmed_ie.state);
+    if let Some(first) = ada_conf.first() {
+        let bodies: Vec<Vec<u8>> = ada_conf.iter().map(|w| w.2.clone()).collect();
+        bob_state = engine
+            .ingest_list(bob_state, &rng, first.0.clone(), first.1, &bodies)
+            .expect("bob-confirm")
+            .state;
+    }
+    if let Some(first) = bob_conf.first() {
+        let bodies: Vec<Vec<u8>> = bob_conf.iter().map(|w| w.2.clone()).collect();
+        ada_state = engine
+            .ingest_list(ada_state, &rng, first.0.clone(), first.1, &bodies)
+            .expect("ada-confirm")
+            .state;
+    }
+    let confirmed_state = ada_state;
+    let confirmed_ie_state = bob_state;
     let child = engine
-        .list_conversations(&confirmed.state, uid, iid)
+        .list_conversations(&confirmed_state, uid, iid)
         .expect("list")
         .into_iter()
         .find_map(|row| match row.conversation {
@@ -167,7 +238,7 @@ pub(super) fn established_pair_with(mut engine: Engine) -> Pair {
         })
         .expect("child");
     let ie_child = engine
-        .list_conversations(&confirmed_ie.state, ie_uid, ie_iid)
+        .list_conversations(&confirmed_ie_state, ie_uid, ie_iid)
         .expect("ielist")
         .into_iter()
         .find_map(|row| match row.conversation {
@@ -178,8 +249,8 @@ pub(super) fn established_pair_with(mut engine: Engine) -> Pair {
     Pair {
         engine,
         rng,
-        ada: confirmed.state,
-        bob: confirmed_ie.state,
+        ada: confirmed_state,
+        bob: confirmed_ie_state,
         ada_ids: ConversationRef {
             user_id: uid,
             identity_id: iid,

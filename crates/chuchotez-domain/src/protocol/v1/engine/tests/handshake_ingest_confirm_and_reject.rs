@@ -69,8 +69,12 @@ fn handshake_ingest_refuses_a_nonempty_actor_id() {
 
 #[test]
 fn handshake_intro_writes_use_persist_tag() {
-    let (engine, _, confirming, ids, writes) = confirming_inviter();
-    assert!(!writes.is_empty(), "inviter intro posts handshake packets");
+    let (engine, rng, confirming, ids, _) = confirming_inviter();
+    let confirmed = engine
+        .confirm_established(confirming.clone(), &rng, ids)
+        .expect("conf");
+    let writes = engine.poll(&confirmed.state).expect("poll").write_durable;
+    assert!(!writes.is_empty(), "confirm posts handshake packets");
     let intro = confirming
         .bodies()
         .into_iter()
@@ -91,7 +95,7 @@ fn handshake_intro_writes_use_persist_tag() {
         time_bin(now),
     );
     assert!(
-        writes.iter().all(|w| w.1 == persist),
+        writes.iter().all(|w| w.tag == persist),
         "after intros, handshake packets post at PersistTag"
     );
 }

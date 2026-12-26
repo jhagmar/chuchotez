@@ -17,6 +17,51 @@ use super::query::*;
 use super::state::DeviceKeys;
 use super::{Engine, EngineState, PERSIST_TAG};
 use crate::protocol::Rng;
+
+fn local_handshake_send_tag_key(
+    state: &EngineState,
+    cid: ConversationId,
+) -> Option<super::super::TagKey> {
+    if state.is_sync(cid) {
+        let id = state.device.keys.as_ref()?.id;
+        if let Some(log) = state.device.conversations.get(&cid) {
+            let _ = log;
+        }
+        if let Some(intro) = super::helpers::inviter_intro_for(state, cid)
+            && state.bodies().iter().any(|tx| {
+                matches!(
+                    &tx.payload,
+                    TxPayload::SyncInviterIntro(row) if row.device_id == id
+                ) && tx.conversation_id == cid
+            })
+        {
+            return Some(intro.send_tag_key);
+        }
+        if let Some(intro) = super::helpers::invitee_intro_for(state, cid)
+            && state.bodies().iter().any(|tx| {
+                matches!(
+                    &tx.payload,
+                    TxPayload::SyncInviteeIntro(row) if row.device_id == id
+                ) && tx.conversation_id == cid
+            })
+        {
+            return Some(intro.send_tag_key);
+        }
+        return None;
+    }
+    let (user, identity) = state.owner(cid)?;
+    let signing = state.bodies().iter().find_map(|tx| match &tx.payload {
+        TxPayload::EngineCreateIdentity {
+            user_id,
+            identity_id,
+            signing,
+            ..
+        } if user_id == &user && identity_id == &identity => Some(signing.public_bytes().to_vec()),
+        _ => None,
+    })?;
+    super::live::intro_tag_keys(state, cid, &signing).map(|(send, _)| send)
+}
+
 impl Engine {
     /// Wrap the held DEK, minting one from `rng` when absent.
     pub fn wrap_dek(
@@ -33,6 +78,7 @@ impl Engine {
         }
         if self.dek.is_none() {
             self.dek = Some(AeadKey::from_bytes(rng.random32().into_bytes()));
+            self.header = None;
         }
         if state.device.keys.is_none() {
             state.device.keys = Some(DeviceKeys {
@@ -238,6 +284,7 @@ impl Engine {
             dek.zeroize();
         }
         self.dek = None;
+        self.header = None;
     }
 
     pub(super) fn require_dek(&self) -> Result<&AeadKey, EngineError> {
@@ -366,18 +413,42 @@ impl Engine {
         } else {
             return Err(EngineError::UnknownIds);
         };
-        let tag = Tag::from_bytes(
-            expand(
-                self.suite.hmac(),
-                &HmacSha256Key::from_bytes(*conv_secret.as_bytes()),
-                &[
-                    b"chuchotez/1/handshake-invite".as_slice(),
-                    &time_bin(now).as_u64().to_be_bytes(),
-                ]
-                .concat(),
+        let intro_tx = state.body(&tx_id).is_some_and(|body| {
+            matches!(
+                body.payload,
+                TxPayload::InviteeIntro(_)
+                    | TxPayload::InviterIntro(_)
+                    | TxPayload::SyncInviteeIntro(_)
+                    | TxPayload::SyncInviterIntro(_)
+                    | TxPayload::Notice(_)
             )
-            .into_bytes(),
-        );
+        });
+        let both_intros = super::helpers::inviter_intro_for(state, cid).is_some()
+            && super::helpers::invitee_intro_for(state, cid).is_some();
+        let tag = if !intro_tx
+            && both_intros
+            && let Some(send_tag_key) = local_handshake_send_tag_key(state, cid)
+        {
+            super::live::bin_tag(
+                self.suite.hmac(),
+                send_tag_key,
+                sort.persist_label().expect("handshake persist"),
+                time_bin(now),
+            )
+        } else {
+            Tag::from_bytes(
+                expand(
+                    self.suite.hmac(),
+                    &HmacSha256Key::from_bytes(*conv_secret.as_bytes()),
+                    &[
+                        b"chuchotez/1/handshake-invite".as_slice(),
+                        &time_bin(now).as_u64().to_be_bytes(),
+                    ]
+                    .concat(),
+                )
+                .into_bytes(),
+            )
+        };
         let actor = Actor::handshake();
         self.absorb_peer_wraps(state, cid);
         self.write_chain_packets(state, rng, cid, sort, &persistents, tag, tx_id, actor, true)?;

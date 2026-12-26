@@ -88,6 +88,30 @@ impl Engine {
                         channel: ch.clone(),
                         tag: invite_tag(self.suite.hmac(), secret, bin),
                     });
+                    if let Some(label) = row.sort.persist_label() {
+                        if let Some(intro) = inviter_intro_for(state, cid) {
+                            listen_durable.push(DurableLocator {
+                                channel: ch.clone(),
+                                tag: super::live::bin_tag(
+                                    self.suite.hmac(),
+                                    intro.send_tag_key,
+                                    label,
+                                    bin,
+                                ),
+                            });
+                        }
+                        if let Some(intro) = invitee_intro_for(state, cid) {
+                            listen_durable.push(DurableLocator {
+                                channel: ch.clone(),
+                                tag: super::live::bin_tag(
+                                    self.suite.hmac(),
+                                    intro.send_tag_key,
+                                    label,
+                                    bin,
+                                ),
+                            });
+                        }
+                    }
                 }
             }
         }

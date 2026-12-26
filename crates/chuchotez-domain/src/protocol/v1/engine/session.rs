@@ -81,7 +81,10 @@ impl Engine {
             }
             return Ok(ok);
         }
+        let secret = self.conv_secret(&state, &ids.conversation_id)?;
         let mut ok = self.mint_on(state, _rng, &ids, TxPayload::Confirm)?;
+        let tx_id = self.tx_id(&secret, &TxPayload::Confirm);
+        self.post_handshake_packets(&mut ok.state, _rng, ids.conversation_id, &secret, tx_id)?;
         self.spawn_child(&mut ok.state, ids.conversation_id)?;
         Ok(ok)
     }

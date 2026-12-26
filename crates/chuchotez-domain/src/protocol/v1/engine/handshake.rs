@@ -355,6 +355,33 @@ impl Engine {
             }
             bin = bin.saturating_add(1);
         }
+        if let Some(sort) = state.party(cid).map(|_| {
+            if state.is_sync(cid) {
+                super::super::payload::ConversationSort::HandshakeSync
+            } else {
+                super::super::payload::ConversationSort::HandshakeDm
+            }
+        }) && let Some(label) = sort.persist_label()
+        {
+            let now = state
+                .ticked
+                .map(super::super::payload::time_bin)
+                .unwrap_or(start);
+            for intro_key in [
+                inviter_intro_for(state, cid).map(|intro| intro.send_tag_key),
+                invitee_intro_for(state, cid).map(|intro| intro.send_tag_key),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                tags.push(super::live::bin_tag(
+                    self.suite.hmac(),
+                    intro_key,
+                    label,
+                    now,
+                ));
+            }
+        }
         state.writes.iter().any(|w| {
             ticket.persistents.iter().any(|ch| ch == &w.channel)
                 && tags.iter().any(|tag| tag == &w.tag)
@@ -683,6 +710,9 @@ impl Engine {
         self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
         if hits.is_empty() {
+            if bodies.is_empty() {
+                return Err(EngineError::UnknownTag);
+            }
             let mut persist = Vec::new();
             let mut state = state;
             for body in bodies {
@@ -830,7 +860,17 @@ impl Engine {
                 bins.insert(bin);
             }
             for bin in bins {
-                if invite_tag(self.suite.hmac(), secret.as_bytes(), bin) == *tag {
+                let invite = invite_tag(self.suite.hmac(), secret.as_bytes(), bin);
+                let persist = sort.persist_label().is_some_and(|label| {
+                    inviter_intro_for(state, cid).is_some_and(|intro| {
+                        super::live::bin_tag(self.suite.hmac(), intro.send_tag_key, label, bin)
+                            == *tag
+                    }) || invitee_intro_for(state, cid).is_some_and(|intro| {
+                        super::live::bin_tag(self.suite.hmac(), intro.send_tag_key, label, bin)
+                            == *tag
+                    })
+                });
+                if invite == *tag || persist {
                     hits.push(HandshakeHit {
                         cid,
                         secret,
@@ -943,7 +983,6 @@ impl Engine {
         let packet_actor = match &opened.packet {
             PacketPlain::TxFragMore(p) => Some(p.actor_id.as_slice()),
             PacketPlain::TxFragLast(p) => Some(p.actor_id.as_slice()),
-            PacketPlain::XorAck(p) => Some(p.actor_id.as_slice()),
             _ => None,
         };
         if packet_actor.is_some_and(|actor_id| !actor_id.is_empty()) {

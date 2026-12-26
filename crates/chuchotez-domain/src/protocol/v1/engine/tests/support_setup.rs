@@ -153,15 +153,9 @@ pub(super) fn sync_after_user() -> (Engine, CounterRng, EngineState, EngineState
     let inv_ok = engine
         .confirm_established(inv_conf, &rng, ids)
         .expect("conf");
-    engine.lock();
-    let mut tablet = ie_ok.state;
-    for write in &inv_ok.state.writes {
-        tablet = engine
-            .ingest_packet(tablet, &rng, write.channel.clone(), write.tag, &write.body)
-            .expect("dek")
-            .state;
-    }
-    (engine, rng, inv_ok.state, tablet, uid)
+    let (phone, tablet) =
+        super::support::exchange_confirm(&mut engine, &rng, inv_ok.state, ie_ok.state);
+    (engine, rng, phone, tablet, uid)
 }
 
 pub(super) fn open_eph_plain(

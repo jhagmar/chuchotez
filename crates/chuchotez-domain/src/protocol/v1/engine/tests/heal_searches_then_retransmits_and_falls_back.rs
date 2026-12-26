@@ -56,7 +56,10 @@ fn heal_searches_then_retransmits_and_falls_back() {
         .expect("ing")
         .state;
     let mut ada = invited.state.clone();
-    let extra = Tag::from_bytes([0xab; 32]);
+    let extra = engine.tx_id(
+        &ada.ticket(cid).expect("ticket").secret,
+        &TxPayload::Confirm,
+    );
     ada.insert_body(
         extra,
         DurableBody {
@@ -548,7 +551,7 @@ fn heal_searches_then_retransmits_and_falls_back() {
             },
         }),
     };
-    let tx = Tag::from_bytes([0xee; 32]);
+    let tx = live_engine.tx_id(&bob.ticket(cid).expect("ticket").secret, &text.payload);
     let xor = super::super::super::chain::set_xor_for(bob.body_pairs(), cid);
     let packed = super::super::super::chain::packed_tx(&live_engine.suite, &text);
     let frags = super::super::super::chain::fragment_body(

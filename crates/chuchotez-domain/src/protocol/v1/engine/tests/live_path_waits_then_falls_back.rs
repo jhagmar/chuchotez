@@ -135,8 +135,12 @@ fn live_path_waits_then_falls_back() {
     let confirmed = engine
         .confirm_established(inv_conf, &rng, ids)
         .expect("conf");
+    let (ada_ex, bob_ex) =
+        super::support::exchange_confirm(&mut engine, &rng, confirmed.state, confirmed_ie.state);
+    let confirmed_state = ada_ex;
+    let confirmed_ie_state = bob_ex;
     let child = engine
-        .list_conversations(&confirmed.state, uid, iid)
+        .list_conversations(&confirmed_state, uid, iid)
         .expect("list")
         .into_iter()
         .find_map(|row| match row.conversation {
@@ -145,7 +149,7 @@ fn live_path_waits_then_falls_back() {
         })
         .expect("child");
     let ie_child = engine
-        .list_conversations(&confirmed_ie.state, ie_uid, ie_iid)
+        .list_conversations(&confirmed_ie_state, ie_uid, ie_iid)
         .expect("ielist")
         .into_iter()
         .find_map(|row| match row.conversation {
@@ -153,8 +157,8 @@ fn live_path_waits_then_falls_back() {
             _ => None,
         })
         .expect("iechild");
-    let mut ada = confirmed.state;
-    let mut bob = confirmed_ie.state;
+    let mut ada = confirmed_state;
+    let mut bob = confirmed_ie_state;
     let ada_ids = ConversationRef {
         user_id: uid,
         identity_id: iid,
@@ -640,5 +644,5 @@ fn live_path_waits_then_falls_back() {
         )
         .expect("ack");
     let after = engine.poll(&acked.state).expect("poll2");
-    assert!(after.blob_get.iter().any(|get| get.tag == put.tag));
+    assert!(after.blob_get.iter().all(|get| get.tag != put.tag));
 }

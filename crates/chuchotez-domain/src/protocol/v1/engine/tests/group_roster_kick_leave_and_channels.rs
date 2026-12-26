@@ -261,6 +261,9 @@ fn accept_group_keeps_invite_channels() {
         .confirm_established(ada, &rng, ids)
         .expect("conf")
         .state;
+    let (ada_ex, bob_ex) = super::support::exchange_confirm(&mut owner_engine, &rng, ada, bob);
+    ada = ada_ex;
+    bob = bob_ex;
     let child = owner_engine
         .list_conversations(&ada, uid, iid)
         .expect("list")
