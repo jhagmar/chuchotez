@@ -123,6 +123,7 @@ pub(super) struct Identity {
     pub(super) name: Option<DisplayName>,
     pub(super) pic: Option<ProfilePic>,
     pub(super) conversations: BTreeMap<ConversationId, IdentityNode>,
+    pub(super) deleted: bool,
 }
 
 /// One user: identities keyed by `IdentityId`.

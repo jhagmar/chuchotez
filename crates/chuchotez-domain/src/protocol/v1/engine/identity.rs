@@ -126,7 +126,35 @@ impl Engine {
         identity_id: IdentityId,
     ) -> Result<MutateOk, EngineError> {
         let secret = self.engine_secret()?;
-        self.mutate(
+        let groups: Vec<_> = state
+            .identity(user_id, identity_id)
+            .map(|ident| {
+                ident
+                    .conversations
+                    .iter()
+                    .filter_map(|(cid, node)| {
+                        matches!(
+                            node.kind,
+                            super::party::IdentityConversation::Group(
+                                super::party::GroupPhase::Live(_)
+                            )
+                        )
+                        .then_some(*cid)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let mut state = state;
+        let mut persist = Vec::new();
+        for cid in groups {
+            if let Ok(group_secret) = self.conv_secret(&state, &cid) {
+                let mut left =
+                    self.mutate_on(state, &group_secret, cid, vec![TxPayload::GroupLeave])?;
+                persist.append(&mut left.persist);
+                state = left.state;
+            }
+        }
+        let mut ok = self.mutate(
             state,
             None,
             &secret,
@@ -134,13 +162,14 @@ impl Engine {
                 user_id,
                 identity_id,
             }],
-        )
-        .map(|mut ok| {
-            if let Some(user) = ok.state.users.get_mut(&user_id) {
-                user.identities.remove(&identity_id);
-            }
-            ok
-        })
+        )?;
+        ok.persist.extend(persist);
+        if let Some(user) = ok.state.users.get_mut(&user_id)
+            && let Some(ident) = user.identities.get_mut(&identity_id)
+        {
+            ident.deleted = true;
+        }
+        Ok(ok)
     }
 
     /// Set a display name.
@@ -488,6 +517,8 @@ impl Engine {
         if let Some(chains) = ok.state.established_mut(ids.conversation_id) {
             chains.notification_privacy = Some(prefs.notification_privacy);
         }
+        ok.pings
+            .extend(self.fill_ping(&ok.state, ids.conversation_id));
         if super::group::group_live(&ok.state, ids.conversation_id).is_some() {
             let secret = self.conv_secret(&ok.state, &ids.conversation_id)?;
             ok = self.finish_chat(ok, ids.conversation_id, &secret, &payload)?;

@@ -186,7 +186,13 @@ impl Engine {
         Ok(state
             .users
             .get(&user_id)
-            .map(|user| user.identities.keys().copied().collect())
+            .map(|user| {
+                user.identities
+                    .iter()
+                    .filter(|(_, ident)| !ident.deleted)
+                    .map(|(id, _)| *id)
+                    .collect()
+            })
             .unwrap_or_default())
     }
 
