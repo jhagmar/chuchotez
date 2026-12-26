@@ -435,11 +435,12 @@ impl Engine {
             .writes
             .retain(|w| !(w.channel == channel && w.tag == tag && w.body.as_slice() == body));
         if state.writes.len() == before {
-            let Some(index) = state
-                .eph_writes
-                .iter()
-                .position(|w| w.tag == tag && w.body.as_slice() == body)
-            else {
+            let Some(index) = state.eph_writes.iter().position(|w| {
+                w.channel.kind() == channel.kind()
+                    && w.channel.address() == channel.address()
+                    && w.tag == tag
+                    && w.body.as_slice() == body
+            }) else {
                 return Err(EngineError::UnknownWrite);
             };
             state.eph_writes.remove(index);
