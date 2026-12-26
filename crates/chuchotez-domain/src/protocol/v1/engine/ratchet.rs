@@ -335,8 +335,11 @@ impl Engine {
 
 /// This packet sits on the mix stride, so it is a candidate for folding in the next shared secret.
 fn mix_due(chain: &SendChain) -> bool {
-    let seq = chain.packet_seq.as_u64();
-    seq > 0 && seq.is_multiple_of(MIX_STRIDE)
+    chain
+        .packet_seq
+        .as_u64()
+        .saturating_add(1)
+        .is_multiple_of(MIX_STRIDE)
 }
 
 /// The shared secret that belongs to the epoch we are about to enter.

@@ -475,7 +475,7 @@ fn advertise_wrap_ack_and_mix() {
             &[],
         )
         .expect("join");
-        chain.packet_seq = PacketSeq::from_u64(8);
+        chain.packet_seq = PacketSeq::from_u64(7);
         chains.send.insert(Actor::handshake(), chain);
         for i in 0..8u8 {
             chains.ratchet.known.push(KnownShared {
@@ -591,7 +591,7 @@ fn advertise_wrap_ack_and_mix() {
     let start = {
         let chains = recv_state.chains_mut(cid).expect("c");
         let mut chain = chains.send.get(&Actor::handshake()).expect("send").clone();
-        chain.packet_seq = PacketSeq::from_u64(8);
+        chain.packet_seq = PacketSeq::from_u64(7);
         chains.recv.insert(Actor::handshake(), chain.clone());
         chain
     };
