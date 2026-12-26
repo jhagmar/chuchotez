@@ -673,11 +673,52 @@ impl Engine {
         let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupRoster(roster))?;
         #[rustfmt::skip]
         self.post_live(state, rng, ids.conversation_id, &secret, tx_id, &body.payload)?;
-        for member in members.into_iter().filter(|m| m.signing_pk != owner_pk) {
+        let others: Vec<_> = members
+            .into_iter()
+            .filter(|m| m.signing_pk != owner_pk)
+            .collect();
+        if others.is_empty() {
+            return Ok(());
+        }
+        let seed = KemSeed::from_pair(rng.random32(), rng.random32());
+        let keys = self
+            .suite
+            .kem()
+            .generate(policy, &seed)
+            .map_err(|_| EngineError::MalformedPayload)?;
+        let advertise = TxPayload::Advertise {
+            encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(
+                keys.public_bytes().to_vec(),
+            ),
+        };
+        let (advertise_tx, advertise_body, _) =
+            self.merge_tx(state, &secret, ids.conversation_id, advertise)?;
+        if let Some(chains) = state.established_mut(ids.conversation_id) {
+            chains.ratchet.minted.insert(advertise_tx);
+            if chains.ratchet.unused.len() >= 8 {
+                chains.ratchet.unused.remove(0);
+            }
+            chains.ratchet.unused.push(super::chains::UnusedSk {
+                tx_id: advertise_tx,
+                pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(
+                    keys.public_bytes().to_vec(),
+                ),
+                sk: keys.secret_bytes().to_vec(),
+            });
+        }
+        self.post_live(
+            state,
+            rng,
+            ids.conversation_id,
+            &secret,
+            advertise_tx,
+            &advertise_body.payload,
+        )?;
+        for member in others {
             #[rustfmt::skip]
             let kem_ct = seal_group_secret(self, rng, policy, &member.encryption_pk, secret.as_bytes())?;
             #[rustfmt::skip]
-            let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupWrap(TxGroupWrap { to: member.signing_pk, from: owner_pk.clone(), kem_ct, advertise_tx: tx_id }))?;
+            let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupWrap(TxGroupWrap { to: member.signing_pk, from: owner_pk.clone(), kem_ct, advertise_tx }))?;
             #[rustfmt::skip]
             self.post_live(state, rng, ids.conversation_id, &secret, tx_id, &body.payload)?;
         }
