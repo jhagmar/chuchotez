@@ -138,7 +138,7 @@ impl Engine {
             write_durable,
             write_ephemeral,
             blob_put: state.blob_puts.clone(),
-            blob_get: blob_gets(state),
+            blob_get: blob_gets(self, state),
             blocked,
         })
     }
@@ -293,9 +293,9 @@ fn peer_tag_keys(
         .then_some((intro.send_tag_key, intro.eph_send_tag_key))
 }
 
-fn blob_gets(state: &EngineState) -> Vec<BlobGet> {
+fn blob_gets(engine: &Engine, state: &EngineState) -> Vec<BlobGet> {
     let mut out = Vec::new();
-    for tx in state.bodies().iter() {
+    for (id, tx) in state.body_pairs() {
         let TxPayload::Media(media) = &tx.payload else {
             continue;
         };
@@ -303,6 +303,14 @@ fn blob_gets(state: &EngineState) -> Vec<BlobGet> {
             put.kind == media.kind && put.address == media.address && put.tag == media.tag
         });
         if pending {
+            continue;
+        }
+        if let Some((actor, _)) = super::live::local_material(engine, state, tx.conversation_id)
+            && state
+                .established(tx.conversation_id)
+                .and_then(|chains| chains.chat_senders.get(&id))
+                == Some(&actor)
+        {
             continue;
         }
         out.push(BlobGet {
