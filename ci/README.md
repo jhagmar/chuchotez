@@ -16,7 +16,7 @@ docker compose run --rm codeql
 
 1. REUSE
 2. `cargo fmt --all -- --check`
-3. Clippy on the host and on `wasm32-unknown-unknown` (`-D warnings`)
+3. Clippy on the host and on `wasm32-unknown-unknown` (`--all-targets`, `-D warnings`)
 4. `scripts/layering.py`
 5. `cargo deny check`
 6. `cargo test --workspace --locked`
