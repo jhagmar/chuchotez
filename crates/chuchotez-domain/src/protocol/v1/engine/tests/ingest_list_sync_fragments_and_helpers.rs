@@ -1,4 +1,5 @@
 use super::super::{ConversationRef, EngineState};
+use super::support::bare_invitee;
 use crate::protocol::v1::fixtures::{CounterRng, test_engine};
 use crate::protocol::v1::payload::{DurableBody, Hlc, TxPayload};
 use crate::protocol::v1::{
@@ -49,8 +50,9 @@ fn ingest_list_sync_fragments_and_helpers() {
     let invitee_tick = engine
         .tick(EngineState::new(), 1_700_000_000)
         .expect("itick");
+    let (invitee, ie_uid, ie_iid) = bare_invitee(&engine, &rng, invitee_tick.state);
     let (received, _placeholder) = engine
-        .receive_ticket(invitee_tick.state, &rng, uid, iid, &ticket_s)
+        .receive_ticket(invitee, &rng, ie_uid, ie_iid, &ticket_s)
         .expect("recv");
     let empty = engine
         .ingest_list(received.state.clone(), &rng, w.channel.clone(), w.tag, &[])
@@ -59,7 +61,7 @@ fn ingest_list_sync_fragments_and_helpers() {
         .ingest_list(empty.state, &rng, w.channel.clone(), w.tag, &bodies)
         .expect("ing");
     let _rows = engine
-        .list_conversations(&ingested.state, uid, iid)
+        .list_conversations(&ingested.state, ie_uid, ie_iid)
         .expect("rows");
     let _again = engine
         .ingest_list(
@@ -225,8 +227,9 @@ fn ingest_list_sync_fragments_and_helpers() {
         .tick(EngineState::new(), 1_700_000_000)
         .expect("t2")
         .state;
+    let (invitee2, ie_uid2, ie_iid2) = bare_invitee(&engine, &rng, invitee2);
     let (recv2, _ph2) = engine
-        .receive_ticket(invitee2, &rng, uid, iid, &ticket_s)
+        .receive_ticket(invitee2, &rng, ie_uid2, ie_iid2, &ticket_s)
         .expect("r2");
     let partial = engine
         .ingest_packet(recv2.state, &rng, w.channel.clone(), w.tag, &b_more)
@@ -246,17 +249,13 @@ fn ingest_list_sync_fragments_and_helpers() {
     });
     let b_xor =
         seal_packet(&engine.suite, &rng, &mk(engine.suite.hmac(), &chain), &xor).expect("sx");
+    let tick_invitee3 = engine
+        .tick(EngineState::new(), 1_700_000_000)
+        .expect("t3")
+        .state;
+    let (st_invitee3, u_invitee3, i_invitee3) = bare_invitee(&engine, &rng, tick_invitee3);
     let invitee3 = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("t3")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
+        .receive_ticket(st_invitee3, &rng, u_invitee3, i_invitee3, &ticket_s)
         .expect("r3");
     let skipped = engine
         .ingest_packet(invitee3.0.state, &rng, w.channel.clone(), w.tag, &b_xor)
@@ -373,17 +372,13 @@ fn ingest_list_sync_fragments_and_helpers() {
         &disagree,
     )
     .expect("sd");
+    let tick_recv_dis = engine
+        .tick(EngineState::new(), 1_700_000_000)
+        .expect("td")
+        .state;
+    let (st_recv_dis, u_recv_dis, i_recv_dis) = bare_invitee(&engine, &rng, tick_recv_dis);
     let (recv_dis, _) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("td")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
+        .receive_ticket(st_recv_dis, &rng, u_recv_dis, i_recv_dis, &ticket_s)
         .expect("rd");
     let first_dis = engine
         .ingest_packet(recv_dis.state, &rng, w.channel.clone(), w.tag, &b_more)
@@ -461,17 +456,13 @@ fn ingest_list_sync_fragments_and_helpers() {
         &last_hi2,
     )
     .expect("shi2");
+    let tick_recv_hi = engine
+        .tick(EngineState::new(), 1_700_000_000)
+        .expect("thi")
+        .state;
+    let (st_recv_hi, u_recv_hi, i_recv_hi) = bare_invitee(&engine, &rng, tick_recv_hi);
     let (recv_hi, _) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("thi")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
+        .receive_ticket(st_recv_hi, &rng, u_recv_hi, i_recv_hi, &ticket_s)
         .expect("rhi");
     let partial_hi = engine
         .ingest_packet(recv_hi.state, &rng, w.channel.clone(), w.tag, &b_hi)
@@ -506,17 +497,13 @@ fn ingest_list_sync_fragments_and_helpers() {
         &too_big,
     )
     .expect("sbig");
+    let tick_recv_big = engine
+        .tick(EngineState::new(), 1_700_000_000)
+        .expect("tbig")
+        .state;
+    let (st_recv_big, u_recv_big, i_recv_big) = bare_invitee(&engine, &rng, tick_recv_big);
     let (recv_big, _) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("tbig")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
+        .receive_ticket(st_recv_big, &rng, u_recv_big, i_recv_big, &ticket_s)
         .expect("rbig");
     engine
         .ingest_packet(recv_big.state, &rng, w.channel.clone(), w.tag, &b_big)
@@ -535,32 +522,24 @@ fn ingest_list_sync_fragments_and_helpers() {
         }),
     )
     .expect("snull");
+    let tick_recv_null = engine
+        .tick(EngineState::new(), 1_700_000_000)
+        .expect("tnull")
+        .state;
+    let (st_recv_null, u_recv_null, i_recv_null) = bare_invitee(&engine, &rng, tick_recv_null);
     let (recv_null, _) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("tnull")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
+        .receive_ticket(st_recv_null, &rng, u_recv_null, i_recv_null, &ticket_s)
         .expect("rnull");
     engine
         .ingest_packet(recv_null.state, &rng, w.channel.clone(), w.tag, &b_null)
         .expect("inull");
+    let tick_recv_cache = engine
+        .tick(EngineState::new(), 1_700_000_000)
+        .expect("tc")
+        .state;
+    let (st_recv_cache, u_recv_cache, i_recv_cache) = bare_invitee(&engine, &rng, tick_recv_cache);
     let (recv_cache, phc) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("tc")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
+        .receive_ticket(st_recv_cache, &rng, u_recv_cache, i_recv_cache, &ticket_s)
         .expect("rc");
     let cached_first = engine
         .ingest_packet(recv_cache.state, &rng, w.channel.clone(), w.tag, &b_last)
@@ -570,7 +549,7 @@ fn ingest_list_sync_fragments_and_helpers() {
         .expect("cmore");
     assert!(matches!(
         engine
-            .get_conversation(&cached_second.state, uid, iid, phc)
+            .get_conversation(&cached_second.state, u_recv_cache, i_recv_cache, phc)
             .expect("qc"),
         Conversation::HandshakeDm(Handshake::Failed(FailedReason::NoticeUnlockFailed))
     ));
@@ -598,7 +577,9 @@ fn ingest_list_sync_fragments_and_helpers() {
         },
     );
     assert!(matches!(
-        engine.get_conversation(&named, uid, iid, cid).expect("qn"),
+        engine
+            .get_conversation(&named, ie_uid, ie_iid, cid)
+            .expect("qn"),
         Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::InviteReceived { .. }))
     ));
     let mut eph_state = ingested.state.clone();
@@ -661,17 +642,13 @@ fn ingest_list_sync_fragments_and_helpers() {
         &dummy_more,
     )
     .expect("sdummy");
+    let tick_recv_rk = engine
+        .tick(EngineState::new(), 1_700_000_000)
+        .expect("trk")
+        .state;
+    let (st_recv_rk, u_recv_rk, i_recv_rk) = bare_invitee(&engine, &rng, tick_recv_rk);
     let (recv_rk, ph_rk) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("trk")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
+        .receive_ticket(st_recv_rk, &rng, u_recv_rk, i_recv_rk, &ticket_s)
         .expect("rrk");
     let with_frag = engine
         .ingest_packet(recv_rk.state, &rng, w.channel.clone(), w.tag, &b_dummy)

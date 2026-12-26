@@ -1,4 +1,5 @@
 use super::super::{ConversationRef, EngineState};
+use super::support::bare_invitee;
 use crate::protocol::v1::fixtures::{CounterRng, test_engine};
 use crate::protocol::v1::payload::{DurableBody, Hlc, TxPayload};
 use crate::protocol::v1::{EngineError, Policy, UnlockSecret};
@@ -57,12 +58,13 @@ fn ingest_list_merges_notice_and_completes_bin() {
     let invitee_tick = engine
         .tick(EngineState::new(), 1_700_000_000)
         .expect("itick");
+    let (invitee, ie_uid, ie_iid) = bare_invitee(&engine, &rng, invitee_tick.state);
     let (received, placeholder) = engine
-        .receive_ticket(invitee_tick.state, &rng, uid, iid, &ticket_s)
+        .receive_ticket(invitee, &rng, ie_uid, ie_iid, &ticket_s)
         .expect("recv");
     assert!(matches!(
         engine
-            .get_conversation(&received.state, uid, iid, placeholder)
+            .get_conversation(&received.state, ie_uid, ie_iid, placeholder)
             .expect("q0"),
         Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::TicketReceived))
     ));
@@ -71,7 +73,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
         .expect("empty");
     assert!(matches!(
         engine
-            .get_conversation(&empty.state, uid, iid, placeholder)
+            .get_conversation(&empty.state, ie_uid, ie_iid, placeholder)
             .expect("q1"),
         Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::TicketReceived))
     ));
@@ -92,7 +94,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
         .expect("ing");
     assert!(!ingested.persist().is_empty());
     let rows = engine
-        .list_conversations(&ingested.state, uid, iid)
+        .list_conversations(&ingested.state, ie_uid, ie_iid)
         .expect("rows");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].conversation_id, cid);
@@ -122,7 +124,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
     );
     assert!(matches!(
         engine
-            .get_conversation(&restored, uid, iid, cid)
+            .get_conversation(&restored, ie_uid, ie_iid, cid)
             .expect("qr"),
         Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::InviteReceived { .. }))
     ));
@@ -295,15 +297,16 @@ fn ingest_list_merges_notice_and_completes_bin() {
         .tick(EngineState::new(), 1_700_000_000)
         .expect("t2")
         .state;
+    let (invitee2, ie_uid2, ie_iid2) = bare_invitee(&engine, &rng, invitee2);
     let (recv2, ph2) = engine
-        .receive_ticket(invitee2, &rng, uid, iid, &ticket_s)
+        .receive_ticket(invitee2, &rng, ie_uid2, ie_iid2, &ticket_s)
         .expect("r2");
     let partial = engine
         .ingest_packet(recv2.state, &rng, w.channel.clone(), w.tag, &b_more)
         .expect("more");
     assert!(matches!(
         engine
-            .get_conversation(&partial.state, uid, iid, ph2)
+            .get_conversation(&partial.state, ie_uid2, ie_iid2, ph2)
             .expect("qp"),
         Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::TicketReceived))
     ));
@@ -314,7 +317,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
         .expect("last");
     assert!(matches!(
         engine
-            .get_conversation(&skip_first.state, uid, iid, ph2)
+            .get_conversation(&skip_first.state, ie_uid2, ie_iid2, ph2)
             .expect("ql"),
         Conversation::HandshakeDm(Handshake::Failed(FailedReason::NoticeUnlockFailed))
     ));
@@ -328,24 +331,20 @@ fn ingest_list_merges_notice_and_completes_bin() {
     });
     let b_xor =
         seal_packet(&engine.suite, &rng, &mk(engine.suite.hmac(), &chain), &xor).expect("sx");
+    let invitee3_tick = engine
+        .tick(EngineState::new(), 1_700_000_000)
+        .expect("t3")
+        .state;
+    let (invitee3_state, ie_uid3, ie_iid3) = bare_invitee(&engine, &rng, invitee3_tick);
     let invitee3 = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("t3")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
+        .receive_ticket(invitee3_state, &rng, ie_uid3, ie_iid3, &ticket_s)
         .expect("r3");
     let skipped = engine
         .ingest_packet(invitee3.0.state, &rng, w.channel.clone(), w.tag, &b_xor)
         .expect("xor");
     assert!(matches!(
         engine
-            .get_conversation(&skipped.state, uid, iid, invitee3.1)
+            .get_conversation(&skipped.state, ie_uid3, ie_iid3, invitee3.1)
             .expect("qx"),
         Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::TicketReceived))
     ));
@@ -369,7 +368,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
         .expect("bad");
     assert!(matches!(
         engine
-            .get_conversation(&bad.state, uid, iid, invitee3.1)
+            .get_conversation(&bad.state, ie_uid3, ie_iid3, invitee3.1)
             .expect("qbad"),
         Conversation::HandshakeDm(Handshake::Failed(FailedReason::NoticeUnlockFailed))
     ));

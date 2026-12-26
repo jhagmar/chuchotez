@@ -144,6 +144,9 @@ impl Engine {
         ticket_host_string: &str,
     ) -> Result<(MutateOk, ConversationId), EngineError> {
         let now = Self::require_tick(&state)?;
+        if state.identity(user_id, identity_id).is_none() {
+            return Err(EngineError::UnknownIds);
+        }
         self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let ticket = self.parse_ticket_host_string(ticket_host_string)?;
         let conversation_id = ConversationId::from(rng.random32());

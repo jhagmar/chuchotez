@@ -5,7 +5,7 @@ use crate::protocol::v1::{
     Actor, ConversationId, IdentityId, Policy, Secret, UnixSeconds, UnlockSecret, UserId,
 };
 
-use super::support::ack_all;
+use super::support::{ack_all, bare_invitee};
 
 #[test]
 fn handshake_rekey_and_packet_codec() {
@@ -280,17 +280,13 @@ fn handshake_rekey_and_packet_codec() {
         }),
     )
     .expect("scodec");
+    let codec_tick = engine
+        .tick(EngineState::new(), 1_700_000_000)
+        .expect("tco")
+        .state;
+    let (codec_state, codec_uid, codec_iid) = bare_invitee(&engine, &rng, codec_tick);
     let (recv_codec, _) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("tco")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
+        .receive_ticket(codec_state, &rng, codec_uid, codec_iid, &ticket_s)
         .expect("rco");
     engine
         .ingest_packet(recv_codec.state, &rng, ch, tag, &b_codec)

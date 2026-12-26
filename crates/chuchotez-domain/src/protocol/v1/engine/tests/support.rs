@@ -7,6 +7,18 @@ pub(super) use super::support_setup::{
     invitee_ready, open_eph_plain, reseal_handshake, sync_after_user, unlock_tick,
 };
 
+pub(super) fn bare_invitee(
+    engine: &Engine,
+    rng: &CounterRng,
+    state: EngineState,
+) -> (EngineState, UserId, IdentityId) {
+    let (created, uid) = engine.create_user(state, rng).expect("iu");
+    let (created, iid) = engine
+        .create_identity(created.state, rng, uid, Policy::Classic)
+        .expect("ii");
+    (created.state, uid, iid)
+}
+
 pub(super) fn ack_all(engine: &Engine, mut state: EngineState) -> EngineState {
     loop {
         let poll = engine.poll(&state).expect("p");
