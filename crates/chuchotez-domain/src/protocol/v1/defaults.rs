@@ -4,7 +4,7 @@ use super::channel::{
     Address, AddressError, DurableChannel, EphemeralChannel, Kind, KindError, parse_address,
     parse_kind,
 };
-use super::unicode::is_combining;
+use super::unicode::{is_combining, is_nfc};
 
 /// UTF-8 byte cap for [`DisplayName`].
 pub const DISPLAY_NAME_MAX_LEN: usize = 64;
@@ -32,6 +32,8 @@ pub enum DisplayNameError {
     Nul,
     /// Contains a combining mark.
     CombiningMark,
+    /// Not Unicode Normalization Form C.
+    NotNfc,
 }
 
 impl core::fmt::Display for DisplayNameError {
@@ -43,6 +45,7 @@ impl core::fmt::Display for DisplayNameError {
             }
             Self::Nul => f.write_str("display name contains NUL"),
             Self::CombiningMark => f.write_str("display name contains a combining mark"),
+            Self::NotNfc => f.write_str("display name is not NFC"),
         }
     }
 }
@@ -76,6 +79,9 @@ impl TryFrom<&str> for DisplayName {
         }
         if value.chars().any(is_combining) {
             return Err(DisplayNameError::CombiningMark);
+        }
+        if !is_nfc(value) {
+            return Err(DisplayNameError::NotNfc);
         }
         Ok(Self(value.to_owned()))
     }
@@ -492,6 +498,14 @@ mod tests {
         assert_eq!(
             format!("{}", DisplayNameError::CombiningMark),
             "display name contains a combining mark"
+        );
+        assert_eq!(
+            DisplayName::try_from("\u{212B}").unwrap_err(),
+            DisplayNameError::NotNfc
+        );
+        assert_eq!(
+            format!("{}", DisplayNameError::NotNfc),
+            "display name is not NFC"
         );
         let _ = &DisplayNameError::Empty as &dyn std::error::Error;
         let mut webp = vec![0u8; 12];
