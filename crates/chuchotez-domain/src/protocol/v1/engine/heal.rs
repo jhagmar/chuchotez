@@ -20,6 +20,7 @@ struct HealSend {
     sort: ConversationSort,
     actor: Actor,
     tag: Tag,
+    eph_tag: Tag,
     durable: Vec<DurableChannel>,
     ephemeral: Vec<EphemeralChannel>,
 }
@@ -352,7 +353,8 @@ impl Engine {
         }
         let sort = send.sort;
         let actor = send.actor;
-        let tag = send.tag;
+        let persist_tag = send.tag;
+        let eph_tag = send.eph_tag;
         let origin = match state.chains(cid).and_then(|c| c.send.get(&actor).cloned()) {
             Some(chain) => chain,
             None => join(self.suite.hmac(), &secret, sort, actor.as_bytes())?,
@@ -378,7 +380,7 @@ impl Engine {
                 for ch in &eph_ch {
                     state.eph_writes.push(EphemeralWrite {
                         channel: ch.clone(),
-                        tag,
+                        tag: eph_tag,
                         body: sealed.clone(),
                     });
                 }
@@ -391,7 +393,7 @@ impl Engine {
                 for ch in &durable_ch {
                     state.writes.push(DurableWrite {
                         channel: ch.clone(),
-                        tag,
+                        tag: persist_tag,
                         body: sealed.clone(),
                     });
                 }
@@ -484,11 +486,13 @@ impl Engine {
             let ephemeral = notice_for(state, cid)
                 .map(|n| n.ephemerals.clone())
                 .unwrap_or_default();
+            let tag = invite_tag(self.suite.hmac(), ticket.secret.as_bytes(), time_bin(now));
             return Ok(Some(HealSend {
                 secret: ticket.secret,
                 sort,
                 actor: Actor::handshake(),
-                tag: invite_tag(self.suite.hmac(), ticket.secret.as_bytes(), time_bin(now)),
+                tag,
+                eph_tag: tag,
                 durable: ticket.persistents.clone(),
                 ephemeral,
             }));
@@ -503,11 +507,18 @@ impl Engine {
             route.sort.persist_label().expect("label"),
             time_bin(now),
         );
+        let eph_tag = bin_tag(
+            self.suite.hmac(),
+            route.eph_send_tag_key,
+            route.sort.eph_label().expect("label"),
+            time_bin(now),
+        );
         Ok(Some(HealSend {
             secret,
             sort: route.sort,
             actor: route.actor,
             tag,
+            eph_tag,
             durable: route.persistents,
             ephemeral: route.ephemerals,
         }))

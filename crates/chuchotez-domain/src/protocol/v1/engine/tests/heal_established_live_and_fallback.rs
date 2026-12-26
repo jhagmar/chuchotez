@@ -167,12 +167,24 @@ fn live_heal_ephemeral_write_uses_the_ephemeral_tag() {
             Tag::from_bytes([9; 32]),
         )
         .expect("heal");
+    let (_, ada_pk, _) = super::support::signing_secret(&pair.ada, pair.uid, pair.iid);
+    let (_, ada_eph) =
+        super::super::live::intro_tag_keys(&pair.ada, parent, &ada_pk).expect("ada tags");
+    let ada_eph_tag = super::super::live::bin_tag(
+        pair.engine.suite.hmac(),
+        ada_eph,
+        ConversationSort::DirectMessage.eph_label().expect("eph"),
+        time_bin(now),
+    );
     assert!(
         !pair.ada.eph_writes.is_empty(),
         "live heal posts ephemeral probes"
     );
     assert!(
-        pair.ada.eph_writes.iter().all(|write| write.tag == eph_tag),
+        pair.ada
+            .eph_writes
+            .iter()
+            .all(|write| write.tag == ada_eph_tag),
         "live heal posts on the ephemeral bin tag"
     );
 }
