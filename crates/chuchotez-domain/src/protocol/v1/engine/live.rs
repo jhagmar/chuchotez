@@ -706,6 +706,12 @@ impl Engine {
             store_durable_last_ack(state, cid, &ack.actor_id, ack.set_xor);
             self.note_set_xor(state, rng, cid, ack.set_xor)?;
             return Ok(Vec::new());
+        } else if matches!(
+            packet,
+            PacketPlain::HealHalfXor(_) | PacketPlain::HealWant(_) | PacketPlain::HealHave(_)
+        ) {
+            self.on_heal_packet(state, rng, cid, packet)?;
+            return Ok(Vec::new());
         }
         self.note_packet_signal(state, cid, now, packet);
         self.accept_fragment(state, rng, cid, packet, persistent)
