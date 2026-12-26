@@ -548,6 +548,13 @@ impl Engine {
                     if !live.persistents.iter().any(|item| item == *durable) {
                         continue;
                     }
+                    let owner_listed = live
+                        .members
+                        .iter()
+                        .any(|member| member.signing_pk == live.owner_signing_pk);
+                    if !owner_listed {
+                        return Some((*cid, live.secret, ConversationSort::Group));
+                    }
                     for member in &live.members {
                         for bin in bins {
                             if bin_tag(self.suite.hmac(), member.send_tag_key, label, bin) == *tag {
@@ -906,10 +913,16 @@ pub(super) fn intro_tag_keys(
 fn group_member_actors(state: &EngineState, cid: ConversationId) -> Vec<Vec<u8>> {
     super::group::group_live(state, cid)
         .map(|live| {
-            live.members
+            let mut actors: Vec<Vec<u8>> = live
+                .members
                 .iter()
                 .map(|member| member.signing_pk.as_bytes().to_vec())
-                .collect()
+                .collect();
+            let owner = live.owner_signing_pk.as_bytes().to_vec();
+            if !actors.iter().any(|actor| actor == &owner) {
+                actors.push(owner);
+            }
+            actors
         })
         .unwrap_or_default()
 }
