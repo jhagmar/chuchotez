@@ -78,6 +78,29 @@ impl Engine {
                 ok.persist.push(rec);
                 #[rustfmt::skip]
                 self.post_handshake_packets(&mut ok.state, _rng, ids.conversation_id, &secret, tx_id)?;
+                let payloads: Vec<_> = ok
+                    .state
+                    .bodies()
+                    .into_iter()
+                    .filter(|body| {
+                        matches!(
+                            body.payload,
+                            TxPayload::EngineInit
+                                | TxPayload::EngineSetDefaults { .. }
+                                | TxPayload::EngineCreateUser { .. }
+                                | TxPayload::EngineCreateIdentity { .. }
+                                | TxPayload::EngineDeleteUser { .. }
+                                | TxPayload::EngineDeleteIdentity { .. }
+                                | TxPayload::EngineSetDisplayName { .. }
+                                | TxPayload::EngineUnsetDisplayName { .. }
+                                | TxPayload::EngineSetProfilePic { .. }
+                                | TxPayload::EngineSetDeviceName { .. }
+                                | TxPayload::EngineKickDevice { .. }
+                        )
+                    })
+                    .map(|body| body.payload)
+                    .collect();
+                self.fan_engine_to_sync(&mut ok.state, _rng, &payloads)?;
             }
             return Ok(ok);
         }

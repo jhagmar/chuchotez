@@ -41,17 +41,15 @@ pub(super) fn exchange_confirm(
         .collect();
     let mut ada = ack_all(engine, ada);
     let mut bob = ack_all(engine, bob);
-    if let Some(first) = ada_conf.first() {
-        let bodies: Vec<Vec<u8>> = ada_conf.iter().map(|w| w.2.clone()).collect();
+    for write in ada_conf {
         bob = engine
-            .ingest_list(bob, rng, first.0.clone(), first.1, &bodies)
+            .ingest_packet(bob, rng, write.0, write.1, &write.2)
             .expect("bob-confirm")
             .state;
     }
-    if let Some(first) = bob_conf.first() {
-        let bodies: Vec<Vec<u8>> = bob_conf.iter().map(|w| w.2.clone()).collect();
+    for write in bob_conf {
         ada = engine
-            .ingest_list(ada, rng, first.0.clone(), first.1, &bodies)
+            .ingest_packet(ada, rng, write.0, write.1, &write.2)
             .expect("ada-confirm")
             .state;
     }

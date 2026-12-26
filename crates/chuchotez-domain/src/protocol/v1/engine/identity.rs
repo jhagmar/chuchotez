@@ -334,6 +334,58 @@ impl Engine {
         Ok(ok)
     }
 
+    pub(super) fn apply_engine_payload(&self, state: &mut EngineState, payload: &TxPayload) {
+        match payload {
+            TxPayload::EngineCreateUser { user_id } => {
+                state.ensure_user(*user_id);
+            }
+            TxPayload::EngineCreateIdentity {
+                user_id,
+                identity_id,
+                ..
+            } => {
+                state.ensure_identity(*user_id, *identity_id);
+            }
+            TxPayload::EngineDeleteUser { user_id } => {
+                state.users.remove(user_id);
+            }
+            TxPayload::EngineDeleteIdentity {
+                user_id,
+                identity_id,
+            } => {
+                if let Some(ident) = state.identity_mut(*user_id, *identity_id) {
+                    ident.deleted = true;
+                }
+            }
+            TxPayload::EngineSetDisplayName {
+                user_id,
+                identity_id,
+                name,
+            } => {
+                state.ensure_identity(*user_id, *identity_id).name = Some(name.clone());
+            }
+            TxPayload::EngineUnsetDisplayName {
+                user_id,
+                identity_id,
+            } => {
+                if let Some(ident) = state.identity_mut(*user_id, *identity_id) {
+                    ident.name = None;
+                }
+            }
+            TxPayload::EngineSetProfilePic {
+                user_id,
+                identity_id,
+                profile_pic,
+            } => {
+                state.ensure_identity(*user_id, *identity_id).pic = profile_pic.clone();
+            }
+            TxPayload::EngineSetDeviceName { name } => {
+                state.device.name = Some(name.clone());
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn fan_engine_to_sync(
         &self,
         state: &mut EngineState,

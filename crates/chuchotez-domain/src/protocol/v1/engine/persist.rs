@@ -238,7 +238,9 @@ impl Engine {
             _ => None,
         };
         let conversation_id = body.conversation_id;
+        let engine_payload = body.payload.clone();
         state.insert_body(tx_id, body)?;
+        self.apply_engine_payload(&mut state, &engine_payload);
         if is_confirm {
             let _ = self.spawn_child(&mut state, conversation_id);
         }

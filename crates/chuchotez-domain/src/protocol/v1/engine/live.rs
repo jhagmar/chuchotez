@@ -835,6 +835,7 @@ impl Engine {
             state.persist_log.insert(seq, part.tx_id);
             state.next_seq = state.next_seq.saturating_add(1);
             state.insert_body(part.tx_id, durable.clone())?;
+            self.apply_engine_payload(state, &durable.payload);
             self.absorb_peer_wraps(state, cid);
             let sender = state
                 .sort_of(cid)
