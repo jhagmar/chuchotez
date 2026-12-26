@@ -105,7 +105,10 @@ impl Engine {
                 .fail(ids.conversation_id, HandshakeFailure::ConfirmationRejected);
             return Ok(ok);
         }
+        let secret = self.conv_secret(&state, &ids.conversation_id)?;
         let mut ok = self.mint_on(state, _rng, &ids, TxPayload::Reject)?;
+        let tx_id = self.tx_id(&secret, &TxPayload::Reject);
+        self.post_handshake_packets(&mut ok.state, _rng, ids.conversation_id, &secret, tx_id)?;
         ok.state
             .fail(ids.conversation_id, HandshakeFailure::ConfirmationRejected);
         Ok(ok)
