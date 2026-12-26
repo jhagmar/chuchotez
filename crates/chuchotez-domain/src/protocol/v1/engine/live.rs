@@ -832,6 +832,21 @@ impl Engine {
                 store_durable_last_ack(state, cid, &last.actor_id, last.set_xor);
                 self.note_set_xor(state, rng, cid, last.set_xor)?;
             }
+            if matches!(packet, PacketPlain::TxFragLast(_))
+                && let Some(route) = self.live_route(state, cid)
+                && !route.ephemerals.is_empty()
+            {
+                let chain =
+                    self.sending_chain(state, cid, &self.conv_secret(state, &cid)?, &route)?;
+                let ack = PacketPlain::XorAck(super::super::payload::PacketXorAck {
+                    actor_id: route.actor.as_bytes().to_vec(),
+                    packet_seq: chain.packet_seq.as_u64(),
+                    set_xor: set_xor_for(state.body_pairs(), cid),
+                });
+                let sealed =
+                    seal_packet(&self.suite, rng, &eph_mk(self.suite.hmac(), &chain), &ack)?;
+                self.push_eph(state, &route, state.ticked.expect("ticked"), sealed);
+            }
             self.note_sync_peer(state, cid, &packet_actor(packet));
             if let TxPayload::EngineKickDevice { device_id } = &durable.payload {
                 #[rustfmt::skip]
