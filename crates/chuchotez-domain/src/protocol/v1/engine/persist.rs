@@ -149,9 +149,12 @@ impl Engine {
             .then_some(())
             .ok_or(EngineError::BodyTooLarge)?;
         let packed = self.suite.compress().compress(&canonical);
+        let fold_seq = self
+            .fold_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut nonce_bytes = [0u8; AEAD_NONCE_LEN];
         nonce_bytes[..4].copy_from_slice(&FOLD_TAG);
-        nonce_bytes[4..].copy_from_slice(&seq.as_u64().to_be_bytes());
+        nonce_bytes[4..].copy_from_slice(&fold_seq.to_be_bytes());
         let ct = self
             .suite
             .aead()
