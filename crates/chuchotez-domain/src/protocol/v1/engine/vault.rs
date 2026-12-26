@@ -123,6 +123,23 @@ impl Engine {
         let Json::Object(members) = json else {
             return Err(EngineError::UnlockFailed);
         };
+        const HEADER_KEYS: &[&str] = &[
+            "type",
+            "salt",
+            "m",
+            "t",
+            "p",
+            "passphrase_nonce",
+            "passphrase_wrapped_dek",
+            "prf_nonce",
+            "prf_wrapped_dek",
+        ];
+        if members
+            .iter()
+            .any(|(k, _)| !HEADER_KEYS.contains(&k.as_str()))
+        {
+            return Err(EngineError::UnlockFailed);
+        }
         let get = |k: &str| members.iter().find(|(n, _)| n == k).map(|(_, v)| v);
         let salt_s = match get("salt") {
             Some(Json::String(s)) => s,
