@@ -226,7 +226,7 @@ impl Engine {
             #[rustfmt::skip]
             let (packet, n) = super::super::chain::next_fragment(&self.suite, &packed, tx_id, set_xor, chain.packet_seq.as_u64(), frag_i, route.actor.as_bytes())?;
             let finished = matches!(packet, PacketPlain::TxFragLast(_));
-            if wait || !route.ephemerals.is_empty() {
+            if wait || (route.sort != ConversationSort::Group && !route.ephemerals.is_empty()) {
                 let sealed = seal_packet(&self.suite, rng, &eph_key, &packet)?;
                 self.push_eph(state, &route, now, sealed);
             }
@@ -485,7 +485,7 @@ impl Engine {
         Some(LiveRoute {
             sort: ConversationSort::Group,
             persistents: live.persistents.clone(),
-            ephemerals: Vec::new(),
+            ephemerals: live.ephemerals.clone(),
             send_tag_key: member.send_tag_key,
             eph_send_tag_key: member.eph_send_tag_key,
             actor,
