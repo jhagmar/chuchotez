@@ -26,6 +26,11 @@ impl Engine {
         policy: Policy,
         secret: &UnlockSecret,
     ) -> Result<WrapDekOk, EngineError> {
+        if let UnlockSecret::Passphrase(pass) = secret
+            && (pass.len() < 8 || pass.len() > 1024 || !super::super::unicode::is_nfc(pass))
+        {
+            return Err(EngineError::UnlockFailed);
+        }
         if self.dek.is_none() {
             self.dek = Some(AeadKey::from_bytes(rng.random32().into_bytes()));
         }
