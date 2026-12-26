@@ -494,7 +494,7 @@ impl Engine {
             .and_then(|c| c.send.get(&actor))
         {
             Some(c) => c.clone(),
-            None => join(self.suite.hmac(), &secret, sort, &[])?,
+            None => join(self.suite.hmac(), &secret, sort, actor.as_bytes())?,
         };
         let mut frag_i = 0u64;
         loop {
