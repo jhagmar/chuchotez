@@ -203,8 +203,11 @@ impl Engine {
         Ok(())
     }
 
-    /// Drop the held DEK.
+    /// Drop the held DEK and zero its bytes.
     pub fn lock(&mut self) {
+        if let Some(dek) = self.dek.as_mut() {
+            dek.zeroize();
+        }
         self.dek = None;
     }
 

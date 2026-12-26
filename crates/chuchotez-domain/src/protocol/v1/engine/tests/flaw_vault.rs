@@ -148,6 +148,13 @@ fn apply_refuses_legacy_version_one_nonce() {
 }
 
 #[test]
+fn lock_drops_the_held_dek() {
+    let (mut engine, _, _) = unlock();
+    engine.lock();
+    assert!(engine.dek.is_none());
+}
+
+#[test]
 fn wrap_dek_mints_device_keys() {
     let (engine, rng, state) = unlock();
     let (created, _) = engine.create_user(state, &rng).expect("user");
