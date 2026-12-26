@@ -168,13 +168,7 @@ impl Engine {
 
     /// List users.
     pub fn list_users(&self, state: &EngineState) -> Result<Vec<UserId>, EngineError> {
-        let mut out = Vec::new();
-        for tx in state.bodies().iter() {
-            if let TxPayload::EngineCreateUser { user_id } = &tx.payload {
-                out.push(*user_id);
-            }
-        }
-        Ok(out)
+        Ok(state.users.keys().copied().collect())
     }
 
     /// List identities.
