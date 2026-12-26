@@ -642,7 +642,7 @@ impl Engine {
                 .unwrap_or(joined);
             if !persistent {
                 let mut cursor = start.clone();
-                for _ in 0..64 {
+                for _ in 0..=super::super::chain::SKIP_AHEAD {
                     let key = eph_mk(self.suite.hmac(), &cursor);
                     if let Ok(packet) = open_plain(&self.suite, &key, body) {
                         let persist = self.on_established(state, rng, cid, now, &packet, false)?;
