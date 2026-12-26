@@ -473,6 +473,7 @@ impl Engine {
         let Some((cid, secret, sort)) = self.established_match(state, &channel, tag, now) else {
             return Err(EngineError::UnknownTag);
         };
+        self.absorb_peer_wraps(state, cid);
         if let Some(persist) =
             self.open_established(state, rng, cid, &secret, sort, body, persistent, now)?
         {
@@ -818,6 +819,7 @@ impl Engine {
             state.persist_log.insert(seq, part.tx_id);
             state.next_seq = state.next_seq.saturating_add(1);
             state.insert_body(part.tx_id, durable.clone())?;
+            self.absorb_peer_wraps(state, cid);
             let sender = state
                 .sort_of(cid)
                 .and_then(|sort| super::helpers::actor_for(sort, &packet_actor(packet)))

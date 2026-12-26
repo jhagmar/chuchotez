@@ -74,23 +74,65 @@ fn mix_runs_on_the_eighth_durable_packet() {
 #[test]
 fn established_ingest_unwraps_a_peer_wrap() {
     let mut pair = established_pair();
-    for i in 0..120 {
-        let sent = pair
+    for i in 0..40 {
+        pair.bob
+            .established_mut(pair.bob_ids.conversation_id)
+            .expect("bob")
+            .ratchet
+            .since = 50;
+        pair.bob = pair
             .engine
-            .send_text(
-                pair.ada.clone(),
-                &pair.rng,
-                pair.ada_ids,
-                &format!("n{i}"),
-                None,
-            )
-            .expect("send");
-        pair.ada = sent.state;
-        let writes = pair.engine.poll(&pair.ada).expect("p").write_durable;
+            .send_text(pair.bob, &pair.rng, pair.bob_ids, &format!("b{i}"), None)
+            .expect("bob")
+            .state;
+        let bob_writes = pair.engine.poll(&pair.bob).expect("bp").write_durable;
+        pair.bob = super::support::ack_all(&pair.engine, pair.bob);
+        pair.ada =
+            super::support::ingest_durable(&mut pair.engine, &pair.rng, pair.ada, &bob_writes);
+        pair.ada.cover_last_acks();
+        pair.bob.cover_last_acks();
+        pair.ada
+            .established_mut(pair.ada_ids.conversation_id)
+            .expect("ada")
+            .ratchet
+            .since = 50;
+        pair.ada = pair
+            .engine
+            .send_text(pair.ada, &pair.rng, pair.ada_ids, &format!("n{i}"), None)
+            .expect("ada")
+            .state;
+        let ada_writes = pair.engine.poll(&pair.ada).expect("ap").write_durable;
         pair.ada = super::support::ack_all(&pair.engine, pair.ada);
-        pair.bob = super::support::ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &writes);
+        pair.bob =
+            super::support::ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &ada_writes);
+        pair.ada.cover_last_acks();
+        pair.bob.cover_last_acks();
+        if pair
+            .bob
+            .established(pair.bob_ids.conversation_id)
+            .expect("row")
+            .ratchet
+            .known
+            .iter()
+            .any(|row| !row.from_us)
+        {
+            break;
+        }
     }
     let bob_cid = pair.bob_ids.conversation_id;
+    pair.ada
+        .established_mut(pair.ada_ids.conversation_id)
+        .expect("ada")
+        .ratchet
+        .since = 50;
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "wrap", None)
+        .expect("wrap")
+        .state;
+    let wrap_writes = pair.engine.poll(&pair.ada).expect("wp").write_durable;
+    pair.ada = super::support::ack_all(&pair.engine, pair.ada);
+    pair.bob = super::support::ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &wrap_writes);
     assert!(
         pair.bob
             .established(bob_cid)
