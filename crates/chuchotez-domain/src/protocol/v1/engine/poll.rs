@@ -1,7 +1,7 @@
 //! Tick and mapper poll.
 
 use super::super::payload::{TxPayload, time_bin};
-use super::super::{EngineError, IdentityId, TimeBin, UnixSeconds, UserId};
+use super::super::{ConversationId, EngineError, IdentityId, TimeBin, UnixSeconds, UserId};
 use super::helpers::*;
 use super::party::HandshakeFailure;
 use super::query::*;
@@ -96,6 +96,8 @@ impl Engine {
         sort_durable_locators(&mut listen_durable);
         listen_durable.dedup();
         self.append_group_listen(state, w, &mut listen_durable);
+        let mut listen_ephemeral = Vec::new();
+        self.append_established_listen(state, w, &mut listen_durable, &mut listen_ephemeral);
         let mut write_durable = state.writes.clone();
         sort_durable_writes(&mut write_durable);
         let mut write_ephemeral = state.eph_writes.clone();
@@ -132,12 +134,12 @@ impl Engine {
         Ok(Poll {
             list,
             listen_durable,
+            listen_ephemeral,
             write_durable,
             write_ephemeral,
             blob_put: state.blob_puts.clone(),
             blob_get: blob_gets(state),
             blocked,
-            ..Poll::default()
         })
     }
 
@@ -180,6 +182,115 @@ impl Engine {
         sort_durable_locators(listen);
         listen.dedup();
     }
+
+    fn append_established_listen(
+        &self,
+        state: &EngineState,
+        now: TimeBin,
+        listen_durable: &mut Vec<DurableLocator>,
+        listen_ephemeral: &mut Vec<EphemeralLocator>,
+    ) {
+        for cid in super::live::established_listen_cids(state) {
+            let Some(parent) = state.established_parent(cid) else {
+                continue;
+            };
+            let Some(notice) = notice_for(state, parent) else {
+                continue;
+            };
+            let Some((_, signing)) = super::live::local_material(self, state, cid) else {
+                continue;
+            };
+            let Some((peer_send, peer_eph)) = peer_tag_keys(state, parent, &signing) else {
+                continue;
+            };
+            let sort = if state.is_sync(cid) {
+                super::super::payload::ConversationSort::Synchronization
+            } else {
+                super::super::payload::ConversationSort::DirectMessage
+            };
+            if let Some(label) = sort.persist_label() {
+                for channel in &notice.persistents {
+                    for bin in listen_bins(now) {
+                        listen_durable.push(DurableLocator {
+                            channel: channel.clone(),
+                            tag: super::live::bin_tag(self.suite.hmac(), peer_send, label, bin),
+                        });
+                    }
+                }
+            }
+            if let Some(label) = sort.eph_label() {
+                for channel in &notice.ephemerals {
+                    for bin in listen_bins(now) {
+                        listen_ephemeral.push(EphemeralLocator {
+                            channel: channel.clone(),
+                            tag: super::live::bin_tag(self.suite.hmac(), peer_eph, label, bin),
+                        });
+                    }
+                }
+            }
+        }
+        for user in state.users.values() {
+            for ident in user.identities.values() {
+                for node in ident.conversations.values() {
+                    let super::party::IdentityConversation::Group(super::party::GroupPhase::Live(
+                        live,
+                    )) = &node.kind
+                    else {
+                        continue;
+                    };
+                    if let Some(label) = super::super::payload::ConversationSort::Group.eph_label()
+                    {
+                        for member in &live.members {
+                            for channel in &live.ephemerals {
+                                for bin in listen_bins(now) {
+                                    listen_ephemeral.push(EphemeralLocator {
+                                        channel: channel.clone(),
+                                        tag: super::live::bin_tag(
+                                            self.suite.hmac(),
+                                            member.eph_send_tag_key,
+                                            label,
+                                            bin,
+                                        ),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        sort_durable_locators(listen_durable);
+        listen_durable.dedup();
+        listen_ephemeral.sort_by(|a, b| {
+            a.channel
+                .kind()
+                .as_str()
+                .cmp(b.channel.kind().as_str())
+                .then_with(|| {
+                    a.channel
+                        .address()
+                        .as_str()
+                        .cmp(b.channel.address().as_str())
+                })
+                .then_with(|| a.tag.as_bytes().cmp(b.tag.as_bytes()))
+        });
+        listen_ephemeral.dedup();
+    }
+}
+
+fn peer_tag_keys(
+    state: &EngineState,
+    parent: ConversationId,
+    local_signing: &[u8],
+) -> Option<(super::super::TagKey, super::super::TagKey)> {
+    if let Some(intro) = inviter_intro_for(state, parent)
+        && intro.signing_pk.as_bytes() != local_signing
+    {
+        return Some((intro.send_tag_key, intro.eph_send_tag_key));
+    }
+    let intro = invitee_intro_for(state, parent)?;
+    (intro.signing_pk.as_bytes() != local_signing)
+        .then_some((intro.send_tag_key, intro.eph_send_tag_key))
 }
 
 fn blob_gets(state: &EngineState) -> Vec<BlobGet> {

@@ -78,6 +78,10 @@ pub(super) fn bin_tag(hmac: &dyn HmacSha256, key: TagKey, label: &[u8], bin: Tim
 }
 
 /// Established conversations. Handshake rows are omitted because they do not use the live path for chat.
+pub(super) fn established_listen_cids(state: &EngineState) -> Vec<ConversationId> {
+    established_cids(state)
+}
+
 fn established_cids(state: &EngineState) -> Vec<ConversationId> {
     let mut out = Vec::new();
     for user in state.users.values() {
