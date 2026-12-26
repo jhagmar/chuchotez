@@ -683,7 +683,24 @@ impl Engine {
         self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
         if hits.is_empty() {
-            return Err(EngineError::UnknownTag);
+            let mut persist = Vec::new();
+            let mut state = state;
+            for body in bodies {
+                let ok = self.finish_established(
+                    state,
+                    rng,
+                    super::live::LiveChannel::Durable(&channel),
+                    &tag,
+                    body,
+                )?;
+                persist.extend(ok.persist);
+                state = ok.state;
+            }
+            return Ok(MutateOk {
+                state,
+                persist,
+                pings: Vec::new(),
+            });
         }
         let mut state = state;
         self.reseal_due(&mut state, rng)?;
