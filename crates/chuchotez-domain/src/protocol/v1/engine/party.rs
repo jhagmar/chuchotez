@@ -693,6 +693,8 @@ pub(super) struct GroupOffer {
     pub(super) photo: Option<super::super::ProfilePic>,
     pub(super) owner_signing_pk: super::super::SigningPublicKey,
     pub(super) from_conversation_id: super::super::ConversationId,
+    pub(super) persistents: Vec<super::super::DurableChannel>,
+    pub(super) ephemerals: Vec<super::super::EphemeralChannel>,
 }
 
 /// Invite not yet accepted.

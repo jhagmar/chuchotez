@@ -221,8 +221,12 @@ impl Engine {
                 name: offer.name,
                 photo: offer.photo,
                 owner_signing_pk: offer.owner_signing_pk,
-                persistents: self.defaults.persistents().to_vec(),
-                ephemerals: self.defaults.ephemerals().to_vec(),
+                persistents: if offer.persistents.is_empty() {
+                    self.defaults.persistents().to_vec()
+                } else {
+                    offer.persistents
+                },
+                ephemerals: offer.ephemerals,
                 members: vec![member],
                 pending: Vec::new(),
                 epoch: 0,
@@ -508,6 +512,8 @@ impl Engine {
                     from_conversation_id: self
                         .dm_with_peer(state, user, identity, &invite.owner_signing_pk)
                         .unwrap_or(invite.group_id),
+                    persistents: invite.persistents.clone(),
+                    ephemerals: invite.ephemerals.clone(),
                 })),
             },
         );
@@ -946,6 +952,26 @@ pub(super) fn group_json(
                     None => Json::Null,
                 },
             ),
+            (
+                "persistents".into(),
+                Json::Array(
+                    offer
+                        .persistents
+                        .iter()
+                        .map(super::super::codec::durable_json)
+                        .collect(),
+                ),
+            ),
+            (
+                "ephemerals".into(),
+                Json::Array(
+                    offer
+                        .ephemerals
+                        .iter()
+                        .map(super::super::codec::ephemeral_json)
+                        .collect(),
+                ),
+            ),
         ]),
         GroupPhase::Live(live) => Json::Object(vec![
             ("secret".into(), bstr(live.secret.as_bytes())),
@@ -1047,6 +1073,16 @@ pub(super) fn parse_group(
             },
             owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(owner),
             from_conversation_id: from,
+            persistents: match optional_field(m, "persistents") {
+                Some(value) => super::super::codec::parse_durable_list(value)
+                    .map_err(|_| EngineError::MalformedPersist)?,
+                None => Vec::new(),
+            },
+            ephemerals: match optional_field(m, "ephemerals") {
+                Some(value) => super::super::codec::parse_ephemeral_list(value)
+                    .map_err(|_| EngineError::MalformedPersist)?,
+                None => Vec::new(),
+            },
         }));
     }
     let epoch = match field("epoch")? {
