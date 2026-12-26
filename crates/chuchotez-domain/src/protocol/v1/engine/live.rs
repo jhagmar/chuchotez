@@ -367,14 +367,6 @@ impl Engine {
         secret: &Secret,
         route: &LiveRoute,
     ) -> Result<SendChain, EngineError> {
-        if let Some(tip) = state.established(cid).and_then(|chains| {
-            chains
-                .live_pending
-                .last()
-                .map(|pending| pending.sealed_to.clone())
-        }) {
-            return Ok(tip);
-        }
         if let Some(existing) = state
             .established(cid)
             .and_then(|chains| chains.send.get(&route.actor).cloned())

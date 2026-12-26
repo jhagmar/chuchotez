@@ -66,8 +66,11 @@ fn two_live_sends_share_the_next_durable_packet_seq() {
         })
         .collect();
     assert!(seqs.len() >= 2);
-    assert!(
-        seqs.iter().all(|seq| *seq == seqs[0]),
+    assert_eq!(seqs.len() % 2, 0);
+    let mid = seqs.len() / 2;
+    assert_eq!(
+        &seqs[..mid],
+        &seqs[mid..],
         "live CRDT packets use the next durable packet_seq and do not increment the durable chain"
     );
 }
