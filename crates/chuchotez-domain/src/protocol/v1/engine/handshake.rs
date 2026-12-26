@@ -330,6 +330,21 @@ impl Engine {
             .into_iter()
             .map(|(id, _, _)| id)
             .collect();
+        let notice_still_pending = handshake_rows(state).into_iter().any(|(_cid, ticket, _)| {
+            let tag = invite_tag(
+                self.suite.hmac(),
+                ticket.secret.as_bytes(),
+                time_bin(state.ticked.expect("tick")),
+            );
+            state
+                .writes
+                .iter()
+                .any(|w| ticket.persistents.iter().any(|ch| ch == &w.channel) && w.tag == tag)
+        });
+        if !state.pending_intro_writes.is_empty() && !notice_still_pending {
+            let held = std::mem::take(&mut state.pending_intro_writes);
+            state.writes.extend(held);
+        }
         for cid in cids {
             if !self.invite_writes_pending(state, cid) {
                 state.ack_posted(cid);
@@ -627,7 +642,8 @@ impl Engine {
         conversation_id: ConversationId,
     ) -> Result<Vec<Vec<u8>>, EngineError> {
         let cid = conversation_id;
-        if state.party(conversation_id).map(|p| p.kind()) != Some(PhaseKind::NoticePinned) {
+        let kind = state.party(conversation_id).map(|p| p.kind());
+        if kind != Some(PhaseKind::NoticePinned) && kind != Some(PhaseKind::InviteCreated) {
             return Ok(Vec::new());
         }
         if inviter_intro_for(state, conversation_id).is_some() {
@@ -689,7 +705,22 @@ impl Engine {
         };
         let secret = self.conv_secret(state, &conversation_id)?;
         let (tx_id, _, rec) = self.merge_tx(state, &secret, conversation_id, payload)?;
+        let notice_pending = state.writes.iter().any(|w| {
+            state.ticket(cid).is_some_and(|ticket| {
+                ticket.persistents.iter().any(|ch| ch == &w.channel)
+                    && invite_tag(
+                        self.suite.hmac(),
+                        ticket.secret.as_bytes(),
+                        time_bin(state.ticked.expect("tick")),
+                    ) == w.tag
+            })
+        });
+        let before = state.writes.len();
         self.post_handshake_packets(state, rng, conversation_id, &secret, tx_id)?;
+        if notice_pending {
+            let held = state.writes.split_off(before);
+            state.pending_intro_writes.extend(held);
+        }
         Ok(vec![rec])
     }
 

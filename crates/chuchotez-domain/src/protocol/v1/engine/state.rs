@@ -206,6 +206,8 @@ pub struct EngineState {
     pub(super) ticked: Option<UnixSeconds>,
     /// Outstanding durable 512-byte writes.
     pub(super) writes: Vec<DurableWrite>,
+    /// Inviter intro writes held until the notice packet set is acked.
+    pub(super) pending_intro_writes: Vec<DurableWrite>,
     /// Outstanding ephemeral 512-byte writes.
     pub(super) eph_writes: Vec<EphemeralWrite>,
     /// Outstanding blob puts.

@@ -1,8 +1,6 @@
 //! handshake ingest confirm and reject.
 
-use super::support::{
-    ack_all, confirming_inviter, confirming_pair, invitee_ready, reseal_handshake,
-};
+use super::support::{confirming_inviter, confirming_pair, invitee_ready, reseal_handshake};
 use crate::protocol::v1::chain::{join, mk, seal_packet};
 use crate::protocol::v1::fixtures::{CounterRng, test_engine};
 use crate::protocol::v1::payload::{
@@ -176,7 +174,13 @@ fn inviter_mints_intro_after_notice_ack_when_intro_arrived_first() {
             &intro_bodies,
         )
         .expect("intro-before-ack");
-    let acked = ack_all(&engine, ingested.state);
+    let mut acked = ingested.state;
+    for write in notice_writes {
+        acked = engine
+            .write_ack(acked, write.0, write.1, &write.2)
+            .expect("notice-ack")
+            .state;
+    }
     assert!(
         matches!(
             engine.get_conversation(&acked, uid, iid, cid).expect("hs"),
