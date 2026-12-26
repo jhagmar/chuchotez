@@ -642,8 +642,13 @@ impl Engine {
         conversation_id: ConversationId,
     ) -> Result<Vec<Vec<u8>>, EngineError> {
         let cid = conversation_id;
-        let kind = state.party(conversation_id).map(|p| p.kind());
-        if kind != Some(PhaseKind::NoticePinned) && kind != Some(PhaseKind::InviteCreated) {
+        if state.party(conversation_id).map(|p| p.kind()) == Some(PhaseKind::InviteCreated)
+            && let Some(mut party) = state.party_mut(cid)
+            && let Some(inviter) = party.inviter_mut()
+        {
+            inviter.ack_notice();
+        }
+        if state.party(conversation_id).map(|p| p.kind()) != Some(PhaseKind::NoticePinned) {
             return Ok(Vec::new());
         }
         if inviter_intro_for(state, conversation_id).is_some() {

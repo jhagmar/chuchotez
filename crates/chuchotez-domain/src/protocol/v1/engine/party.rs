@@ -164,27 +164,22 @@ impl InviterPhase {
 
     /// `NoticePinned` becomes `IntroductionMinted` with both shared secrets.
     pub(super) fn mint_intro(&mut self, shared_inviter: Secret, shared_invitee: Secret) -> bool {
-        match self {
-            Self::NoticePinned {
-                ticket,
-                intake,
-                list_from,
-            }
-            | Self::InviteCreated {
-                ticket,
-                intake,
-                list_from,
-            } => {
-                *self = Self::IntroductionMinted {
-                    ticket: ticket.clone(),
-                    intake: intake.clone(),
-                    shared_inviter,
-                    shared_invitee,
-                    list_from: *list_from,
-                };
-                true
-            }
-            _ => false,
+        if let Self::NoticePinned {
+            ticket,
+            intake,
+            list_from,
+        } = self
+        {
+            *self = Self::IntroductionMinted {
+                ticket: ticket.clone(),
+                intake: intake.clone(),
+                shared_inviter,
+                shared_invitee,
+                list_from: *list_from,
+            };
+            true
+        } else {
+            false
         }
     }
 
