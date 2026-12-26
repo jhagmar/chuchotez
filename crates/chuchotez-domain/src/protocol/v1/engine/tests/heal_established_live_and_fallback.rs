@@ -345,7 +345,10 @@ fn heal_fallback_is_not_reset_by_a_silent_half() {
         packet_seq: 0,
         lo: Tag::from_bytes([0; 32]),
         hi: Tag::from_bytes([0xff; 32]),
-        xor: Tag::from_bytes([0; 32]),
+        xor: crate::protocol::v1::chain::set_xor_for(
+            pair.ada.body_pairs(),
+            pair.ada_ids.conversation_id,
+        ),
     });
     pair.ada = pair
         .engine

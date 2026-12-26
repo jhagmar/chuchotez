@@ -119,12 +119,7 @@ impl Engine {
         cid: ConversationId,
         packet: &PacketPlain,
     ) -> Result<(), EngineError> {
-        let now = state.ticked.ok_or(EngineError::NotTicked)?;
-        if let Some(chains) = state.chains_mut(cid)
-            && chains.heal.on_ephemeral
-        {
-            chains.heal.sent_at = Some(now);
-        }
+        let _now = state.ticked.ok_or(EngineError::NotTicked)?;
         match packet {
             PacketPlain::HealHalfXor(p) => self.on_half(state, rng, cid, p),
             PacketPlain::HealWant(p) => self.on_want(state, rng, cid, p),
