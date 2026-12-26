@@ -375,7 +375,7 @@ impl Engine {
                 packet.xor = range_xor(&ids, &packet.lo, &packet.hi);
             }
             if use_eph {
-                let key = eph_mk(self.suite.hmac(), &origin);
+                let key = eph_mk(self.suite.hmac(), &cursor);
                 let sealed = seal_packet(&self.suite, rng, &key, &plain)?;
                 for ch in &eph_ch {
                     state.eph_writes.push(EphemeralWrite {
