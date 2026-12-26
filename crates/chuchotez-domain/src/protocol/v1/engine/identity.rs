@@ -464,6 +464,9 @@ impl Engine {
 
     /// Open a sync DEK wrap with this device encryption key and hold that DEK.
     pub fn open_sync_dek(&mut self, state: &EngineState, ct: &[u8]) -> Result<(), EngineError> {
+        if self.dek.is_some() {
+            return Err(EngineError::WrongPhase);
+        }
         let policy = state
             .bodies()
             .iter()
