@@ -396,10 +396,16 @@ impl Engine {
     pub fn get_conversation(
         &self,
         state: &EngineState,
-        _user_id: UserId,
-        _identity_id: IdentityId,
+        user_id: UserId,
+        identity_id: IdentityId,
         conversation_id: ConversationId,
     ) -> Result<Conversation, EngineError> {
+        match state.scope_of(conversation_id) {
+            Some(super::state::ConversationScope::Identity { user, identity })
+                if user == user_id && identity == identity_id => {}
+            Some(super::state::ConversationScope::Device) => {}
+            _ => return Err(EngineError::UnknownIds),
+        }
         self.conversation_at(state, conversation_id)
             .ok_or(EngineError::UnknownIds)
     }
