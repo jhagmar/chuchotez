@@ -496,6 +496,23 @@ impl Engine {
             super::fold_tree::install_device(self.suite.b64u(), &mut state, device)?;
         }
         for (tx_id, body) in pending_txs {
+            let secret = match &body.payload {
+                TxPayload::EngineInit
+                | TxPayload::EngineSetDefaults { .. }
+                | TxPayload::EngineCreateUser { .. }
+                | TxPayload::EngineCreateIdentity { .. }
+                | TxPayload::EngineDeleteUser { .. }
+                | TxPayload::EngineDeleteIdentity { .. }
+                | TxPayload::EngineSetDisplayName { .. }
+                | TxPayload::EngineUnsetDisplayName { .. }
+                | TxPayload::EngineSetProfilePic { .. }
+                | TxPayload::EngineSetDeviceName { .. }
+                | TxPayload::EngineKickDevice { .. } => self.engine_secret()?,
+                _ => self.conv_secret(&state, &body.conversation_id)?,
+            };
+            if self.tx_id(&secret, &body.payload) != tx_id {
+                return Err(EngineError::MalformedPersist);
+            }
             state
                 .insert_body(tx_id, body)
                 .map_err(|_| EngineError::MalformedPersist)?;
