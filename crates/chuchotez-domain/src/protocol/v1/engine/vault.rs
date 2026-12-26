@@ -50,16 +50,19 @@ impl Engine {
             });
         }
         let dek = self.dek.as_ref().expect("dek");
-        let salt: [u8; 16] = rng.random32().into_bytes()[..16].try_into().expect("16");
-        let mut header = VaultHeader {
-            salt,
-            m: VAULT_M,
-            t: VAULT_T,
-            p: VAULT_P,
-            passphrase_nonce: None,
-            passphrase_wrapped_dek: None,
-            prf_nonce: None,
-            prf_wrapped_dek: None,
+        let mut header = if let Some(existing) = self.header.clone() {
+            existing
+        } else {
+            VaultHeader {
+                salt: rng.random32().into_bytes()[..16].try_into().expect("16"),
+                m: VAULT_M,
+                t: VAULT_T,
+                p: VAULT_P,
+                passphrase_nonce: None,
+                passphrase_wrapped_dek: None,
+                prf_nonce: None,
+                prf_wrapped_dek: None,
+            }
         };
         match secret {
             UnlockSecret::Passphrase(pass) => {
@@ -69,7 +72,7 @@ impl Engine {
                 let kek = self
                     .suite
                     .argon()
-                    .hash(pass.as_bytes(), &salt, VAULT_M, VAULT_T, VAULT_P)
+                    .hash(pass.as_bytes(), &header.salt, VAULT_M, VAULT_T, VAULT_P)
                     .map_err(|_| EngineError::UnlockFailed)?;
                 let nonce_bytes: [u8; 12] =
                     rng.random32().into_bytes()[..12].try_into().expect("12");
@@ -98,6 +101,7 @@ impl Engine {
             .suite
             .compress()
             .compress(&self.suite.canonical_json().encode(&json));
+        self.header = Some(header);
         Ok(WrapDekOk {
             header: packed,
             state,

@@ -55,6 +55,7 @@ pub struct Engine {
     pub(super) suite: Suite,
     pub(super) defaults: Defaults,
     pub(super) dek: Option<AeadKey>,
+    pub(super) header: Option<super::payload::VaultHeader>,
 }
 
 impl core::fmt::Debug for Engine {
@@ -73,6 +74,7 @@ impl Engine {
             suite,
             defaults,
             dek: None,
+            header: None,
         }
     }
 
