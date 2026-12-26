@@ -16,17 +16,17 @@ use crate::protocol::v1::{
 #[test]
 fn handshake_ingest_refuses_a_packet_tx_id_that_does_not_match_the_payload() {
     let (mut engine, rng, invitee, writes, secret) = invitee_ready();
-    let forged = reseal_handshake(&engine, &rng, &secret, &writes[0].2, |plain| {
-        if let PacketPlain::TxFragLast(p) = plain {
-            p.tx_id = Tag::from_bytes([0x5a; 32]);
-        } else if let PacketPlain::TxFragMore(p) = plain {
-            p.tx_id = Tag::from_bytes([0x5a; 32]);
-        }
-    });
     let bodies: Vec<Vec<u8>> = writes
         .iter()
-        .enumerate()
-        .map(|(i, w)| if i == 0 { forged.clone() } else { w.2.clone() })
+        .map(|w| {
+            reseal_handshake(&engine, &rng, &secret, &w.2, |plain| {
+                if let PacketPlain::TxFragLast(p) = plain {
+                    p.tx_id = Tag::from_bytes([0x5a; 32]);
+                } else if let PacketPlain::TxFragMore(p) = plain {
+                    p.tx_id = Tag::from_bytes([0x5a; 32]);
+                }
+            })
+        })
         .collect();
     assert!(
         engine

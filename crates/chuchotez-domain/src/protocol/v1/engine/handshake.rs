@@ -940,6 +940,15 @@ impl Engine {
                 chains.recv.entry(actor.clone()).or_insert(start);
             }
         }
+        let packet_actor = match &opened.packet {
+            PacketPlain::TxFragMore(p) => Some(p.actor_id.as_slice()),
+            PacketPlain::TxFragLast(p) => Some(p.actor_id.as_slice()),
+            PacketPlain::XorAck(p) => Some(p.actor_id.as_slice()),
+            _ => None,
+        };
+        if packet_actor.is_some_and(|actor_id| !actor_id.is_empty()) {
+            return Err(EngineError::MalformedPayload);
+        }
         let packet_tx = match &opened.packet {
             PacketPlain::TxFragMore(p) => Some(p.tx_id),
             PacketPlain::TxFragLast(p) => Some(p.tx_id),
@@ -1036,6 +1045,9 @@ impl Engine {
         };
         if durable.conversation_id != hit.cid {
             rekey_conversation(state, hit.cid, durable.conversation_id);
+        }
+        if self.tx_id(&hit.secret, &durable.payload) != part.tx_id {
+            return Err(EngineError::MalformedPayload);
         }
         if let Some(existing) = state.body(&part.tx_id) {
             if existing.payload == durable.payload {

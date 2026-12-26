@@ -1,6 +1,6 @@
 use super::super::{Conversation, ConversationRef, Engine, EngineState};
 use super::support::{Pair, ack_all, established_pair, established_pair_with, ingest_durable};
-use crate::protocol::v1::chain::{join, mk, open_skip_ahead, seal_packet};
+use crate::protocol::v1::chain::{join, open_skip_ahead, seal_packet};
 use crate::protocol::v1::fixtures::{CounterRng, sample_durable, test_engine};
 use crate::protocol::v1::payload::{ConversationSort, PacketPlain, TxPayload};
 use crate::protocol::v1::{
@@ -366,13 +366,7 @@ pub(super) fn reseal_handshake(
     let opened = open_skip_ahead(&engine.suite, &chain, &[], 1_700_000_000, body).expect("open");
     let mut plain = opened.packet;
     edit(&mut plain);
-    seal_packet(
-        &engine.suite,
-        rng,
-        &mk(engine.suite.hmac(), &opened.chain),
-        &plain,
-    )
-    .expect("seal")
+    seal_packet(&engine.suite, rng, &opened.mk, &plain).expect("seal")
 }
 
 pub(super) fn confirming_inviter() -> (
