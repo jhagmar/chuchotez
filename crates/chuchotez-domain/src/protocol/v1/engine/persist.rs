@@ -304,6 +304,23 @@ impl Engine {
         let Json::Object(members) = json else {
             return Err(EngineError::MalformedPersist);
         };
+        const SNAPSHOT_KEYS: &[&str] = &[
+            "type",
+            "next_seq",
+            "ticked",
+            "txs",
+            "users",
+            "device",
+            "frags",
+            "bins",
+            "persist_log",
+        ];
+        if members
+            .iter()
+            .any(|(k, _)| !SNAPSHOT_KEYS.contains(&k.as_str()))
+        {
+            return Err(EngineError::MalformedPersist);
+        }
         let get = |k: &str| members.iter().find(|(n, _)| n == k).map(|(_, v)| v);
         let Json::Number(next_seq) = get("next_seq").ok_or(EngineError::MalformedPersist)? else {
             return Err(EngineError::MalformedPersist);
