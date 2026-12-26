@@ -300,7 +300,7 @@ impl Engine {
             return Ok(());
         }
         let packet = presence_plain(
-            self.defaults.online_visible(),
+            self.shows_online(state, cid),
             route.actor.as_bytes(),
             chain.packet_seq.as_u64(),
             cid,

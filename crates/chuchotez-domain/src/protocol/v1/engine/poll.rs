@@ -25,6 +25,13 @@ impl Engine {
             }
             chains.skipped_mks.retain(|_, e| !e.is_empty());
         });
+        for cid in super::live::established_listen_cids(&state) {
+            if let Some(chains) = state.established_mut(cid)
+                && chains.live_until.is_none_or(|until| now >= until)
+            {
+                chains.presence_sent = false;
+            }
+        }
         let mut expired = Vec::new();
         for (cid, ticket, _) in handshake_rows(&state) {
             if state.failed(cid).is_some() || now <= ticket.expires {

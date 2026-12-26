@@ -519,6 +519,7 @@ impl Engine {
         let mut ok = self.mint_on(state, _rng, &ids, payload.clone())?;
         if let Some(chains) = ok.state.established_mut(ids.conversation_id) {
             chains.notification_privacy = Some(prefs.notification_privacy);
+            chains.presence_sent = false;
         }
         ok.pings
             .extend(self.fill_ping(&ok.state, ids.conversation_id));
