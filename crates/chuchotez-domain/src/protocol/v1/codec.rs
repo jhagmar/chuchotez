@@ -125,7 +125,17 @@ pub(crate) fn parse_durable_list(value: &Json) -> Result<Vec<DurableChannel>, ()
     let Json::Array(items) = value else {
         return Err(());
     };
-    items.iter().map(parse_durable).collect()
+    let channels: Vec<DurableChannel> =
+        items.iter().map(parse_durable).collect::<Result<_, _>>()?;
+    if channels.is_empty() || channels.len() > 4 {
+        return Err(());
+    }
+    for (i, channel) in channels.iter().enumerate() {
+        if channels[..i].contains(channel) {
+            return Err(());
+        }
+    }
+    Ok(channels)
 }
 
 fn parse_durable(value: &Json) -> Result<DurableChannel, ()> {
@@ -140,7 +150,19 @@ pub(crate) fn parse_ephemeral_list(value: &Json) -> Result<Vec<EphemeralChannel>
     let Json::Array(items) = value else {
         return Err(());
     };
-    items.iter().map(parse_ephemeral).collect()
+    let channels: Vec<EphemeralChannel> = items
+        .iter()
+        .map(parse_ephemeral)
+        .collect::<Result<_, _>>()?;
+    if channels.len() > 4 {
+        return Err(());
+    }
+    for (i, channel) in channels.iter().enumerate() {
+        if channels[..i].contains(channel) {
+            return Err(());
+        }
+    }
+    Ok(channels)
 }
 
 fn parse_ephemeral(value: &Json) -> Result<EphemeralChannel, ()> {
