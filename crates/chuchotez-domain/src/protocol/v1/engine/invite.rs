@@ -177,19 +177,11 @@ impl Engine {
         state: &EngineState,
         user_id: UserId,
     ) -> Result<Vec<IdentityId>, EngineError> {
-        let mut out = Vec::new();
-        for tx in state.bodies().iter() {
-            if let TxPayload::EngineCreateIdentity {
-                user_id: u,
-                identity_id,
-                ..
-            } = &tx.payload
-                && u == &user_id
-            {
-                out.push(*identity_id);
-            }
-        }
-        Ok(out)
+        Ok(state
+            .users
+            .get(&user_id)
+            .map(|user| user.identities.keys().copied().collect())
+            .unwrap_or_default())
     }
 
     /// Create a Sync invite. Posts sealed `PacketTxFragLast` (and `More`) of
