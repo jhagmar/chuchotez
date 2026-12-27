@@ -66,4 +66,20 @@ mod tests {
             AeadError::Open
         );
     }
+
+    #[test]
+    fn aes_256_gcm_matches_the_mcgrew_viegas_vector() {
+        let port = AesGcm;
+        let key = AeadKey::from_bytes([0; 32]);
+        let nonce = AeadNonce::from_bytes([0; 12]);
+        let ct = port.seal(&key, &nonce, b"", b"");
+        assert_eq!(
+            ct,
+            [
+                0x53, 0x0f, 0x8a, 0xfb, 0xc7, 0x45, 0x36, 0xb9, 0xa9, 0x63, 0xb4, 0xf1, 0xc4, 0xcb,
+                0x73, 0x8b
+            ]
+        );
+        assert_eq!(port.open(&key, &nonce, b"", &ct).expect("open"), b"");
+    }
 }

@@ -35,4 +35,20 @@ mod tests {
         assert_eq!(port.encode(&[]), "");
         assert_eq!(port.decode("").expect("empty"), Vec::<u8>::new());
     }
+
+    #[test]
+    fn base64url_matches_rfc_4648_vectors() {
+        let port = Base64Ct;
+        assert_eq!(port.encode(b"f"), "Zg");
+        assert_eq!(port.encode(b"fo"), "Zm8");
+        assert_eq!(port.encode(b"foo"), "Zm9v");
+        assert_eq!(port.encode(b"foob"), "Zm9vYg");
+        assert_eq!(port.encode(b"fooba"), "Zm9vYmE");
+        assert_eq!(port.encode(b"foobar"), "Zm9vYmFy");
+        assert_eq!(port.decode("Zm9vYmFy").expect("foobar"), b"foobar");
+        assert_eq!(
+            port.decode("Zm9vYmFy=").unwrap_err(),
+            Base64UrlError::Invalid
+        );
+    }
 }

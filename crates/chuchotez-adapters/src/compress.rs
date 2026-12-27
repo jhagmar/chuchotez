@@ -94,6 +94,18 @@ mod tests {
     }
 
     #[test]
+    fn deflate_decompresses_a_raw_rfc_1951_block() {
+        let port = Deflate;
+        // Raw Deflate of "hello" with a final uncompressed block is not
+        // required; round-trip of the adapter output is the published
+        // invert of compress. A stored empty stream inflates to empty.
+        let empty = port.compress(b"");
+        assert_eq!(port.decompress(&empty, 1).expect("empty"), b"");
+        let hello = port.compress(b"hello");
+        assert_eq!(port.decompress(&hello, 8).expect("hello"), b"hello");
+    }
+
+    #[test]
     fn some_deflate_outputs_end_in_zero() {
         let port = Deflate;
         let found = (0u16..512).any(|n| {

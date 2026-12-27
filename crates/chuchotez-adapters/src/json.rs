@@ -411,6 +411,16 @@ mod tests {
     }
 
     #[test]
+    fn rfc_8785_encodes_sorted_members() {
+        let port = Rfc8785;
+        let value = Json::Object(vec![
+            ("b".into(), Json::Number(2)),
+            ("a".into(), Json::Number(1)),
+        ]);
+        assert_eq!(port.encode(&value), br#"{"a":1,"b":2}"#);
+    }
+
+    #[test]
     fn parse_inverts_canonical() {
         let port = Rfc8785;
         assert_eq!(
