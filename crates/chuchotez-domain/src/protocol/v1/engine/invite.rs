@@ -292,7 +292,6 @@ impl Engine {
         }
         let now = Self::require_tick(&state)?;
         let mut state = state;
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let ticket = self.parse_ticket_host_string(ticket_host_string)?;
         if ticket.expires.as_u64() <= now.as_u64() {
             return Err(EngineError::MalformedTicket);

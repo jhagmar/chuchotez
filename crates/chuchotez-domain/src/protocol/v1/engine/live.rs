@@ -10,8 +10,8 @@ use super::super::payload::{
     PacketTyping, PacketTypingActive, TxPayload, time_bin,
 };
 use super::super::{
-    Actor, ConversationId, DurableChannel, EngineError, EphemeralChannel, FragIndex, Secret, Tag,
-    TagKey, TimeBin, UnixSeconds,
+    Actor, ConversationId, DurableChannel, EngineError, EphemeralChannel, FragIndex, Policy,
+    Secret, Tag, TagKey, TimeBin, UnixSeconds,
 };
 use super::Engine;
 use super::heal::{FALLBACK_SECS, LIVE_SECS};
@@ -275,6 +275,9 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
+        if state.device.keys.is_none() {
+            self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        }
         self.reseal_due(&mut state, rng)?;
         let persist = self.ingest_established(&mut state, rng, channel, tag, body, now)?;
         Ok(MutateOk {

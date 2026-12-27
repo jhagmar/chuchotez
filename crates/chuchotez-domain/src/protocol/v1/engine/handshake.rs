@@ -778,7 +778,7 @@ impl Engine {
     /// store `FailedReason`.
     pub fn ingest_list(
         &mut self,
-        mut state: EngineState,
+        state: EngineState,
         rng: &dyn Rng,
         channel: DurableChannel,
         tag: Tag,
@@ -786,7 +786,6 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
         if hits.iter().any(|hit| state.failed(hit.cid).is_some()) {
             return Err(EngineError::WrongPhase);
@@ -840,7 +839,6 @@ impl Engine {
         body: &[u8],
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
         if hits.iter().any(|hit| state.failed(hit.cid).is_some()) {
             return Err(EngineError::WrongPhase);
@@ -869,7 +867,6 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Ephemeral(&channel), &tag, now);
         if hits.is_empty() {
             return self.finish_established(state, rng, LiveChannel::Eph(&channel), &tag, body);
@@ -1194,6 +1191,9 @@ impl Engine {
         }
         if let TxPayload::SyncDek { ct } = &durable.payload {
             self.hold_sync_dek(state, ct)?;
+        }
+        if state.device.keys.is_none() {
+            self.ensure_device_keys(state, rng, Policy::Classic)?;
         }
         let seq = state.next_seq;
         let persist = self.persist_record(state, seq, &durable)?;
