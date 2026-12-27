@@ -179,9 +179,15 @@ impl Engine {
             }
             let chains = state.established_mut(cid).expect("row");
             if let Some(last) = due.last() {
-                chains
+                let ahead = chains
                     .send
-                    .insert(last.actor.clone(), last.sealed_to.clone());
+                    .get(&last.actor)
+                    .is_none_or(|stored| chain_ahead(&last.sealed_to, stored));
+                if ahead {
+                    chains
+                        .send
+                        .insert(last.actor.clone(), last.sealed_to.clone());
+                }
             }
             chains
                 .live_pending
@@ -371,18 +377,34 @@ impl Engine {
         secret: &Secret,
         route: &LiveRoute,
     ) -> Result<SendChain, EngineError> {
-        if let Some(existing) = state
+        let stored = if let Some(existing) = state
             .established(cid)
             .and_then(|chains| chains.send.get(&route.actor).cloned())
         {
-            return Ok(existing);
+            existing
+        } else {
+            join(
+                self.suite.hmac(),
+                secret,
+                route.sort,
+                route.actor.as_bytes(),
+            )?
+        };
+        let Some(pending) = state.established(cid).and_then(|chains| {
+            chains
+                .live_pending
+                .iter()
+                .rev()
+                .find(|pending| pending.actor == route.actor)
+                .map(|pending| pending.sealed_to.clone())
+        }) else {
+            return Ok(stored);
+        };
+        if chain_ahead(&pending, &stored) {
+            Ok(pending)
+        } else {
+            Ok(stored)
         }
-        join(
-            self.suite.hmac(),
-            secret,
-            route.sort,
-            route.actor.as_bytes(),
-        )
     }
 
     /// Queue one ephemeral write on every ephemeral channel this conversation uses.
@@ -1002,6 +1024,12 @@ impl Engine {
         }
         Ok(out)
     }
+}
+
+/// Whether `left` is a later chain position than `right`.
+fn chain_ahead(left: &SendChain, right: &SendChain) -> bool {
+    left.epoch.as_u64() > right.epoch.as_u64()
+        || (left.epoch == right.epoch && left.packet_seq.as_u64() > right.packet_seq.as_u64())
 }
 
 /// Actor bytes carried on a fragment. Other packet kinds have none.

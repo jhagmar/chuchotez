@@ -34,7 +34,7 @@ fn live_ingest_mints_an_ephemeral_xor_ack() {
 }
 
 #[test]
-fn two_live_sends_share_the_next_durable_packet_seq() {
+fn two_live_sends_use_the_next_packet_seq() {
     let mut pair = established_pair_with_ephemeral();
     pair.ada = pair
         .engine
@@ -69,10 +69,62 @@ fn two_live_sends_share_the_next_durable_packet_seq() {
     assert_eq!(seqs.len() % 2, 0);
     let mid = seqs.len() / 2;
     assert_eq!(
-        &seqs[..mid],
-        &seqs[mid..],
-        "live CRDT packets use the next durable packet_seq and do not increment the durable chain"
+        seqs[mid],
+        seqs[mid - 1] + 1,
+        "a later live send uses the next packet_seq after the pending send"
     );
+}
+
+#[test]
+fn two_live_fallbacks_both_open_on_the_peer() {
+    let mut pair = established_pair_with_ephemeral();
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "one", None)
+        .expect("one")
+        .state;
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "two", None)
+        .expect("two")
+        .state;
+    pair.ada = pair
+        .engine
+        .tick(pair.ada, 1_700_000_003)
+        .expect("fallback")
+        .state;
+    let writes = pair.engine.poll(&pair.ada).expect("poll").write_durable;
+    assert!(
+        !writes.is_empty(),
+        "tick after 3 seconds posts the live durable copies"
+    );
+    for write in writes {
+        pair.bob = pair
+            .engine
+            .ingest_packet(pair.bob, &pair.rng, write.channel, write.tag, &write.body)
+            .expect("both live fallbacks open on Persistent")
+            .state;
+    }
+    match pair
+        .engine
+        .get_conversation(
+            &pair.bob,
+            pair.ie_uid,
+            pair.ie_iid,
+            pair.bob_ids.conversation_id,
+        )
+        .expect("dm")
+    {
+        crate::protocol::v1::Conversation::DirectMessage(dm) => {
+            assert!(dm.messages.iter().any(|item| {
+                matches!(&item.item, crate::protocol::v1::ChatItem::Text(text) if text.body == "one")
+            }));
+            assert!(dm.messages.iter().any(|item| {
+                matches!(&item.item, crate::protocol::v1::ChatItem::Text(text) if text.body == "two")
+            }));
+        }
+        other => panic!("dm, got {other:?}"),
+    }
 }
 
 #[test]
