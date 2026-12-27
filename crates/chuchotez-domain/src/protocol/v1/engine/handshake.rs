@@ -475,7 +475,13 @@ impl Engine {
             )))
             | Some(Conversation::HandshakeSync(Handshake::Invitee(
                 HandshakeInvitee::Confirming { .. },
-            ))) => Ok(()),
+            ))) => {
+                if state.child_of(ids.conversation_id).is_some() {
+                    Err(EngineError::WrongPhase)
+                } else {
+                    Ok(())
+                }
+            }
             _ => Err(EngineError::WrongPhase),
         }
     }

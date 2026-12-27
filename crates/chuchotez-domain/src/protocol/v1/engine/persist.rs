@@ -253,7 +253,6 @@ impl Engine {
         {
             return Err(EngineError::Equivocation);
         }
-        let is_confirm = matches!(body.payload, TxPayload::Confirm);
         let kick = match &body.payload {
             TxPayload::EngineKickDevice { device_id } => Some(*device_id),
             _ => None,
@@ -267,9 +266,6 @@ impl Engine {
         self.absorb_peer_wraps(&mut state, conversation_id);
         if let TxPayload::SyncDek { ct } = &engine_payload {
             self.hold_sync_dek(&state, ct)?;
-        }
-        if is_confirm {
-            let _ = self.spawn_child(&mut state, conversation_id);
         }
         if let Some(device_id) = kick {
             self.note_device_kick(&mut state, device_id)?;

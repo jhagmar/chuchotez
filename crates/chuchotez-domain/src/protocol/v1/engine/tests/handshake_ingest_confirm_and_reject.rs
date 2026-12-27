@@ -266,3 +266,39 @@ fn peer_confirm_ingest_does_not_block_local_confirm_established() {
         .confirm_established(invitee, &rng, ie_ids)
         .expect("local confirmEstablished stays legal after the peer TxConfirm arrives");
 }
+
+#[test]
+fn apply_of_peer_confirm_does_not_spawn_before_local_confirm() {
+    let (mut engine, rng, inv_conf, ie_conf, ids, ie_ids) = confirming_pair();
+    let confirmed = engine
+        .confirm_established(inv_conf, &rng, ids)
+        .expect("inv-conf");
+    let writes: Vec<_> = engine
+        .poll(&confirmed.state)
+        .expect("writes")
+        .write_durable
+        .into_iter()
+        .map(|w| (w.channel, w.tag, w.body))
+        .collect();
+    let mut persist = Vec::new();
+    let mut ingested_state = ie_conf.clone();
+    for write in &writes {
+        let ok = engine
+            .ingest_packet(ingested_state, &rng, write.0.clone(), write.1, &write.2)
+            .expect("ingest");
+        persist.extend(ok.persist);
+        ingested_state = ok.state;
+    }
+    let mut replayed = ie_conf;
+    for rec in &persist {
+        replayed = engine.apply(replayed, rec).expect("apply");
+    }
+    let rows = engine
+        .list_conversations(&replayed, ie_ids.user_id, ie_ids.identity_id)
+        .expect("list");
+    assert!(
+        rows.iter()
+            .all(|row| !matches!(row.conversation, Conversation::DirectMessage(_))),
+        "apply of a peer TxConfirm does not spawn the child before local confirmEstablished"
+    );
+}
