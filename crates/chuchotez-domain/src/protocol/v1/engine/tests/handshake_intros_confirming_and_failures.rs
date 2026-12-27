@@ -216,7 +216,7 @@ fn handshake_intros_confirming_and_failures() {
     let mut child_ids = ie_ids;
     child_ids.conversation_id = child_ie;
     engine
-        .delete_conversation(confirmed_ie.state.clone(), child_ids)
+        .delete_conversation(confirmed_ie.state.clone(), &rng, child_ids)
         .expect("delchild");
     let rejected = engine
         .reject_established(ie_conf.state.clone(), &rng, ie_ids)
@@ -260,6 +260,7 @@ fn handshake_intros_confirming_and_failures() {
     engine
         .delete_conversation(
             spawned,
+            &rng,
             ConversationRef {
                 user_id: uid,
                 identity_id: iid,

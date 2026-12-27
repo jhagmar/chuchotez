@@ -209,6 +209,6 @@ fn invite_packets_open_from_ticket_secret() {
         .unwrap_err(),
         EngineError::WrongPhase
     );
-    let dropped = engine.delete_conversation(state, ids).expect("dc");
+    let dropped = engine.delete_conversation(state, &rng, ids).expect("dc");
     assert!(dropped.state.send_chain_seq(&cid).is_none());
 }

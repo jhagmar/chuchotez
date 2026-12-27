@@ -476,6 +476,7 @@ fn delete_conversation_on_group_offer_rejects_offer() {
         .engine
         .delete_conversation(
             pair.bob,
+            &pair.rng,
             ConversationRef {
                 user_id: pair.ie_uid,
                 identity_id: pair.ie_iid,
@@ -618,4 +619,33 @@ fn dm_ingest_still_opens_after_group_accept_before_roster() {
         saw,
         "a DM packet still opens after acceptGroup and before the roster arrives"
     );
+}
+
+#[test]
+fn delete_conversation_on_established_group_posts_leave_packets() {
+    let (pair, gid) = group_live_pair();
+    let ada = ack_all(&pair.engine, pair.ada.clone());
+    let deleted = pair
+        .engine
+        .delete_conversation(
+            ada,
+            &pair.rng,
+            ConversationRef {
+                user_id: pair.uid,
+                identity_id: pair.iid,
+                conversation_id: gid,
+            },
+        )
+        .expect("del");
+    let writes = pair.engine.poll(&deleted.state).expect("p").write_durable;
+    assert!(
+        !writes.is_empty() && !deleted.persist().is_empty(),
+        "deleteConversation on Group Established posts TxGroupLeave packets"
+    );
+    assert!(matches!(
+        pair.engine
+            .get_conversation(&deleted.state, pair.uid, pair.iid, gid)
+            .expect("left"),
+        Conversation::Group(GroupQuery::GroupFailed(GroupEnd::Left))
+    ));
 }

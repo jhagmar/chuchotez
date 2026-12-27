@@ -411,7 +411,7 @@ fn live_path_group_offer_roster_and_leave() {
     ));
     let left = pair
         .engine
-        .delete_conversation(named.state, group_ids)
+        .delete_conversation(named.state, &pair.rng, group_ids)
         .expect("del");
     assert!(matches!(
         pair.engine

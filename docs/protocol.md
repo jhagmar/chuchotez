@@ -1928,7 +1928,7 @@ declare class Engine {
     userId: UserId,
     identityId: IdentityId,
   ): Result<MutateOk>
-  deleteConversation(state: EngineState, ids: ConversationRef): Result<MutateOk>
+  deleteConversation(state: EngineState, rng: Rng, ids: ConversationRef): Result<MutateOk>
   tick(state: EngineState, now: UnixSeconds): Result<MutateOk>
   poll(state: EngineState): Result<Poll>
   ingestList(

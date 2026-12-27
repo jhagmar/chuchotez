@@ -17,6 +17,7 @@ impl Engine {
     pub fn delete_conversation(
         &self,
         mut state: EngineState,
+        rng: &dyn Rng,
         ids: ConversationRef,
     ) -> Result<MutateOk, EngineError> {
         let cid = ids.conversation_id;
@@ -33,7 +34,7 @@ impl Engine {
                 pings: Vec::new(),
             });
         }
-        if let Some(ok) = self.delete_group(state.clone(), &ids) {
+        if let Some(ok) = self.delete_group(state.clone(), rng, &ids) {
             return Ok(ok);
         }
         if state.established_secret(cid).is_some() {

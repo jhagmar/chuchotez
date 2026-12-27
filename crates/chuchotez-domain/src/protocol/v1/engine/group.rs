@@ -390,6 +390,7 @@ impl Engine {
     pub(super) fn delete_group(
         &self,
         state: EngineState,
+        rng: &dyn Rng,
         ids: &ConversationRef,
     ) -> Option<MutateOk> {
         if !matches!(
@@ -398,19 +399,7 @@ impl Engine {
         ) {
             return None;
         }
-        let secret = self.conv_secret(&state, &ids.conversation_id).ok()?;
-        let mut ok = self
-            .mutate_on(
-                state,
-                &secret,
-                ids.conversation_id,
-                vec![TxPayload::GroupLeave],
-            )
-            .ok()?;
-        if let Some(phase) = group_phase_mut(&mut ok.state, ids.conversation_id) {
-            *phase = GroupPhase::Failed(super::query::GroupEnd::Left);
-        }
-        Some(ok)
+        self.leave_group(state, rng, *ids).ok()
     }
 
     pub(super) fn on_group_payload(

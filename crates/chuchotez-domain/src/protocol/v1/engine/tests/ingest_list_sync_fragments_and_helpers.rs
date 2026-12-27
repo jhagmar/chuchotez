@@ -690,7 +690,9 @@ fn ingest_list_sync_fragments_and_helpers() {
     let mut drop_state = invited.state.clone();
     drop_state.copy_chains_from(&rekeyed.state, cid);
     drop_state.frags = rekeyed.state.frags.clone();
-    engine.delete_conversation(drop_state, ids).expect("deling");
+    engine
+        .delete_conversation(drop_state, &rng, ids)
+        .expect("deling");
     let eph_a = crate::protocol::v1::EphemeralChannel::new(
         crate::protocol::v1::Kind::try_from("webrtc").expect("ska"),
         crate::protocol::v1::Address::try_from("https://eph.example").expect("saa"),

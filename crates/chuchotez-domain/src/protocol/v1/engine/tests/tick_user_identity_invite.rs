@@ -314,7 +314,7 @@ fn tick_user_identity_invite() {
     );
     let _ = engine.confirmation_digest(&acked.state, &ids).unwrap_err();
     engine
-        .delete_conversation(acked.state.clone(), ids)
+        .delete_conversation(acked.state.clone(), &rng, ids)
         .expect("dc");
     let (sync_ok, _sid) = engine
         .create_sync_invite(

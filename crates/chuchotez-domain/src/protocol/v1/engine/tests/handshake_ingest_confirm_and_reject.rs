@@ -504,7 +504,9 @@ fn confirm_established_refuses_ids_that_do_not_own_the_row() {
         "rejectEstablished refuses a ConversationRef whose identity does not own the handshake"
     );
     assert_eq!(
-        engine.delete_conversation(named.state, wrong).unwrap_err(),
+        engine
+            .delete_conversation(named.state, &rng, wrong)
+            .unwrap_err(),
         crate::protocol::v1::EngineError::UnknownIds,
         "deleteConversation refuses a ConversationRef whose identity does not own the handshake"
     );

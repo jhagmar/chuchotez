@@ -323,7 +323,7 @@ fn library_edges() {
     );
     assert_eq!(
         engine
-            .delete_conversation(invited.state.clone(), missing)
+            .delete_conversation(invited.state.clone(), &rng, missing)
             .unwrap_err(),
         EngineError::UnknownIds
     );
