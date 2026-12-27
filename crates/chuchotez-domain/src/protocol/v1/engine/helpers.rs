@@ -194,7 +194,7 @@ pub(super) fn handshake_tag_key(hmac: &dyn HmacSha256, secret: &[u8; 32]) -> Tag
         expand(
             hmac,
             &HmacSha256Key::from_bytes(*secret),
-            b"chuchotez/1/handshake-invite",
+            super::super::limits::HANDSHAKE_INVITE_INFO,
         )
         .into_bytes(),
     )
@@ -206,7 +206,7 @@ pub(super) fn invite_tag(hmac: &dyn HmacSha256, secret: &[u8; 32], bin: TimeBin)
             hmac,
             &HmacSha256Key::from_bytes(*secret),
             &[
-                b"chuchotez/1/handshake-invite".as_slice(),
+                super::super::limits::HANDSHAKE_INVITE_INFO,
                 &bin.as_u64().to_be_bytes(),
             ]
             .concat(),

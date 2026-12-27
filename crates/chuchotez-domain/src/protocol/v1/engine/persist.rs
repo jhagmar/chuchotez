@@ -23,7 +23,7 @@ impl Engine {
             .as_ref()
             .map(|keys| keys.id)
             .unwrap_or(super::super::DeviceId::from_bytes([0; 32]));
-        let key = self.vault_key(b"chuchotez/1/fold", sealer)?;
+        let key = self.vault_key(super::super::limits::FOLD_INFO, sealer)?;
         let seq = state.next_seq;
         if seq.as_u64() == u64::MAX {
             return Err(EngineError::MalformedPersist);
@@ -179,22 +179,23 @@ impl Engine {
         persist: &[u8],
     ) -> Result<EngineState, EngineError> {
         let _ = self.require_dek()?;
-        if persist.len() < 32 + AEAD_NONCE_LEN {
+        if persist.len() < super::super::limits::SEALER_ID_LEN + AEAD_NONCE_LEN {
             return Err(EngineError::MalformedPersist);
         }
         let sealer = super::super::DeviceId::from_bytes(
-            persist[..32]
+            persist[..super::super::limits::SEALER_ID_LEN]
                 .try_into()
                 .map_err(|_| EngineError::MalformedPersist)?,
         );
-        let nonce_bytes: [u8; AEAD_NONCE_LEN] = persist[32..32 + AEAD_NONCE_LEN]
+        let nonce_bytes: [u8; AEAD_NONCE_LEN] = persist[super::super::limits::SEALER_ID_LEN
+            ..super::super::limits::SEALER_ID_LEN + AEAD_NONCE_LEN]
             .try_into()
             .map_err(|_| EngineError::MalformedPersist)?;
-        if nonce_bytes[..4] != PERSIST_TAG {
+        if nonce_bytes[..super::super::limits::NONCE_TAG_LEN] != PERSIST_TAG {
             return Err(EngineError::MalformedPersist);
         }
-        let key = self.vault_key(b"chuchotez/1/persist", sealer)?;
-        let ct = &persist[32 + AEAD_NONCE_LEN..];
+        let key = self.vault_key(super::super::limits::PERSIST_INFO, sealer)?;
+        let ct = &persist[super::super::limits::SEALER_ID_LEN + AEAD_NONCE_LEN..];
         let packed = self
             .suite
             .aead()
@@ -302,7 +303,7 @@ impl Engine {
         if ver != FOLD_VERSION {
             return Err(EngineError::MalformedPersist);
         }
-        let key = self.vault_key(b"chuchotez/1/fold", sealer)?;
+        let key = self.vault_key(super::super::limits::FOLD_INFO, sealer)?;
         let packed = self
             .suite
             .aead()
@@ -381,7 +382,7 @@ impl Engine {
             }
         }
         if let Some(Json::Array(items)) = get("frags") {
-            if items.len() > 32 {
+            if items.len() > super::super::limits::FRAG_SETS_PER_CONVERSATION {
                 return Err(EngineError::MalformedPersist);
             }
             for item in items {

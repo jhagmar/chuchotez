@@ -14,7 +14,7 @@ impl CanonicalJson for Rfc8785 {
     }
 
     fn decode(&self, bytes: &[u8]) -> Result<Json, CanonicalJsonError> {
-        if bytes.len() > 1_048_576 {
+        if bytes.len() > chuchotez_domain::v1::PERSIST_MAX_UNCOMPRESSED {
             return Err(CanonicalJsonError::Invalid);
         }
         let text = core::str::from_utf8(bytes).map_err(|_| CanonicalJsonError::Invalid)?;

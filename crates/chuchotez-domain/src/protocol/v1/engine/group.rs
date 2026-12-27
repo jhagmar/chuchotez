@@ -19,7 +19,7 @@ use super::state::{EngineState, IdentityNode};
 use super::{Engine, GroupEstablishedView, GroupOfferView};
 use crate::protocol::Rng;
 
-const GROUP_SECRET_INFO: &[u8] = b"chuchotez/1/group-secret";
+const GROUP_SECRET_INFO: &[u8] = super::super::limits::GROUP_SECRET_INFO;
 
 type IdentityKeys = (Policy, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 
@@ -157,7 +157,7 @@ impl Engine {
             Some(GroupPhase::Live(_)) => return Err(EngineError::NotOwner),
             _ => return Err(EngineError::WrongPhase),
         };
-        if live.members.len() + live.pending.len() >= 32 {
+        if live.members.len() + live.pending.len() >= super::super::limits::GROUP_MEMBER_CAP {
             return Err(EngineError::MemberCap);
         }
         if live.pending.iter().any(|p| p.signing_pk == peer.0)
@@ -305,7 +305,7 @@ impl Engine {
             m.signing_pk != crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk)
         });
         live.epoch = live.epoch.saturating_add(1);
-        let mut info = b"chuchotez/1/group-rekey".to_vec();
+        let mut info = super::super::limits::GROUP_REKEY_INFO.to_vec();
         info.extend_from_slice(signing_pk);
         live.secret = Secret::from_bytes(
             expand(

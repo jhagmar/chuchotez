@@ -735,7 +735,7 @@ impl Engine {
                 .values()
                 .filter(|set| set.conversation_id == cid)
                 .count();
-            if n >= 32 {
+            if n >= super::super::limits::FRAG_SETS_PER_CONVERSATION {
                 return Ok(Vec::new());
             }
         }

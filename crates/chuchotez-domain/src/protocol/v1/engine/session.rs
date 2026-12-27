@@ -236,15 +236,16 @@ impl Engine {
         reply_to: Option<Tag>,
         caption: Option<&str>,
     ) -> Result<MutateOk, EngineError> {
-        if attachments.is_empty() || attachments.len() > 4 {
+        if attachments.is_empty() || attachments.len() > super::super::limits::MEDIA_ATTACHMENT_MAX
+        {
             return Err(EngineError::MalformedPayload);
         }
         if let Some(caption) = caption {
             self.chat_text(caption)?;
         }
         for att in attachments {
-            self.media_name(&att.mime, 128)?;
-            self.media_name(&att.filename, 256)?;
+            self.media_name(&att.mime, super::super::limits::MIME_MAX_LEN)?;
+            self.media_name(&att.filename, super::super::limits::FILENAME_MAX_LEN)?;
         }
         self.gate_chat(&state, &ids)?;
         let secret = self.conv_secret(&state, &ids.conversation_id)?;
@@ -527,7 +528,7 @@ impl Engine {
 }
 
 fn media_key(hmac: &dyn HmacSha256, secret: &[u8; 32], hash: &[u8]) -> [u8; 32] {
-    let mut info = b"chuchotez/1/media".to_vec();
+    let mut info = super::super::limits::MEDIA_INFO.to_vec();
     info.extend_from_slice(hash);
     expand(hmac, &HmacSha256Key::from_bytes(*secret), &info).into_bytes()
 }

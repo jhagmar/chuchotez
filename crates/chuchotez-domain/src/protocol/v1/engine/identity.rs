@@ -456,7 +456,7 @@ impl Engine {
             let DeviceConversation::Synchronization { secret, chains, .. } = &mut node.kind else {
                 continue;
             };
-            let mut info = b"chuchotez/1/sync-rekey".to_vec();
+            let mut info = super::super::limits::SYNC_REKEY_INFO.to_vec();
             info.extend_from_slice(device_id.as_bytes());
             let next = expand(
                 self.suite.hmac(),
@@ -589,7 +589,7 @@ impl Engine {
     }
 }
 
-const SYNC_DEK_INFO: &[u8] = b"chuchotez/1/sync-dek";
+const SYNC_DEK_INFO: &[u8] = super::super::limits::SYNC_DEK_INFO;
 
 fn seal_sync_dek(
     engine: &Engine,

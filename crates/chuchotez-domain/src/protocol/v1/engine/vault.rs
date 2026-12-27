@@ -72,7 +72,9 @@ impl Engine {
         secret: &UnlockSecret,
     ) -> Result<WrapDekOk, EngineError> {
         if let UnlockSecret::Passphrase(pass) = secret
-            && (pass.len() < 8 || pass.len() > 1024 || !super::super::unicode::is_nfc(pass))
+            && (pass.len() < super::super::limits::PASSPHRASE_MIN_LEN
+                || pass.len() > super::super::limits::PASSPHRASE_MAX_LEN
+                || !super::super::unicode::is_nfc(pass))
         {
             return Err(EngineError::UnlockFailed);
         }
@@ -100,7 +102,9 @@ impl Engine {
             existing
         } else {
             VaultHeader {
-                salt: rng.random32().into_bytes()[..16].try_into().expect("16"),
+                salt: rng.random32().into_bytes()[..super::super::limits::VAULT_SALT_LEN]
+                    .try_into()
+                    .expect("16"),
                 m: VAULT_M,
                 t: VAULT_T,
                 p: VAULT_P,
@@ -112,7 +116,10 @@ impl Engine {
         };
         match secret {
             UnlockSecret::Passphrase(pass) => {
-                if pass.len() < 8 || pass.len() > 1024 || !super::super::unicode::is_nfc(pass) {
+                if pass.len() < super::super::limits::PASSPHRASE_MIN_LEN
+                    || pass.len() > super::super::limits::PASSPHRASE_MAX_LEN
+                    || !super::super::unicode::is_nfc(pass)
+                {
                     return Err(EngineError::UnlockFailed);
                 }
                 let kek = self
@@ -199,7 +206,10 @@ impl Engine {
         let salt: [u8; 16] = salt_v.try_into().map_err(|_| EngineError::UnlockFailed)?;
         match secret {
             UnlockSecret::Passphrase(pass) => {
-                if pass.len() < 8 || pass.len() > 1024 || !super::super::unicode::is_nfc(pass) {
+                if pass.len() < super::super::limits::PASSPHRASE_MIN_LEN
+                    || pass.len() > super::super::limits::PASSPHRASE_MAX_LEN
+                    || !super::super::unicode::is_nfc(pass)
+                {
                     return Err(EngineError::UnlockFailed);
                 }
                 let kek = self
@@ -301,7 +311,7 @@ impl Engine {
             expand(
                 self.suite.hmac(),
                 &HmacSha256Key::from_bytes(*dek.as_bytes()),
-                b"chuchotez/1/engine",
+                super::super::limits::ENGINE_INFO,
             )
             .into_bytes(),
         ))
@@ -313,7 +323,7 @@ impl Engine {
             expand(
                 self.suite.hmac(),
                 &HmacSha256Key::from_bytes(*secret.as_bytes()),
-                b"chuchotez/1/engine-id",
+                super::super::limits::ENGINE_ID_INFO,
             )
             .into_bytes(),
         ))
@@ -323,7 +333,7 @@ impl Engine {
         let key = expand(
             self.suite.hmac(),
             &HmacSha256Key::from_bytes(*conv_secret.as_bytes()),
-            b"chuchotez/1/tx-id",
+            super::super::limits::TX_ID_INFO,
         );
         let json = super::super::codec::payload_to_json(self.suite.b64u(), payload);
         let canonical = self.suite.canonical_json().encode(&json);
@@ -370,7 +380,7 @@ impl Engine {
         body: &DurableBody,
     ) -> Result<Vec<u8>, EngineError> {
         let sealer = Self::sealer_id(state)?;
-        let key = self.vault_key(b"chuchotez/1/persist", sealer)?;
+        let key = self.vault_key(super::super::limits::PERSIST_INFO, sealer)?;
         if seq.as_u64() == u64::MAX {
             return Err(EngineError::MalformedPersist);
         }
@@ -441,7 +451,7 @@ impl Engine {
                     self.suite.hmac(),
                     &HmacSha256Key::from_bytes(*conv_secret.as_bytes()),
                     &[
-                        b"chuchotez/1/handshake-invite".as_slice(),
+                        super::super::limits::HANDSHAKE_INVITE_INFO,
                         &time_bin(now).as_u64().to_be_bytes(),
                     ]
                     .concat(),
@@ -545,7 +555,9 @@ impl Engine {
         let body = DurableBody {
             conversation_id,
             hlc: Hlc {
-                wall_ms: now.as_u64().saturating_mul(1000),
+                wall_ms: now
+                    .as_u64()
+                    .saturating_mul(super::super::limits::WALL_MS_PER_SEC),
                 counter: 0,
             },
             payload,

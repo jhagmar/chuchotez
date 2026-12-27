@@ -50,14 +50,21 @@ impl Engine {
 
     pub(super) fn chat_text(&self, value: &str) -> Result<(), EngineError> {
         let chars = value.chars().count();
-        if value.is_empty() || value.len() > 16_384 || chars > 4096 || !is_nfc(value) {
+        if value.is_empty()
+            || value.len() > super::super::limits::CHAT_UTF8_MAX
+            || chars > super::super::limits::CHAT_CHAR_MAX
+            || !is_nfc(value)
+        {
             return Err(EngineError::MalformedPayload);
         }
         Ok(())
     }
 
     pub(super) fn chat_emoji(&self, emoji: &str) -> Result<(), EngineError> {
-        if emoji.is_empty() || emoji.len() > 32 || emoji.chars().any(is_combining) {
+        if emoji.is_empty()
+            || emoji.len() > super::super::limits::EMOJI_MAX_LEN
+            || emoji.chars().any(is_combining)
+        {
             return Err(EngineError::MalformedPayload);
         }
         Ok(())
