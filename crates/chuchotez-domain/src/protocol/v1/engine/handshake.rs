@@ -528,9 +528,18 @@ impl Engine {
         rng: &dyn Rng,
         policy: Policy,
     ) -> Result<(), EngineError> {
-        if state.device.keys.is_none() {
+        let stale = state.device.keys.as_ref().is_some_and(|keys| {
+            keys.enc.public_bytes().len() != super::super::kem::kem_pk_len(policy)
+        });
+        if state.device.keys.is_none() || stale {
+            let id = state
+                .device
+                .keys
+                .as_ref()
+                .map(|keys| keys.id)
+                .unwrap_or_else(|| super::super::DeviceId::from(rng.random32()));
             state.device.keys = Some(super::state::DeviceKeys {
-                id: super::super::DeviceId::from(rng.random32()),
+                id,
                 enc: self
                     .suite
                     .kem()
@@ -1172,6 +1181,11 @@ impl Engine {
         let cid = durable.conversation_id;
         if let Some(extra) = self.handshake_ingest_gate(state, cid, &durable.payload)? {
             return Ok(extra);
+        }
+        if let TxPayload::Notice(notice) = &durable.payload
+            && state.is_sync(cid)
+        {
+            self.ensure_device_keys(state, rng, notice.policy)?;
         }
         if let TxPayload::SyncDek { ct } = &durable.payload {
             self.hold_sync_dek(state, ct)?;
