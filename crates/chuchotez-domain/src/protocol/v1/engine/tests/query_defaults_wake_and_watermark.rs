@@ -93,3 +93,50 @@ fn poll_list_includes_established_dm_catch_up_tags() {
         "poll.list catch-up includes established DM persist tags"
     );
 }
+
+#[test]
+fn poll_list_keeps_an_established_bin_from_two_hours_ago() {
+    let mut pair = established_pair();
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "old", None)
+        .expect("send")
+        .state;
+    let writes = pair.engine.poll(&pair.ada).expect("p").write_durable;
+    let old_tag = writes[0].tag;
+    pair.bob = pair
+        .engine
+        .tick(pair.bob, 1_700_007_200)
+        .expect("later")
+        .state;
+    let list = pair.engine.poll(&pair.bob).expect("poll").list;
+    assert!(
+        list.iter().any(|loc| loc.tag == old_tag),
+        "poll.list catch-up still names an incomplete established bin from two hours ago"
+    );
+}
+
+#[test]
+fn ingest_packet_opens_an_established_catch_up_tag_after_two_hours() {
+    let mut pair = established_pair();
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "old", None)
+        .expect("send")
+        .state;
+    let writes = pair.engine.poll(&pair.ada).expect("p").write_durable;
+    pair.bob = pair
+        .engine
+        .tick(pair.bob, 1_700_007_200)
+        .expect("later")
+        .state;
+    pair.engine
+        .ingest_packet(
+            pair.bob,
+            &pair.rng,
+            writes[0].channel.clone(),
+            writes[0].tag,
+            &writes[0].body,
+        )
+        .expect("ingest of a catch-up persist tag opens the established packet");
+}

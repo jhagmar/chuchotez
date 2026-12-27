@@ -286,9 +286,10 @@ impl Engine {
             let Some(label) = sort.persist_label() else {
                 continue;
             };
+            let list_from = state.list_from(parent).unwrap_or(now);
             for channel in &notice.persistents {
                 let progress = state.bin_progress.get(&progress_key(channel, &peer_send));
-                let start = catch_up_start(progress, now);
+                let start = catch_up_start(progress, list_from);
                 let mut bins = BTreeSet::new();
                 for n in start.as_u64()..=now.saturating_add(1).as_u64() {
                     let bin = TimeBin::from_u64(n);

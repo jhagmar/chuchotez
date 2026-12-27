@@ -609,10 +609,20 @@ impl Engine {
                 intro.eph_send_tag_key
             }
         }));
-        let bins = listen_bins(time_bin(now));
+        let w = time_bin(now);
+        let list_from = state.list_from(parent).unwrap_or(w);
+        let mut bins = Vec::new();
+        for n in list_from.as_u64()..=w.saturating_add(1).as_u64() {
+            bins.push(TimeBin::from_u64(n));
+        }
+        for bin in listen_bins(w) {
+            if !bins.contains(&bin) {
+                bins.push(bin);
+            }
+        }
         for key in keys {
-            for bin in bins {
-                if bin_tag(self.suite.hmac(), key, label, bin) == *tag {
+            for bin in &bins {
+                if bin_tag(self.suite.hmac(), key, label, *bin) == *tag {
                     return true;
                 }
             }
