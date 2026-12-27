@@ -1924,6 +1924,7 @@ declare class Engine {
   deleteUser(state: EngineState, userId: UserId): Result<MutateOk>
   deleteIdentity(
     state: EngineState,
+    rng: Rng,
     userId: UserId,
     identityId: IdentityId,
   ): Result<MutateOk>

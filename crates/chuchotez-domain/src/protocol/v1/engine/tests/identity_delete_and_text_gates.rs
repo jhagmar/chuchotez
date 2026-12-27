@@ -28,7 +28,7 @@ fn delete_identity_posts_group_leave() {
         .len();
     let deleted = pair
         .engine
-        .delete_identity(pair.ada, pair.uid, pair.iid)
+        .delete_identity(pair.ada, &pair.rng, pair.uid, pair.iid)
         .expect("delete");
     let writes_after = pair
         .engine

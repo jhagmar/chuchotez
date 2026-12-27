@@ -347,6 +347,7 @@ fn remaining_member_opens_group_chat_after_owner_kick_rekey() {
     pair.ada = kicked.state;
     let kick_writes = pair.engine.poll(&pair.ada).expect("kw").write_durable;
     pair.ada = ack_all(&pair.engine, pair.ada);
+    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &kick_writes);
     let sent = pair
         .engine
         .send_text(
@@ -423,7 +424,7 @@ fn delete_identity_posts_group_leave_packets() {
     pair.ada = ack_all(&pair.engine, pair.ada);
     let deleted = pair
         .engine
-        .delete_identity(pair.ada, pair.uid, pair.iid)
+        .delete_identity(pair.ada, &pair.rng, pair.uid, pair.iid)
         .expect("delete");
     let writes = pair
         .engine

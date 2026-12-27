@@ -485,7 +485,7 @@ fn tick_user_identity_invite() {
         EngineError::EmptyEngineRequired
     );
     engine
-        .delete_identity(received.0.state.clone(), uid, iid)
+        .delete_identity(received.0.state.clone(), &rng, uid, iid)
         .expect("di");
     engine.delete_user(received.0.state, uid).expect("du");
     engine.lock();

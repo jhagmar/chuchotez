@@ -122,6 +122,7 @@ impl Engine {
     pub fn delete_identity(
         &self,
         state: EngineState,
+        rng: &dyn Rng,
         user_id: UserId,
         identity_id: IdentityId,
     ) -> Result<MutateOk, EngineError> {
@@ -150,6 +151,13 @@ impl Engine {
             if let Ok(group_secret) = self.conv_secret(&state, &cid) {
                 let mut left =
                     self.mutate_on(state, &group_secret, cid, vec![TxPayload::GroupLeave])?;
+                self.deliver_live(
+                    &mut left.state,
+                    rng,
+                    cid,
+                    &group_secret,
+                    &[TxPayload::GroupLeave],
+                )?;
                 persist.append(&mut left.persist);
                 state = left.state;
             }

@@ -40,7 +40,7 @@ fn list_identities_omits_a_deleted_identity() {
         .create_identity(created.state, &rng, uid, Policy::Classic)
         .expect("id");
     let deleted = engine
-        .delete_identity(created.state, uid, iid)
+        .delete_identity(created.state, &rng, uid, iid)
         .expect("delete");
     assert!(
         engine
