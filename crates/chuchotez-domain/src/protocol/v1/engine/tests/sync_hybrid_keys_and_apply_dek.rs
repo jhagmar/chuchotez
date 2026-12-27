@@ -171,3 +171,80 @@ fn hybrid_device_keys_survive_a_later_ingest() {
         "a later ingest keeps Hybrid device keys"
     );
 }
+
+#[test]
+fn sync_notice_policy_mismatch_stores_policy_not_accepted() {
+    let mut engine = test_engine();
+    let rng = CounterRng::new();
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("wrap");
+    let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
+    let (invited, sid) = engine
+        .create_sync_invite(
+            ticked.state,
+            &rng,
+            Policy::Hybrid,
+            1_800_000_000,
+            "phone",
+            None,
+        )
+        .expect("sinv");
+    let ticket = engine
+        .ticket_host_string(
+            &invited.state,
+            &ConversationRef {
+                user_id: UserId::from_bytes([0; 32]),
+                identity_id: IdentityId::from_bytes([0; 32]),
+                conversation_id: sid,
+            },
+        )
+        .expect("ticket");
+    let ie_wrap = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("tablet-p".into()),
+        )
+        .expect("ie-wrap");
+    let ie_tick = engine.tick(ie_wrap.state, 1_700_000_000).expect("ie-tick");
+    let (received, _) = engine
+        .receive_sync_ticket(ie_tick.state, &rng, &ticket)
+        .expect("recv");
+    let notice: Vec<_> = engine.poll(&invited.state).expect("notice").write_durable;
+    let ingested = engine
+        .ingest_list(
+            received.state,
+            &rng,
+            notice[0].channel.clone(),
+            notice[0].tag,
+            &notice.iter().map(|w| w.body.clone()).collect::<Vec<_>>(),
+        )
+        .expect("ingest");
+    assert!(
+        matches!(
+            engine
+                .get_conversation(
+                    &ingested.state,
+                    UserId::from_bytes([0; 32]),
+                    IdentityId::from_bytes([0; 32]),
+                    sid
+                )
+                .expect("hs"),
+            crate::protocol::v1::Conversation::HandshakeSync(
+                crate::protocol::v1::Handshake::Failed(
+                    crate::protocol::v1::FailedReason::PolicyNotAccepted {
+                        policy: Policy::Hybrid
+                    }
+                )
+            )
+        ),
+        "a Sync TxNotice.policy that differs from the Sync Policy stores PolicyNotAccepted"
+    );
+}

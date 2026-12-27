@@ -1224,10 +1224,23 @@ impl Engine {
                     state.fail(cid, HandshakeFailure::NoticeConflict);
                     return Ok(Some(Vec::new()));
                 }
-                if let Some((uid, iid)) = state.owner(cid)
-                    && let Ok(policy) = self.identity_policy(state, &uid, &iid)
-                    && policy != n.policy
-                {
+                let expected = if let Some((uid, iid)) = state.owner(cid) {
+                    self.identity_policy(state, &uid, &iid).ok()
+                } else if state.is_sync(cid) {
+                    state.device.keys.as_ref().map(|keys| {
+                        let len = keys.enc.public_bytes().len();
+                        if len == super::super::kem::kem_pk_len(Policy::Hybrid) {
+                            Policy::Hybrid
+                        } else if len == super::super::kem::kem_pk_len(Policy::PostQuantum) {
+                            Policy::PostQuantum
+                        } else {
+                            Policy::Classic
+                        }
+                    })
+                } else {
+                    None
+                };
+                if expected.is_some_and(|policy| policy != n.policy) {
                     state.fail(
                         cid,
                         HandshakeFailure::PolicyNotAccepted { policy: n.policy },
