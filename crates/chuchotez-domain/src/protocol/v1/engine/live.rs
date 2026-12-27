@@ -553,8 +553,9 @@ impl Engine {
         tag: &Tag,
         now: UnixSeconds,
     ) -> bool {
-        let Some((cid, _, _)) =
-            self.established_match(state, &LiveChannel::Durable(channel), tag, now)
+        let Some((cid, _, _)) = self
+            .established_match(state, &LiveChannel::Durable(channel), tag, now)
+            .or_else(|| self.group_match(state, &LiveChannel::Durable(channel), tag, now))
         else {
             return false;
         };
