@@ -842,11 +842,9 @@ impl Engine {
                 .and_then(|sort| super::helpers::actor_for(sort, &packet_actor(packet)))
                 .unwrap_or_else(Actor::handshake);
             self.on_group_payload(state, rng, cid, &durable.payload, Some(sender.as_bytes()))?;
-            state
-                .established_mut(cid)
-                .expect("row")
-                .chat_senders
-                .insert(part.tx_id, sender);
+            if let Some(chains) = state.established_mut(cid) {
+                chains.chat_senders.insert(part.tx_id, sender);
+            }
             if persistent && let PacketPlain::TxFragLast(last) = packet {
                 store_durable_last_ack(state, cid, &last.actor_id, last.set_xor);
                 self.note_set_xor(state, rng, cid, last.set_xor)?;

@@ -8,7 +8,7 @@ use super::super::payload::{
 use super::super::sign::sign_sig_len;
 use super::super::{
     AeadKey, AeadNonce, ConversationId, DisplayName, EngineError, IdentityId, KemSeed, Policy,
-    ProfilePic, Secret, TagKey, UserId,
+    ProfilePic, Secret, SigningPublicKey, TagKey, UserId,
 };
 use super::helpers::{invitee_intro_for, inviter_intro_for};
 use super::party::{GroupLive, GroupOffer, GroupPending, GroupPhase, IdentityConversation};
@@ -423,6 +423,8 @@ impl Engine {
             TxPayload::GroupAccept { group_id } => self.note_accept(state, rng, *group_id, sender),
             TxPayload::GroupRoster(roster) => self.note_roster(state, cid, roster),
             TxPayload::GroupLeave => self.note_leave(state, cid, sender),
+            TxPayload::GroupKick { signing_pk } => self.note_kick(state, cid, signing_pk, sender),
+            TxPayload::GroupReject { group_id } => self.note_reject(state, *group_id, sender),
             _ => Ok(()),
         }
     }
@@ -438,8 +440,67 @@ impl Engine {
             TxPayload::GroupAccept { group_id } => self.note_accept_applied(state, *group_id),
             TxPayload::GroupRoster(roster) => self.note_roster(state, cid, roster),
             TxPayload::GroupLeave => Ok(()),
+            TxPayload::GroupKick { signing_pk } => self.note_kick(state, cid, signing_pk, None),
+            TxPayload::GroupReject { group_id } => self.note_reject(state, *group_id, None),
             _ => Ok(()),
         }
+    }
+
+    fn note_kick(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        signing_pk: &SigningPublicKey,
+        sender: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        let Some(live) = group_live(state, cid) else {
+            return Ok(());
+        };
+        if let Some(pk) = sender
+            && pk != live.owner_signing_pk.as_bytes()
+        {
+            return Ok(());
+        }
+        if signing_pk.as_bytes() == live.owner_signing_pk.as_bytes() {
+            return Ok(());
+        }
+        let local = self
+            .owner_ids(state, cid)
+            .and_then(|(user, identity)| self.identity_secret(state, &user, &identity).ok())
+            .map(|(_, _, sign, _, _)| sign);
+        if local
+            .as_ref()
+            .is_some_and(|sign| sign.as_slice() == signing_pk.as_bytes())
+        {
+            if let Some(phase) = group_phase_mut(state, cid) {
+                *phase = GroupPhase::Failed(super::query::GroupEnd::Kicked);
+            }
+            return Ok(());
+        }
+        if let Some(live) = live_mut(state, cid) {
+            live.members
+                .retain(|member| member.signing_pk != *signing_pk);
+        }
+        Ok(())
+    }
+
+    fn note_reject(
+        &self,
+        state: &mut EngineState,
+        group_id: ConversationId,
+        sender: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        let Some(live) = live_mut(state, group_id) else {
+            return Ok(());
+        };
+        if let Some(pk) = sender {
+            live.pending
+                .retain(|pending| pending.signing_pk.as_bytes() != pk);
+        } else if let Some(pending) = live.pending.first().cloned() {
+            live.pending
+                .retain(|row| row.signing_pk != pending.signing_pk);
+        }
+        Ok(())
     }
 
     fn note_accept_applied(

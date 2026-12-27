@@ -731,3 +731,85 @@ fn roster_with_an_older_epoch_is_ignored() {
     assert_eq!(live.chains.send.len(), chains_len);
     assert_eq!(live.persistents, persistents);
 }
+
+#[test]
+fn kick_ingest_stores_kicked_on_the_removed_member() {
+    let (mut pair, gid) = group_live_pair();
+    let bob_pk = signing_secret(&pair.bob, pair.ie_uid, pair.ie_iid).1;
+    let ids = ConversationRef {
+        user_id: pair.uid,
+        identity_id: pair.iid,
+        conversation_id: gid,
+    };
+    let kicked = pair
+        .engine
+        .kick_group_member(pair.ada.clone(), &pair.rng, ids, bob_pk.as_slice())
+        .expect("kick");
+    pair.ada = kicked.state;
+    let writes = pair.engine.poll(&pair.ada).expect("kw").write_durable;
+    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &writes);
+    match pair
+        .engine
+        .get_conversation(&pair.bob, pair.ie_uid, pair.ie_iid, gid)
+        .expect("bob")
+    {
+        Conversation::Group(GroupQuery::GroupFailed(crate::protocol::v1::GroupEnd::Kicked)) => {}
+        other => panic!("kick ingest stores Kicked, got {other:?}"),
+    }
+}
+
+#[test]
+fn reject_ingest_drops_the_pending_invitee() {
+    let mut pair = established_pair();
+    let (grouped, gid) = pair
+        .engine
+        .create_group(
+            pair.ada.clone(),
+            &pair.rng,
+            pair.uid,
+            pair.iid,
+            &[pair.ada_ids.conversation_id],
+            "Team",
+            None,
+        )
+        .expect("group");
+    pair.ada = grouped.state;
+    let invite = pair.engine.poll(&pair.ada).expect("i").write_durable;
+    pair.ada = ack_all(&pair.engine, pair.ada);
+    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &invite);
+    let offer = pair
+        .engine
+        .list_conversations(&pair.bob, pair.ie_uid, pair.ie_iid)
+        .expect("list")
+        .into_iter()
+        .find(|row| {
+            matches!(
+                row.conversation,
+                Conversation::Group(GroupQuery::GroupOffer(_))
+            )
+        })
+        .expect("offer");
+    let rejected = pair
+        .engine
+        .reject_group(
+            pair.bob,
+            &pair.rng,
+            ConversationRef {
+                user_id: pair.ie_uid,
+                identity_id: pair.ie_iid,
+                conversation_id: offer.conversation_id,
+            },
+        )
+        .expect("reject");
+    let writes = pair.engine.poll(&rejected.state).expect("rw").write_durable;
+    pair.ada = ingest_durable(&mut pair.engine, &pair.rng, pair.ada, &writes);
+    let pending = match pair
+        .engine
+        .get_conversation(&pair.ada, pair.uid, pair.iid, gid)
+        .expect("owner")
+    {
+        Conversation::Group(GroupQuery::GroupEstablished(view)) => view.pending.len(),
+        other => panic!("owner stays live, got {other:?}"),
+    };
+    assert_eq!(pending, 0, "reject ingest drops the pending invitee");
+}
