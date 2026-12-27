@@ -374,3 +374,19 @@ fn ingest_list_merges_notice_and_completes_bin() {
     ));
     engine.lock();
 }
+
+#[test]
+fn ingest_list_of_an_empty_established_snapshot_completes_the_bin() {
+    let mut pair = super::support::established_pair();
+    let loc = pair
+        .engine
+        .poll(&pair.bob)
+        .expect("poll")
+        .list
+        .into_iter()
+        .next()
+        .expect("list");
+    pair.engine
+        .ingest_list(pair.bob, &pair.rng, loc.channel, loc.tag, &[])
+        .expect("an empty established list snapshot completes that bin");
+}

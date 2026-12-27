@@ -16,13 +16,14 @@ use super::super::{
 use super::Engine;
 use super::heal::{FALLBACK_SECS, LIVE_SECS};
 use super::helpers::{
-    frag_parts, invitee_intro_for, inviter_intro_for, listen_bins, notice_for,
-    store_durable_last_ack,
+    advance_progress, frag_parts, invitee_intro_for, inviter_intro_for, listen_bins, notice_for,
+    progress_key, store_durable_last_ack,
 };
 use super::party::{DeviceConversation, IdentityConversation};
 use super::query::{DurableWrite, EphemeralWrite, MutateOk};
-use super::state::{EngineState, LivePending};
+use super::state::{BinProgress, EngineState, LivePending};
 use crate::protocol::Rng;
+use std::collections::BTreeSet;
 
 /// Channel an established packet was posted on.
 pub(super) enum LiveChannel<'a> {
@@ -521,6 +522,114 @@ impl Engine {
             }
         }
         self.group_match(state, channel, tag, now)
+    }
+
+    pub(super) fn complete_empty_established_list(
+        &self,
+        state: &mut EngineState,
+        channel: &DurableChannel,
+        tag: &Tag,
+        now: UnixSeconds,
+    ) -> bool {
+        let Some((cid, _, _)) =
+            self.established_match(state, &LiveChannel::Durable(channel), tag, now)
+        else {
+            return false;
+        };
+        let Some(parent) = state.established_parent(cid) else {
+            return self.complete_empty_group_list(state, channel, tag, now, cid);
+        };
+        let Some((_, signing)) = local_material(self, state, cid) else {
+            return false;
+        };
+        let peer_send = if let Some(intro) = inviter_intro_for(state, parent)
+            && intro.signing_pk.as_bytes() != signing.as_slice()
+        {
+            intro.send_tag_key
+        } else if let Some(intro) = invitee_intro_for(state, parent)
+            && intro.signing_pk.as_bytes() != signing.as_slice()
+        {
+            intro.send_tag_key
+        } else {
+            return false;
+        };
+        let w = time_bin(now);
+        let list_from = state.list_from(parent).unwrap_or(w);
+        let mut matched = None;
+        let sort = if state.is_sync(cid) {
+            ConversationSort::Synchronization
+        } else {
+            ConversationSort::DirectMessage
+        };
+        let mut bins = Vec::new();
+        for n in list_from.as_u64()..=w.saturating_add(1).as_u64() {
+            bins.push(TimeBin::from_u64(n));
+        }
+        for bin in listen_bins(w) {
+            if !bins.contains(&bin) {
+                bins.push(bin);
+            }
+        }
+        for bin in bins {
+            if let Some(label) = sort.persist_label()
+                && bin_tag(self.suite.hmac(), peer_send, label, bin) == *tag
+            {
+                matched = Some(bin);
+                break;
+            }
+        }
+        let Some(bin) = matched else {
+            return false;
+        };
+        let key = progress_key(channel, &peer_send);
+        let progress = state
+            .bin_progress
+            .entry(key)
+            .or_insert_with(|| BinProgress {
+                channel: channel.clone(),
+                tag_key: peer_send,
+                watermark: None,
+                completed: BTreeSet::new(),
+            });
+        progress.completed.insert(bin);
+        advance_progress(progress, list_from);
+        true
+    }
+
+    fn complete_empty_group_list(
+        &self,
+        state: &mut EngineState,
+        channel: &DurableChannel,
+        tag: &Tag,
+        now: UnixSeconds,
+        cid: ConversationId,
+    ) -> bool {
+        let Some(live) = super::group::group_live(state, cid) else {
+            return false;
+        };
+        let keys: Vec<_> = live.members.iter().map(|m| m.send_tag_key).collect();
+        let label = ConversationSort::Group.persist_label().expect("label");
+        let w = time_bin(now);
+        for send_tag_key in keys {
+            for n in w.saturating_sub(1).as_u64()..=w.saturating_add(1).as_u64() {
+                let bin = TimeBin::from_u64(n);
+                if bin_tag(self.suite.hmac(), send_tag_key, label, bin) == *tag {
+                    let key = progress_key(channel, &send_tag_key);
+                    let progress = state
+                        .bin_progress
+                        .entry(key)
+                        .or_insert_with(|| BinProgress {
+                            channel: channel.clone(),
+                            tag_key: send_tag_key,
+                            watermark: None,
+                            completed: BTreeSet::new(),
+                        });
+                    progress.completed.insert(bin);
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Whether this tag is one this device is listening for on a live group.

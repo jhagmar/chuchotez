@@ -792,6 +792,14 @@ impl Engine {
         }
         if hits.is_empty() {
             if bodies.is_empty() {
+                let mut state = state;
+                if self.complete_empty_established_list(&mut state, &channel, &tag, now) {
+                    return Ok(MutateOk {
+                        state,
+                        persist: Vec::new(),
+                        pings: Vec::new(),
+                    });
+                }
                 return Err(EngineError::UnknownTag);
             }
             let mut persist = Vec::new();
