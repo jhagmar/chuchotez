@@ -474,3 +474,38 @@ fn sync_confirm_and_reject_post_handshake_packets() {
         "sync rejectEstablished posts TxReject on the handshake durable path"
     );
 }
+
+#[test]
+fn confirm_established_refuses_ids_that_do_not_own_the_row() {
+    let (engine, rng, inv_conf, _ie_conf, ids, _ie_ids) = confirming_pair();
+    let (created, iid_b) = engine
+        .create_identity(inv_conf, &rng, ids.user_id, Policy::Classic)
+        .expect("idb");
+    let named = engine
+        .set_display_name(created.state, &rng, ids.user_id, iid_b, "Bea")
+        .expect("name-b");
+    let wrong = ConversationRef {
+        user_id: ids.user_id,
+        identity_id: iid_b,
+        conversation_id: ids.conversation_id,
+    };
+    assert_eq!(
+        engine
+            .confirm_established(named.state.clone(), &rng, wrong)
+            .unwrap_err(),
+        crate::protocol::v1::EngineError::UnknownIds,
+        "confirmEstablished refuses a ConversationRef whose identity does not own the handshake"
+    );
+    assert_eq!(
+        engine
+            .reject_established(named.state.clone(), &rng, wrong)
+            .unwrap_err(),
+        crate::protocol::v1::EngineError::UnknownIds,
+        "rejectEstablished refuses a ConversationRef whose identity does not own the handshake"
+    );
+    assert_eq!(
+        engine.delete_conversation(named.state, wrong).unwrap_err(),
+        crate::protocol::v1::EngineError::UnknownIds,
+        "deleteConversation refuses a ConversationRef whose identity does not own the handshake"
+    );
+}

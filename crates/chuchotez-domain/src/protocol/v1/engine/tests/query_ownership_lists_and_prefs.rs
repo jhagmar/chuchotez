@@ -1,8 +1,8 @@
 //! query ownership lists and prefs.
 
-use super::support::{established_pair, unlock_tick};
+use super::support::{confirming_pair, established_pair, unlock_tick};
 use crate::protocol::v1::{
-    Conversation, ConversationPrefs, EngineError, NotificationPrivacy, Policy,
+    Conversation, ConversationPrefs, ConversationRef, EngineError, NotificationPrivacy, Policy,
 };
 
 #[test]
@@ -79,4 +79,23 @@ fn query_local_prefs_keep_notification_privacy() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn confirmation_digest_refuses_ids_that_do_not_own_the_row() {
+    let (engine, _rng, inv_conf, _ie_conf, ids, ie_ids) = confirming_pair();
+    assert_eq!(
+        engine
+            .confirmation_digest(
+                &inv_conf,
+                &ConversationRef {
+                    user_id: ie_ids.user_id,
+                    identity_id: ie_ids.identity_id,
+                    conversation_id: ids.conversation_id,
+                },
+            )
+            .unwrap_err(),
+        EngineError::UnknownIds,
+        "confirmationDigest refuses a ConversationRef whose user and identity do not own the row"
+    );
 }

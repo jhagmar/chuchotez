@@ -438,7 +438,16 @@ impl Engine {
         ids: &ConversationRef,
     ) -> Result<(), EngineError> {
         self.identity_policy(state, &ids.user_id, &ids.identity_id)?;
-        Ok(())
+        match state.scope_of(ids.conversation_id) {
+            None => Ok(()),
+            Some(super::state::ConversationScope::Identity { user, identity })
+                if user == ids.user_id && identity == ids.identity_id =>
+            {
+                Ok(())
+            }
+            Some(super::state::ConversationScope::Device) => Ok(()),
+            Some(super::state::ConversationScope::Identity { .. }) => Err(EngineError::UnknownIds),
+        }
     }
 
     pub(super) fn mint_on(
