@@ -774,6 +774,9 @@ impl Engine {
         let _ = self.require_dek()?;
         self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
+        if hits.iter().any(|hit| state.failed(hit.cid).is_some()) {
+            return Err(EngineError::WrongPhase);
+        }
         if hits.is_empty() {
             if bodies.is_empty() {
                 return Err(EngineError::UnknownTag);
@@ -825,6 +828,9 @@ impl Engine {
         let now = Self::require_tick(&state)?;
         self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
+        if hits.iter().any(|hit| state.failed(hit.cid).is_some()) {
+            return Err(EngineError::WrongPhase);
+        }
         if hits.is_empty() {
             return self.finish_established(state, rng, LiveChannel::Durable(&channel), &tag, body);
         }
@@ -1218,6 +1224,10 @@ impl Engine {
             TxPayload::SyncInviteeIntro(s) => self.gate_invitee_intro(state, cid, &s.intro),
             TxPayload::InviterIntro(i) => self.gate_inviter_intro(state, cid, i),
             TxPayload::SyncInviterIntro(s) => self.gate_inviter_intro(state, cid, &s.intro),
+            TxPayload::Reject => {
+                state.fail(cid, HandshakeFailure::ConfirmationRejected);
+                Ok(None)
+            }
             _ => Ok(None),
         }
     }
