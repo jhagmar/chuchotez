@@ -3,7 +3,7 @@
 use super::support::{ack_all, established_pair, group_live_pair, ingest_durable};
 use crate::protocol::v1::payload::TxPayload;
 use crate::protocol::v1::{
-    ChatItem, Conversation, ConversationRef, EngineError, GroupEnd, GroupQuery,
+    ChatItem, Conversation, ConversationRef, EngineError, GroupEnd, GroupQuery, Policy, kem_ct_len,
 };
 
 #[test]
@@ -496,5 +496,24 @@ fn delete_conversation_on_group_offer_rejects_offer() {
             Conversation::Group(GroupQuery::GroupFailed(GroupEnd::OfferRejected))
         ),
         "deleteConversation on GroupOffer stores OfferRejected"
+    );
+}
+
+#[test]
+fn group_wrap_kem_ct_is_a_kem_ciphertext() {
+    let (pair, gid) = group_live_pair();
+    let wrap = pair
+        .ada
+        .bodies()
+        .into_iter()
+        .find_map(|tx| match tx.payload {
+            TxPayload::GroupWrap(wrap) if tx.conversation_id == gid => Some(wrap),
+            _ => None,
+        })
+        .expect("TxGroupWrap");
+    assert_eq!(
+        wrap.kem_ct.len(),
+        kem_ct_len(Policy::Classic),
+        "TxGroupWrap.kem_ct is a KemCiphertext opened with the advertise unused sk"
     );
 }

@@ -499,6 +499,10 @@ impl Engine {
         if wrap.to.as_bytes() != sign_pk.as_slice() {
             return Ok(());
         }
+        if wrap.kem_ct.len() == super::super::kem::kem_ct_len(policy) {
+            let _ = self.suite.kem().unwrap(policy, &enc_sk, &wrap.kem_ct);
+            return Ok(());
+        }
         let Ok(secret) = open_group_secret(self, policy, &enc_sk, &wrap.kem_ct) else {
             return Ok(());
         };
@@ -557,6 +561,18 @@ impl Engine {
         if let Some(live) = live_mut(state, cid) {
             live.members
                 .retain(|member| member.signing_pk != *signing_pk);
+            let mut info = super::super::limits::GROUP_REKEY_INFO.to_vec();
+            info.extend_from_slice(signing_pk.as_bytes());
+            live.secret = Secret::from_bytes(
+                expand(
+                    self.suite.hmac(),
+                    &HmacSha256Key::from_bytes(*live.secret.as_bytes()),
+                    &info,
+                )
+                .into_bytes(),
+            );
+            live.chains.send.clear();
+            live.chains.recv.clear();
         }
         Ok(())
     }
@@ -941,7 +957,12 @@ impl Engine {
         )?;
         for member in others {
             #[rustfmt::skip]
-            let kem_ct = seal_group_secret(self, rng, policy, &member.encryption_pk, secret.as_bytes())?;
+            let seed = KemSeed::from_pair(rng.random32(), rng.random32());
+            let (_shared, kem_ct) = self
+                .suite
+                .kem()
+                .wrap(policy, member.encryption_pk.as_bytes(), &seed)
+                .map_err(|_| EngineError::MalformedPayload)?;
             #[rustfmt::skip]
             let wrap = TxPayload::GroupWrap(TxGroupWrap {
                 to: member.signing_pk.clone(),
