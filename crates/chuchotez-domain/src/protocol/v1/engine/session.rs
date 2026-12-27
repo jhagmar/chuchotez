@@ -62,6 +62,9 @@ impl Engine {
             let inviter = state.is_inviter(ids.conversation_id);
             #[rustfmt::skip]
             let mut ok = self.mutate_on(state, &secret, ids.conversation_id, vec![TxPayload::Confirm])?;
+            let confirm_tx = self.tx_id(&secret, &TxPayload::Confirm);
+            #[rustfmt::skip]
+            self.post_handshake_packets(&mut ok.state, _rng, ids.conversation_id, &secret, confirm_tx)?;
             #[rustfmt::skip]
             self.spawn_child(&mut ok.state, ids.conversation_id)?;
             if inviter {
@@ -123,6 +126,14 @@ impl Engine {
             let secret = self.conv_secret(&state, &ids.conversation_id)?;
             let mut ok =
                 self.mutate_on(state, &secret, ids.conversation_id, vec![TxPayload::Reject])?;
+            let reject_tx = self.tx_id(&secret, &TxPayload::Reject);
+            self.post_handshake_packets(
+                &mut ok.state,
+                _rng,
+                ids.conversation_id,
+                &secret,
+                reject_tx,
+            )?;
             ok.state
                 .fail(ids.conversation_id, HandshakeFailure::ConfirmationRejected);
             return Ok(ok);
