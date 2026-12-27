@@ -4,6 +4,20 @@ use super::support::unlock_tick;
 use crate::protocol::v1::fixtures::{CounterRng, test_engine};
 use crate::protocol::v1::payload::VAULT_MAX_UNCOMPRESSED;
 use crate::protocol::v1::{EngineError, EngineState, Json, Policy, UnlockSecret};
+use crate::protocol::{Random32, Rng};
+use std::cell::Cell;
+
+struct SaltRng {
+    n: Cell<u8>,
+}
+
+impl Rng for SaltRng {
+    fn random32(&self) -> Random32 {
+        let i = self.n.get();
+        self.n.set(i.wrapping_add(1));
+        Random32::from_bytes([i; 32])
+    }
+}
 
 #[test]
 fn two_folds_of_the_same_state_use_distinct_nonces() {
@@ -233,5 +247,54 @@ fn apply_folded_refuses_an_extra_snapshot_member() {
     assert_eq!(
         engine.apply_folded(&snapshot).unwrap_err(),
         EngineError::MalformedPersist
+    );
+}
+
+fn header_members(engine: &crate::protocol::v1::Engine, header: &[u8]) -> Vec<(String, Json)> {
+    let raw = engine
+        .suite
+        .compress()
+        .decompress(header, VAULT_MAX_UNCOMPRESSED)
+        .expect("z");
+    let json = engine.suite.canonical_json().decode(&raw).expect("j");
+    let Json::Object(members) = json else {
+        panic!("header");
+    };
+    members
+}
+
+#[test]
+fn rewrap_mints_a_fresh_salt() {
+    let mut engine = test_engine();
+    let rng = SaltRng { n: Cell::new(1) };
+    let pass = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("pass");
+    let first_salt = header_members(&engine, &pass.header)
+        .into_iter()
+        .find(|(k, _)| k == "salt")
+        .map(|(_, v)| v)
+        .expect("salt");
+    let again = engine
+        .wrap_dek(
+            pass.state,
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("newpass1".into()),
+        )
+        .expect("rewrap");
+    let second_salt = header_members(&engine, &again.header)
+        .into_iter()
+        .find(|(k, _)| k == "salt")
+        .map(|(_, v)| v)
+        .expect("salt");
+    assert_ne!(
+        first_salt, second_salt,
+        "changing the passphrase writes a new header whose salt is fresh"
     );
 }

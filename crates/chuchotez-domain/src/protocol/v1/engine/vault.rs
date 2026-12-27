@@ -98,13 +98,22 @@ impl Engine {
             });
         }
         let dek = self.dek.as_ref().expect("dek");
+        let fresh_salt = || {
+            rng.random32().into_bytes()[..super::super::limits::VAULT_SALT_LEN]
+                .try_into()
+                .expect("16")
+        };
         let mut header = if let Some(existing) = self.header.clone() {
-            existing
+            let mut header = existing;
+            if matches!(secret, UnlockSecret::Passphrase(_))
+                || header.passphrase_wrapped_dek.is_none()
+            {
+                header.salt = fresh_salt();
+            }
+            header
         } else {
             VaultHeader {
-                salt: rng.random32().into_bytes()[..super::super::limits::VAULT_SALT_LEN]
-                    .try_into()
-                    .expect("16"),
+                salt: fresh_salt(),
                 m: VAULT_M,
                 t: VAULT_T,
                 p: VAULT_P,
