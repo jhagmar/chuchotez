@@ -80,6 +80,17 @@ fn ticket_roundtrip() {
     shove_extra(&mut bad);
     shove_extra(&mut Json::Null);
     assert!(ticket_from_json(&Hex, &bad).is_err());
+    assert!(
+        extra_ok(
+            &[
+                ("type".into(), Json::String("v1-dm-ticket".into())),
+                ("type".into(), Json::String("v1-dm-ticket".into())),
+            ],
+            &["type", "secret", "persistents", "expires"],
+        )
+        .is_err(),
+        "J inverse refuses a duplicate object key"
+    );
     let wrong_ty = Json::Object(vec![
         ("type".into(), Json::String("nope".into())),
         ("secret".into(), Json::String("00".repeat(32))),

@@ -82,8 +82,11 @@ fn get_tag(b64u: &dyn Base64Url, members: &[(String, Json)], key: &str) -> Resul
 }
 
 fn extra_ok(members: &[(String, Json)], keys: &[&str]) -> Result<(), ()> {
-    for (k, _) in members {
+    for (i, (k, _)) in members.iter().enumerate() {
         if !keys.contains(&k.as_str()) {
+            return Err(());
+        }
+        if members[..i].iter().any(|(prev, _)| prev == k) {
             return Err(());
         }
     }
