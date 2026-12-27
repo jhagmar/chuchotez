@@ -13,8 +13,23 @@ use super::{Engine, EngineState};
 use crate::protocol::Rng;
 impl Engine {
     /// Constructor or last `TxEngineSetDefaults`.
-    pub fn get_defaults(&self, _state: &EngineState) -> Result<Defaults, EngineError> {
-        Ok(self.defaults.clone())
+    pub fn get_defaults(&self, state: &EngineState) -> Result<Defaults, EngineError> {
+        let mut latest: Option<(u64, u64, [u8; 32], Defaults)> = None;
+        for (id, body) in state.body_pairs() {
+            let TxPayload::EngineSetDefaults { defaults } = body.payload else {
+                continue;
+            };
+            let key = (body.hlc.wall_ms, body.hlc.counter, *id.as_bytes());
+            if latest
+                .as_ref()
+                .is_none_or(|(wall, counter, prev, _)| key > (*wall, *counter, *prev))
+            {
+                latest = Some((key.0, key.1, key.2, defaults));
+            }
+        }
+        Ok(latest
+            .map(|(_, _, _, defaults)| defaults)
+            .unwrap_or_else(|| self.defaults.clone()))
     }
 
     /// Mint `TxEngineSetDefaults`.
