@@ -119,6 +119,7 @@ impl Engine {
             }
         }
         self.append_established_list(state, w, &mut list);
+        self.append_group_list(state, w, &mut list);
         sort_durable_locators(&mut list);
         list.dedup();
         sort_durable_locators(&mut listen_durable);
@@ -209,6 +210,53 @@ impl Engine {
         }
         sort_durable_locators(listen);
         listen.dedup();
+    }
+
+    fn append_group_list(&self, state: &EngineState, now: TimeBin, list: &mut Vec<DurableLocator>) {
+        let label = super::super::payload::ConversationSort::Group
+            .persist_label()
+            .expect("group label");
+        for user in state.users.values() {
+            for ident in user.identities.values() {
+                for node in ident.conversations.values() {
+                    let super::party::IdentityConversation::Group(super::party::GroupPhase::Live(
+                        live,
+                    )) = &node.kind
+                    else {
+                        continue;
+                    };
+                    for member in &live.members {
+                        for channel in &live.persistents {
+                            let progress = state
+                                .bin_progress
+                                .get(&progress_key(channel, &member.send_tag_key));
+                            let start = catch_up_start(progress, now);
+                            let mut bins = BTreeSet::new();
+                            for n in start.as_u64()..=now.saturating_add(1).as_u64() {
+                                let bin = TimeBin::from_u64(n);
+                                if !bin_complete(progress, bin) {
+                                    bins.insert(bin);
+                                }
+                            }
+                            for bin in listen_bins(now) {
+                                bins.insert(bin);
+                            }
+                            for bin in bins {
+                                list.push(DurableLocator {
+                                    channel: channel.clone(),
+                                    tag: super::live::bin_tag(
+                                        self.suite.hmac(),
+                                        member.send_tag_key,
+                                        label,
+                                        bin,
+                                    ),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn append_established_list(

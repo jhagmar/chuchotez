@@ -519,6 +519,37 @@ fn group_wrap_kem_ct_is_a_kem_ciphertext() {
 }
 
 #[test]
+fn poll_list_includes_group_catch_up_tags() {
+    let (mut pair, gid) = group_live_pair();
+    pair.ada = ack_all(&pair.engine, pair.ada);
+    let sent = pair
+        .engine
+        .send_text(
+            pair.ada.clone(),
+            &pair.rng,
+            ConversationRef {
+                user_id: pair.uid,
+                identity_id: pair.iid,
+                conversation_id: gid,
+            },
+            "hi",
+            None,
+        )
+        .expect("send");
+    pair.ada = sent.state;
+    let writes = pair.engine.poll(&pair.ada).expect("p").write_durable;
+    let list = pair.engine.poll(&pair.bob).expect("poll").list;
+    assert!(
+        !writes.is_empty()
+            && writes.iter().any(|write| {
+                list.iter()
+                    .any(|loc| loc.tag == write.tag && loc.channel == write.channel)
+            }),
+        "poll.list catch-up includes live group persist tags"
+    );
+}
+
+#[test]
 fn dm_ingest_still_opens_after_group_accept_before_roster() {
     let mut pair = established_pair();
     let (grouped, _) = pair
