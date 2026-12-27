@@ -441,8 +441,8 @@ fn handshake_sync_invite_and_failed_parse() {
             mpoll.list[0].tag,
             &bodies[0],
         )
-        .expect("other-fail");
-    assert!(again.persist().is_empty());
+        .unwrap_err();
+    assert_eq!(again, EngineError::WrongPhase);
     let cid_j = super::super::super::codec::bstr(engine.suite.b64u(), cid.as_bytes());
     assert_eq!(
         super::super::helpers::parse_failed(

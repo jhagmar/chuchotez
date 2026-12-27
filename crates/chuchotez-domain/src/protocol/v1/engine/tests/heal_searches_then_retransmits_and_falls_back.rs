@@ -595,16 +595,20 @@ fn heal_searches_then_retransmits_and_falls_back() {
                 .state;
         }
     }
-    bob = live_engine
-        .ingest_packet(bob, &rng, channel.clone(), tag, &last)
-        .expect("last-again")
-        .state;
+    assert_eq!(
+        live_engine
+            .ingest_packet(bob.clone(), &rng, channel.clone(), tag, &last)
+            .unwrap_err(),
+        crate::protocol::v1::EngineError::WrongPhase
+    );
     for (more, body) in &sealed {
         if *more {
-            bob = live_engine
-                .ingest_packet(bob, &rng, channel.clone(), tag, body)
-                .expect("more-again")
-                .state;
+            assert_eq!(
+                live_engine
+                    .ingest_packet(bob.clone(), &rng, channel.clone(), tag, body)
+                    .unwrap_err(),
+                crate::protocol::v1::EngineError::WrongPhase
+            );
         }
     }
 }

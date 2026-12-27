@@ -523,6 +523,12 @@ pub(super) fn persist_outside_watermark(state: &EngineState) -> bool {
         if payload_expire_at(&body.payload).is_some_and(|expires| expires <= now) {
             return false;
         }
+        if state
+            .established(body.conversation_id)
+            .is_some_and(|chains| chains.last_acks.values().all(BTreeSet::is_empty))
+        {
+            return true;
+        }
         !tx_watermarked(state, *tx_id)
     })
 }
