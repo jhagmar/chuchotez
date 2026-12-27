@@ -893,17 +893,20 @@ mod tests {
             Some(b"chuchotez/1/sync-kem-mix".as_slice())
         );
         assert_eq!(
-            UnlockSecret::Passphrase("passpass".into()),
-            UnlockSecret::Passphrase("passpass".into())
+            super::UnlockSecret::Passphrase("passpass".into()),
+            super::UnlockSecret::Passphrase("passpass".into())
         );
         assert_ne!(
-            UnlockSecret::Passphrase("passpass".into()),
-            UnlockSecret::Passphrase("otherpass".into())
+            super::UnlockSecret::Passphrase("passpass".into()),
+            super::UnlockSecret::Passphrase("otherpass".into())
         );
-        assert_eq!(UnlockSecret::Prf([1; 32]), UnlockSecret::Prf([1; 32]));
+        assert_eq!(
+            super::UnlockSecret::Prf([1; 32]),
+            super::UnlockSecret::Prf([1; 32])
+        );
         assert_ne!(
-            UnlockSecret::Prf([1; 32]),
-            UnlockSecret::Passphrase("passpass".into())
+            super::UnlockSecret::Prf([1; 32]),
+            super::UnlockSecret::Passphrase("passpass".into())
         );
         assert!(ConversationSort::Engine.mix_label().is_none());
         let p = pad(b"hi", PACKET_PAD_LEN).expect("pad");
