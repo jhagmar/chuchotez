@@ -315,3 +315,90 @@ fn apply_of_group_invite_opens_an_offer() {
         "apply of TxGroupInvite opens a GroupOffer"
     );
 }
+
+#[test]
+fn apply_refuses_an_empty_text_body() {
+    let mut pair = super::support::established_pair();
+    let empty = crate::protocol::v1::payload::DurableBody {
+        conversation_id: pair.ada_ids.conversation_id,
+        hlc: crate::protocol::v1::payload::Hlc {
+            wall_ms: 1,
+            counter: 0,
+        },
+        payload: crate::protocol::v1::payload::TxPayload::Text(
+            crate::protocol::v1::payload::TxText {
+                body: String::new(),
+                reply_to: None,
+                expire_at: None,
+            },
+        ),
+    };
+    let rec = pair
+        .engine
+        .persist_record(&pair.ada, pair.ada.next_seq, &empty)
+        .expect("seal");
+    assert!(
+        pair.engine.apply(pair.ada, &rec).is_err(),
+        "apply refuses a TxText whose body is empty"
+    );
+}
+
+#[test]
+fn apply_refuses_a_non_nfc_text_body() {
+    let mut pair = super::support::established_pair();
+    let nfc = crate::protocol::v1::payload::DurableBody {
+        conversation_id: pair.ada_ids.conversation_id,
+        hlc: crate::protocol::v1::payload::Hlc {
+            wall_ms: 1,
+            counter: 0,
+        },
+        payload: crate::protocol::v1::payload::TxPayload::Text(
+            crate::protocol::v1::payload::TxText {
+                body: "cafe\u{0301}".into(),
+                reply_to: None,
+                expire_at: None,
+            },
+        ),
+    };
+    let rec = pair
+        .engine
+        .persist_record(&pair.ada, pair.ada.next_seq, &nfc)
+        .expect("seal");
+    assert!(
+        pair.engine.apply(pair.ada, &rec).is_err(),
+        "apply refuses a TxText whose body is not Unicode NFC"
+    );
+}
+
+#[test]
+fn apply_refuses_an_empty_media_mime() {
+    let mut pair = super::support::established_pair();
+    let media = crate::protocol::v1::payload::DurableBody {
+        conversation_id: pair.ada_ids.conversation_id,
+        hlc: crate::protocol::v1::payload::Hlc {
+            wall_ms: 1,
+            counter: 0,
+        },
+        payload: crate::protocol::v1::payload::TxPayload::Media(
+            crate::protocol::v1::payload::TxMedia {
+                mime: String::new(),
+                filename: "a.webp".into(),
+                hash: crate::protocol::v1::Tag::from_bytes([1; 32]),
+                kind: crate::protocol::v1::Kind::try_from("blossom").expect("k"),
+                address: crate::protocol::v1::Address::try_from("https://blob.example").expect("a"),
+                tag: crate::protocol::v1::Tag::from_bytes([2; 32]),
+                caption: None,
+                reply_to: None,
+                expire_at: None,
+            },
+        ),
+    };
+    let rec = pair
+        .engine
+        .persist_record(&pair.ada, pair.ada.next_seq, &media)
+        .expect("seal");
+    assert!(
+        pair.engine.apply(pair.ada, &rec).is_err(),
+        "apply refuses a TxMedia whose mime is empty"
+    );
+}

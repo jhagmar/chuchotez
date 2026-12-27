@@ -617,3 +617,46 @@ fn payload_roundtrips() {
     });
     assert!(durable_body_from_json(&Hex, &body_j).is_err());
 }
+
+#[test]
+fn payload_from_json_refuses_oversize_text_body() {
+    let body = "a".repeat(16_385);
+    let json = Json::Object(vec![
+        ("type".into(), Json::String("v1-text".into())),
+        ("body".into(), Json::String(body)),
+        ("reply_to".into(), Json::Null),
+        ("expire_at".into(), Json::Null),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &json).is_err(),
+        "TxText.body UTF-8 length is 1..=16384"
+    );
+}
+
+#[test]
+fn payload_from_json_refuses_an_empty_text_body() {
+    let json = Json::Object(vec![
+        ("type".into(), Json::String("v1-text".into())),
+        ("body".into(), Json::String(String::new())),
+        ("reply_to".into(), Json::Null),
+        ("expire_at".into(), Json::Null),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &json).is_err(),
+        "TxText.body UTF-8 length is 1..=16384"
+    );
+}
+
+#[test]
+fn payload_from_json_refuses_oversize_reaction_emoji() {
+    let json = Json::Object(vec![
+        ("type".into(), Json::String("v1-reaction".into())),
+        ("target".into(), Json::String("00".repeat(32))),
+        ("emoji".into(), Json::String("a".repeat(33))),
+        ("add".into(), Json::Bool(true)),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &json).is_err(),
+        "TxReaction.emoji UTF-8 length is 1..=32"
+    );
+}

@@ -5,6 +5,7 @@ use super::compress::Compress;
 use super::defaults::{Defaults, DisplayName, NotificationPrivacy, OnWirePrefs, ProfilePic, Wake};
 use super::error::EngineError;
 use super::json::CanonicalJson;
+use super::limits::{CHAT_CHAR_MAX, CHAT_UTF8_MAX, EMOJI_MAX_LEN, FILENAME_MAX_LEN, MIME_MAX_LEN};
 use super::payload::{
     DurableBody, GroupMember, Hlc, PACKET_PAD_LEN, PacketHealHalfXor, PacketHealHave,
     PacketHealWant, PacketPlain, PacketPresence, PacketPresenceActive, PacketTxFragLast,
@@ -12,10 +13,33 @@ use super::payload::{
     TxGroupInvite, TxGroupRoster, TxGroupWrap, TxInviteeIntro, TxInviterIntro, TxMedia, TxNotice,
     TxPayload, TxReaction, TxText, VaultHeader, parse_policy, policy_str,
 };
+use super::unicode::{is_combining, is_nfc};
 use super::{
     Base64Url, ConversationId, DeviceId, IdentityId, Json, KeyPair, Secret, SigningKeyPair, Tag,
     TagKey, UnixSeconds, UserId,
 };
+
+fn chat_body_ok(value: &str) -> Result<(), ()> {
+    let chars = value.chars().count();
+    if value.is_empty() || value.len() > CHAT_UTF8_MAX || chars > CHAT_CHAR_MAX || !is_nfc(value) {
+        return Err(());
+    }
+    Ok(())
+}
+
+fn emoji_ok(emoji: &str) -> Result<(), ()> {
+    if emoji.is_empty() || emoji.len() > EMOJI_MAX_LEN || emoji.chars().any(is_combining) {
+        return Err(());
+    }
+    Ok(())
+}
+
+fn media_name_ok(value: &str, max: usize) -> Result<(), ()> {
+    if value.is_empty() || value.len() > max || !is_nfc(value) {
+        return Err(());
+    }
+    Ok(())
+}
 
 pub(crate) fn bstr(b64u: &dyn Base64Url, bytes: &[u8]) -> Json {
     Json::String(b64u.encode(bytes))
@@ -905,14 +929,22 @@ fn parse_media(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxMedia, ()
             "expire_at",
         ],
     )?;
+    let mime = get_str(m, "mime")?;
+    let filename = get_str(m, "filename")?;
+    media_name_ok(mime, MIME_MAX_LEN)?;
+    media_name_ok(filename, FILENAME_MAX_LEN)?;
+    let caption = parse_opt_str(get(m, "caption")?)?;
+    if let Some(caption) = caption.as_deref() {
+        chat_body_ok(caption)?;
+    }
     Ok(TxMedia {
-        mime: get_str(m, "mime")?.into(),
-        filename: get_str(m, "filename")?.into(),
+        mime: mime.into(),
+        filename: filename.into(),
         hash: id32(get_bstr(b64u, m, "hash")?, Tag::from_bytes)?,
         kind: Kind::try_from(get_str(m, "kind")?).map_err(|_| ())?,
         address: Address::try_from(get_str(m, "address")?).map_err(|_| ())?,
         tag: get_tag(b64u, m, "tag")?,
-        caption: parse_opt_str(get(m, "caption")?)?,
+        caption,
         reply_to: parse_opt_tag(b64u, get(m, "reply_to")?)?,
         expire_at: parse_opt_u64(get(m, "expire_at")?)?.map(UnixSeconds::from_u64),
     })
@@ -1024,17 +1056,21 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         }
         "v1-text" => {
             extra_ok(m, &["type", "body", "reply_to", "expire_at"])?;
+            let body = get_str(m, "body")?;
+            chat_body_ok(body)?;
             Ok(TxPayload::Text(TxText {
-                body: get_str(m, "body")?.into(),
+                body: body.into(),
                 reply_to: parse_opt_tag(b64u, get(m, "reply_to")?)?,
                 expire_at: parse_opt_u64(get(m, "expire_at")?)?.map(UnixSeconds::from_u64),
             }))
         }
         "v1-edit" => {
             extra_ok(m, &["type", "target", "body"])?;
+            let body = get_str(m, "body")?;
+            chat_body_ok(body)?;
             Ok(TxPayload::Edit(TxEdit {
                 target: get_tag(b64u, m, "target")?,
-                body: get_str(m, "body")?.into(),
+                body: body.into(),
             }))
         }
         "v1-remove" => {
@@ -1045,9 +1081,11 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         }
         "v1-reaction" => {
             extra_ok(m, &["type", "target", "emoji", "add"])?;
+            let emoji = get_str(m, "emoji")?;
+            emoji_ok(emoji)?;
             Ok(TxPayload::Reaction(TxReaction {
                 target: get_tag(b64u, m, "target")?,
-                emoji: get_str(m, "emoji")?.into(),
+                emoji: emoji.into(),
                 add: get_bool(m, "add")?,
             }))
         }
