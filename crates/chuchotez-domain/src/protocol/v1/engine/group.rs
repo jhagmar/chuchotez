@@ -427,6 +427,52 @@ impl Engine {
         }
     }
 
+    pub(super) fn apply_group_payload(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        payload: &TxPayload,
+    ) -> Result<(), EngineError> {
+        match payload {
+            TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
+            TxPayload::GroupAccept { group_id } => self.note_accept_applied(state, *group_id),
+            TxPayload::GroupRoster(roster) => self.note_roster(state, cid, roster),
+            TxPayload::GroupLeave => Ok(()),
+            _ => Ok(()),
+        }
+    }
+
+    fn note_accept_applied(
+        &self,
+        state: &mut EngineState,
+        group_id: ConversationId,
+    ) -> Result<(), EngineError> {
+        let Some(live) = group_live(state, group_id) else {
+            return Ok(());
+        };
+        let Some(pending) = live.pending.first().cloned() else {
+            return Ok(());
+        };
+        if live
+            .members
+            .iter()
+            .any(|member| member.signing_pk == pending.signing_pk)
+        {
+            return Ok(());
+        }
+        let member = GroupMember {
+            signing_pk: pending.signing_pk.clone(),
+            encryption_pk: pending.encryption_pk.clone(),
+            send_tag_key: TagKey::from_bytes([0; 32]),
+            eph_send_tag_key: TagKey::from_bytes([0; 32]),
+        };
+        let live = live_mut(state, group_id).expect("live");
+        live.pending.retain(|p| p.signing_pk != pending.signing_pk);
+        live.members.push(member);
+        live.epoch = live.epoch.saturating_add(1);
+        Ok(())
+    }
+
     pub(super) fn group_view(
         &self,
         state: &EngineState,

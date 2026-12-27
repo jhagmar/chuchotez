@@ -224,7 +224,21 @@ impl Engine {
             | TxPayload::EngineSetProfilePic { .. }
             | TxPayload::EngineSetDeviceName { .. }
             | TxPayload::EngineKickDevice { .. } => self.engine_secret()?,
-            _ => self.conv_secret(&state, &body.conversation_id)?,
+            _ => match self.conv_secret(&state, &body.conversation_id) {
+                Ok(secret) => secret,
+                Err(EngineError::UnknownIds) => {
+                    let mut found = None;
+                    for (cid, ticket, _) in handshake_rows(&state) {
+                        if cid != body.conversation_id && !state.is_inviter(cid) {
+                            rekey_conversation(&mut state, cid, body.conversation_id);
+                            found = Some(ticket.secret);
+                            break;
+                        }
+                    }
+                    found.ok_or(EngineError::UnknownIds)?
+                }
+                Err(err) => return Err(err),
+            },
         };
         let tx_id = self.tx_id(&secret, &body.payload);
         if let Some(existing) = state.body(&tx_id)
@@ -239,8 +253,11 @@ impl Engine {
         };
         let conversation_id = body.conversation_id;
         let engine_payload = body.payload.clone();
+        self.apply_handshake_payload(&mut state, conversation_id, &engine_payload)?;
         state.insert_body(tx_id, body)?;
         self.apply_engine_payload(&mut state, &engine_payload);
+        self.apply_group_payload(&mut state, conversation_id, &engine_payload)?;
+        self.absorb_peer_wraps(&mut state, conversation_id);
         if is_confirm {
             let _ = self.spawn_child(&mut state, conversation_id);
         }

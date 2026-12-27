@@ -215,3 +215,103 @@ fn create_invite_records_persist_log() {
         "create_invite records the notice in persist_log"
     );
 }
+
+#[test]
+fn apply_of_notice_moves_the_invitee_to_invite_received() {
+    let (mut engine, rng, invitee, writes, _) = super::support::invitee_ready();
+    let ingested = engine
+        .ingest_list(
+            invitee.clone(),
+            &rng,
+            writes[0].0.clone(),
+            writes[0].1,
+            &writes.iter().map(|w| w.2.clone()).collect::<Vec<_>>(),
+        )
+        .expect("ingest");
+    let mut applied = invitee;
+    for rec in ingested.persist() {
+        applied = engine.apply(applied, rec).expect("apply");
+    }
+    let rows = engine
+        .list_conversations(
+            &applied,
+            applied.users.keys().copied().next().expect("user"),
+            applied
+                .users
+                .values()
+                .next()
+                .expect("user")
+                .identities
+                .keys()
+                .copied()
+                .next()
+                .expect("id"),
+        )
+        .expect("rows");
+    assert!(
+        rows.iter().any(|row| matches!(
+            row.conversation,
+            crate::protocol::v1::Conversation::HandshakeDm(
+                crate::protocol::v1::Handshake::Invitee(
+                    crate::protocol::v1::HandshakeInvitee::InviteReceived { .. }
+                )
+            )
+        )),
+        "apply of TxNotice moves the invitee to InviteReceived"
+    );
+}
+
+#[test]
+fn apply_of_reject_fails_the_handshake() {
+    let (engine, rng, inviter, invitee, ids, ie_ids) = super::support::confirming_pair();
+    let rejected = engine
+        .reject_established(invitee, &rng, ie_ids)
+        .expect("reject");
+    let mut applied = inviter;
+    for rec in rejected.persist() {
+        applied = engine.apply(applied, rec).expect("apply");
+    }
+    match engine
+        .get_conversation(&applied, ids.user_id, ids.identity_id, ids.conversation_id)
+        .expect("row")
+    {
+        crate::protocol::v1::Conversation::HandshakeDm(crate::protocol::v1::Handshake::Failed(
+            crate::protocol::v1::FailedReason::ConfirmationRejected,
+        )) => {}
+        other => panic!("apply of TxReject stores ConfirmationRejected, got {other:?}"),
+    }
+}
+
+#[test]
+fn apply_of_group_invite_opens_an_offer() {
+    let pair = super::support::established_pair();
+    let (grouped, _) = pair
+        .engine
+        .create_group(
+            pair.ada.clone(),
+            &pair.rng,
+            pair.uid,
+            pair.iid,
+            &[pair.ada_ids.conversation_id],
+            "Team",
+            None,
+        )
+        .expect("group");
+    let mut bob = pair.bob.clone();
+    for rec in grouped.persist() {
+        bob = pair.engine.apply(bob, rec).expect("apply invite");
+    }
+    let rows = pair
+        .engine
+        .list_conversations(&bob, pair.ie_uid, pair.ie_iid)
+        .expect("bob");
+    assert!(
+        rows.iter().any(|row| matches!(
+            row.conversation,
+            crate::protocol::v1::Conversation::Group(crate::protocol::v1::GroupQuery::GroupOffer(
+                _
+            ))
+        )),
+        "apply of TxGroupInvite opens a GroupOffer"
+    );
+}

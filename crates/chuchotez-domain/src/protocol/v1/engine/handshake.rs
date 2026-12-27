@@ -295,6 +295,35 @@ impl Engine {
         Ok(Secret::from_bytes(out))
     }
 
+    pub(super) fn apply_handshake_payload(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        payload: &TxPayload,
+    ) -> Result<(), EngineError> {
+        if state.party(cid).is_none() {
+            return Ok(());
+        }
+        let _ = self.handshake_ingest_gate(state, cid, payload)?;
+        match payload {
+            TxPayload::InviteeIntro(_) | TxPayload::SyncInviteeIntro(_)
+                if state.is_inviter(cid)
+                    && state.party(cid).map(|p| p.kind()) == Some(PhaseKind::InviteCreated) =>
+            {
+                if let Some(mut party) = state.party_mut(cid)
+                    && let Some(inviter) = party.inviter_mut()
+                {
+                    inviter.ack_notice();
+                }
+            }
+            TxPayload::Reject => {
+                state.fail(cid, HandshakeFailure::ConfirmationRejected);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn spawn_child(
         &self,
         state: &mut EngineState,
