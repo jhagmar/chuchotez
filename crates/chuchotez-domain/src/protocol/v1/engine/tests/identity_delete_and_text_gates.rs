@@ -161,6 +161,49 @@ fn dm_tx_photo_updates_the_peer_query_photo() {
 }
 
 #[test]
+fn second_text_in_the_same_second_increments_the_hlc_counter() {
+    let mut pair = established_pair();
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "one", None)
+        .expect("one")
+        .state;
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "two", None)
+        .expect("two")
+        .state;
+    match pair
+        .engine
+        .get_conversation(&pair.ada, pair.uid, pair.iid, pair.ada_ids.conversation_id)
+        .expect("dm")
+    {
+        Conversation::DirectMessage(dm) => {
+            let one = dm
+                .messages
+                .iter()
+                .find(|item| {
+                    matches!(&item.item, crate::protocol::v1::ChatItem::Text(text) if text.body == "one")
+                })
+                .expect("one");
+            let two = dm
+                .messages
+                .iter()
+                .find(|item| {
+                    matches!(&item.item, crate::protocol::v1::ChatItem::Text(text) if text.body == "two")
+                })
+                .expect("two");
+            assert_eq!(one.hlc.wall_ms, two.hlc.wall_ms);
+            assert!(
+                two.hlc.counter > one.hlc.counter,
+                "a second mint in the same wall increments the HLC counter"
+            );
+        }
+        other => panic!("dm, got {other:?}"),
+    }
+}
+
+#[test]
 fn set_conversation_name_on_a_group_is_wrong_phase() {
     let (pair, gid) = super::support::group_live_pair();
     let err = pair

@@ -2,7 +2,7 @@
 
 use super::super::codec::{ticket_from_json, ticket_to_json};
 use super::super::payload::{
-    DurableBody, Hlc, TICKET_MAX_UNCOMPRESSED, Ticket, TxNotice, TxPayload, time_bin,
+    DurableBody, TICKET_MAX_UNCOMPRESSED, Ticket, TxNotice, TxPayload, time_bin,
 };
 use super::super::{
     ConversationId, DisplayName, DurableChannel, EngineError, IdentityId, KemSeed, Policy, Secret,
@@ -61,10 +61,7 @@ impl Engine {
         let tx_id = self.tx_id(&secret, &payload);
         let body = DurableBody {
             conversation_id,
-            hlc: Hlc {
-                wall_ms: now.as_u64().saturating_mul(1000),
-                counter: 0,
-            },
+            hlc: state.mint_hlc(now),
             payload,
         };
         let persist = self.persist_record(&state, state.next_seq, &body)?;
@@ -240,10 +237,7 @@ impl Engine {
         let tx_id = self.tx_id(&secret, &payload);
         let body = DurableBody {
             conversation_id,
-            hlc: Hlc {
-                wall_ms: now.as_u64().saturating_mul(1000),
-                counter: 0,
-            },
+            hlc: state.mint_hlc(now),
             payload,
         };
         let persist = self.persist_record(&state, state.next_seq, &body)?;

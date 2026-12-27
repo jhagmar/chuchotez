@@ -5,7 +5,7 @@ use super::super::codec::{durable_body_to_json, vault_header_to_json};
 use super::super::hmac::{HmacSha256Key, expand};
 use super::super::kem::KemSeed;
 use super::super::payload::{
-    ConversationSort, DurableBody, Hlc, PERSIST_MAX_UNCOMPRESSED, TxPayload, UnlockSecret, VAULT_M,
+    ConversationSort, DurableBody, PERSIST_MAX_UNCOMPRESSED, TxPayload, UnlockSecret, VAULT_M,
     VAULT_P, VAULT_T, VaultHeader, time_bin,
 };
 use super::super::sign::SignSeed;
@@ -627,12 +627,7 @@ impl Engine {
         let tx_id = self.tx_id(conv_secret, &payload);
         let body = DurableBody {
             conversation_id,
-            hlc: Hlc {
-                wall_ms: now
-                    .as_u64()
-                    .saturating_mul(super::super::limits::WALL_MS_PER_SEC),
-                counter: 0,
-            },
+            hlc: state.mint_hlc(now),
             payload,
         };
         if let Some(existing) = state.body(&tx_id) {

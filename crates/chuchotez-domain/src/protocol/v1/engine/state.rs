@@ -3,7 +3,7 @@
 #[cfg(test)]
 use super::super::Actor;
 use super::super::kem::KeyPair;
-use super::super::payload::{ConversationSort, DurableBody, Ticket};
+use super::super::payload::{ConversationSort, DurableBody, Hlc, Ticket};
 use super::super::sign::SigningKeyPair;
 use super::super::{
     ConversationId, DeviceId, DisplayName, DurableChannel, FragIndex, IdentityId, PersistSeq,
@@ -208,6 +208,8 @@ pub struct EngineState {
     pub(super) fold_seq: u64,
     /// Last `tick` Unix seconds.
     pub(super) ticked: Option<UnixSeconds>,
+    /// Local hybrid logical clock for mint and ingest.
+    pub(super) hlc: Hlc,
     /// Outstanding durable 512-byte writes.
     pub(super) writes: Vec<DurableWrite>,
     /// Inviter intro writes held until the notice packet set is acked.
@@ -301,6 +303,49 @@ impl EngineState {
     #[must_use]
     pub fn tx_count(&self) -> usize {
         self.body_pairs().len()
+    }
+
+    /// Next mint timestamp. Same wall increments `counter`.
+    pub(super) fn mint_hlc(&mut self, now: UnixSeconds) -> Hlc {
+        let wall = now
+            .as_u64()
+            .saturating_mul(super::super::limits::WALL_MS_PER_SEC);
+        let hlc = if wall > self.hlc.wall_ms {
+            Hlc {
+                wall_ms: wall,
+                counter: 0,
+            }
+        } else {
+            Hlc {
+                wall_ms: self.hlc.wall_ms,
+                counter: self.hlc.counter.saturating_add(1),
+            }
+        };
+        self.hlc = hlc;
+        hlc
+    }
+
+    /// Fold a peer timestamp into the local clock.
+    pub(super) fn observe_hlc(&mut self, peer: Hlc) {
+        if peer.wall_ms > self.hlc.wall_ms
+            || (peer.wall_ms == self.hlc.wall_ms && peer.counter > self.hlc.counter)
+        {
+            self.hlc = peer;
+        } else if peer.wall_ms == self.hlc.wall_ms && peer.counter == self.hlc.counter {
+            self.hlc.counter = self.hlc.counter.saturating_add(1);
+        }
+    }
+
+    /// Rebuild the local clock from stored bodies after `applyFolded`.
+    pub(super) fn restore_hlc(&mut self) {
+        self.hlc = Hlc::default();
+        for body in self.bodies() {
+            if body.hlc.wall_ms > self.hlc.wall_ms
+                || (body.hlc.wall_ms == self.hlc.wall_ms && body.hlc.counter > self.hlc.counter)
+            {
+                self.hlc = body.hlc;
+            }
+        }
     }
 
     pub(super) fn ensure_user(&mut self, user: UserId) -> &mut User {

@@ -277,8 +277,10 @@ impl Engine {
         };
         let conversation_id = body.conversation_id;
         let engine_payload = body.payload.clone();
+        let peer_hlc = body.hlc;
         self.apply_handshake_payload(&mut state, conversation_id, &engine_payload)?;
         state.insert_body(tx_id, body)?;
+        state.observe_hlc(peer_hlc);
         self.apply_engine_payload(&mut state, &engine_payload);
         self.apply_group_payload(&mut state, conversation_id, &engine_payload)?;
         self.absorb_peer_wraps(&mut state, conversation_id);
@@ -567,6 +569,7 @@ impl Engine {
                 .insert_body(tx_id, body)
                 .map_err(|_| EngineError::MalformedPersist)?;
         }
+        state.restore_hlc();
         Ok(state)
     }
 }
