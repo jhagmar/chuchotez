@@ -14,6 +14,9 @@ impl CanonicalJson for Rfc8785 {
     }
 
     fn decode(&self, bytes: &[u8]) -> Result<Json, CanonicalJsonError> {
+        if bytes.len() > 1_048_576 {
+            return Err(CanonicalJsonError::Invalid);
+        }
         let text = core::str::from_utf8(bytes).map_err(|_| CanonicalJsonError::Invalid)?;
         let mut p = Parser {
             rest: text,
@@ -418,6 +421,13 @@ mod tests {
             ("a".into(), Json::Number(1)),
         ]);
         assert_eq!(port.encode(&value), br#"{"a":1,"b":2}"#);
+    }
+
+    #[test]
+    fn decode_refuses_an_oversize_input() {
+        let port = Rfc8785;
+        let huge = vec![b'0'; 1_048_577];
+        assert_eq!(port.decode(&huge).unwrap_err(), CanonicalJsonError::Invalid);
     }
 
     #[test]

@@ -199,7 +199,7 @@ impl Engine {
         let salt: [u8; 16] = salt_v.try_into().map_err(|_| EngineError::UnlockFailed)?;
         match secret {
             UnlockSecret::Passphrase(pass) => {
-                if !super::super::unicode::is_nfc(pass) {
+                if pass.len() < 8 || pass.len() > 1024 || !super::super::unicode::is_nfc(pass) {
                     return Err(EngineError::UnlockFailed);
                 }
                 let kek = self

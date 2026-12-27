@@ -135,3 +135,19 @@ fn notice_parse_refuses_empty_or_duplicate_persistents() {
         .is_err()
     );
 }
+
+#[test]
+fn receive_ticket_refuses_an_oversize_host_string() {
+    let (engine, rng, state) = unlock_tick();
+    let (created, uid) = engine.create_user(state, &rng).expect("user");
+    let (created, iid) = engine
+        .create_identity(created.state, &rng, uid, Policy::Classic)
+        .expect("id");
+    let huge = "A".repeat(9000);
+    assert_eq!(
+        engine
+            .receive_ticket(created.state, &rng, uid, iid, &huge)
+            .unwrap_err(),
+        EngineError::MalformedTicket
+    );
+}

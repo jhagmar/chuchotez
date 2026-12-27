@@ -83,6 +83,27 @@ fn wrap_dek_refuses_a_non_nfc_passphrase() {
 }
 
 #[test]
+fn unlock_refuses_a_short_passphrase() {
+    let mut engine = test_engine();
+    let rng = CounterRng::new();
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("wrap");
+    engine.lock();
+    assert_eq!(
+        engine
+            .unlock(&wrapped.header, &UnlockSecret::Passphrase("short".into()))
+            .unwrap_err(),
+        EngineError::UnlockFailed
+    );
+}
+
+#[test]
 fn unlock_refuses_a_vault_header_with_an_extra_member() {
     let mut engine = test_engine();
     let rng = CounterRng::new();

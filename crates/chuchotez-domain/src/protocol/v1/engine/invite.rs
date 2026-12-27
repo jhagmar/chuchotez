@@ -315,6 +315,9 @@ impl Engine {
         &self,
         ticket_host_string: &str,
     ) -> Result<Ticket, EngineError> {
+        if ticket_host_string.len() > TICKET_MAX_UNCOMPRESSED.saturating_mul(2) {
+            return Err(EngineError::MalformedTicket);
+        }
         let packed = self
             .suite
             .b64u()
