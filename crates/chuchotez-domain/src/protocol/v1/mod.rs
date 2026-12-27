@@ -37,9 +37,10 @@ pub use defaults::{
 pub use engine::{
     BlobGet, BlobPut, BlockedIdentity, BlockedMissing, ChatItem, Conversation, ConversationListRow,
     ConversationRef, DmEstablished, DurableLocator, DurableWrite, Engine, EngineState,
-    EphemeralLocator, EphemeralWrite, FailedReason, FoldOk, GroupEnd, GroupQuery, Handshake,
-    HandshakeInvitee, HandshakeInviter, HistoryItem, MediaDraft, MutateOk, PingTarget, Poll,
-    PresenceView, TypingView, WrapDekOk,
+    EphemeralLocator, EphemeralWrite, FailedReason, FoldOk, GroupEnd, GroupEstablishedView,
+    GroupMemberView, GroupOfferView, GroupPendingView, GroupQuery, Handshake, HandshakeInvitee,
+    HandshakeInviter, HistoryItem, MediaDraft, MutateOk, PingPost, PingTarget, Poll, PresenceView,
+    QueryLocalPrefs, QueryPeerPrefs, SyncEstablishedView, SyncMemberView, TypingView, WrapDekOk,
 };
 pub use error::EngineError;
 pub use hash::{HashBytes, Sha256};
@@ -57,11 +58,13 @@ pub use kem::{
 };
 pub use payload::{
     AEAD_TAG_LEN, ConversationSort, DurableBody, GroupMember, Hlc, PACKET_LEN,
-    PACKET_MAX_UNCOMPRESSED, PACKET_PAD_LEN, PacketHealHalfXor, PacketHealHave, PacketHealWant,
-    PacketPlain, PacketPresence, PacketPresenceActive, PacketTxFragLast, PacketTxFragMore,
-    PacketTyping, PacketTypingActive, PacketXorAck, Ticket, TxEdit, TxGroupInvite, TxGroupRoster,
-    TxGroupWrap, TxInviteeIntro, TxInviterIntro, TxMedia, TxNotice, TxPayload, TxReaction, TxText,
-    UnlockSecret, VAULT_M, VAULT_P, VAULT_T, VaultHeader,
+    PACKET_MAX_UNCOMPRESSED, PACKET_NONCE_LEN, PACKET_PAD_LEN, PERSIST_MAX_UNCOMPRESSED,
+    PacketHealHalfXor, PacketHealHave, PacketHealWant, PacketPlain, PacketPresence,
+    PacketPresenceActive, PacketTxFragLast, PacketTxFragMore, PacketTyping, PacketTypingActive,
+    PacketXorAck, SyncInviteeIntro, SyncInviterIntro, TICKET_MAX_UNCOMPRESSED, TIME_BIN_SECONDS,
+    Ticket, TxEdit, TxGroupInvite, TxGroupRoster, TxGroupWrap, TxInviteeIntro, TxInviterIntro,
+    TxMedia, TxNotice, TxPayload, TxReaction, TxText, UnlockSecret, VAULT_M,
+    VAULT_MAX_UNCOMPRESSED, VAULT_P, VAULT_T, VaultHeader,
 };
 pub use sign::{
     CLASSIC_SIGN_PK_LEN, CLASSIC_SIGN_SIG_LEN, CLASSIC_SIGN_SK_LEN, HYBRID_SIGN_PK_LEN,

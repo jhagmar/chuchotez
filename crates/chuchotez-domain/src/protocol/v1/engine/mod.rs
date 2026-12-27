@@ -26,10 +26,10 @@ mod tests;
 pub use query::{
     BlobGet, BlobPut, BlockedIdentity, BlockedMissing, ChatItem, Conversation, ConversationListRow,
     ConversationRef, DmEstablished, DurableLocator, DurableWrite, EphemeralLocator, EphemeralWrite,
-    FailedReason, FoldOk, GroupEnd, GroupEstablishedView, GroupOfferView, GroupQuery, Handshake,
-    HandshakeInvitee, HandshakeInviter, HistoryItem, MediaDraft, MutateOk, PingPost, PingTarget,
-    Poll, PresenceView, QueryLocalPrefs, QueryPeerPrefs, SyncEstablishedView, SyncMemberView,
-    TypingView, WrapDekOk,
+    FailedReason, FoldOk, GroupEnd, GroupEstablishedView, GroupMemberView, GroupOfferView,
+    GroupPendingView, GroupQuery, Handshake, HandshakeInvitee, HandshakeInviter, HistoryItem,
+    MediaDraft, MutateOk, PingPost, PingTarget, Poll, PresenceView, QueryLocalPrefs,
+    QueryPeerPrefs, SyncEstablishedView, SyncMemberView, TypingView, WrapDekOk,
 };
 pub use state::EngineState;
 

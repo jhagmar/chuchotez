@@ -49,7 +49,6 @@ impl Engine {
         })
     }
 
-    /// Ingest a complete durable `list` snapshot. Completes that TimeBin in
     /// Confirm a handshake fingerprint. Spawns the child conversation.
     pub fn confirm_established(
         &self,

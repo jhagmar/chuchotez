@@ -222,7 +222,6 @@ impl Engine {
         Ok(ok)
     }
 
-    /// Create a DM invite. Posts sealed `PacketTxFragLast` (and `More`) of the
     /// Set this device name.
     pub fn set_device_name(
         &self,

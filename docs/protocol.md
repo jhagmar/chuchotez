@@ -1940,13 +1940,20 @@ declare class Engine {
   ingestPacket(
     state: EngineState,
     rng: Rng,
-    channel: DurableChannel | EphemeralChannel,
+    channel: DurableChannel,
+    tag: Tag,
+    body: Uint8Array,
+  ): Result<MutateOk>
+  ingestEphemeralPacket(
+    state: EngineState,
+    rng: Rng,
+    channel: EphemeralChannel,
     tag: Tag,
     body: Uint8Array,
   ): Result<MutateOk>
   writeAck(
     state: EngineState,
-    channel: DurableChannel | EphemeralChannel,
+    channel: DurableChannel,
     tag: Tag,
     body: Uint8Array,
   ): Result<MutateOk>
@@ -2040,6 +2047,18 @@ declare class Engine {
     signingPk: SigningPublicKey,
   ): Result<MutateOk>
   leaveGroup(state: EngineState, rng: Rng, ids: ConversationRef): Result<MutateOk>
+  setConversationName(
+    state: EngineState,
+    rng: Rng,
+    ids: ConversationRef,
+    name: string,
+  ): Result<MutateOk>
+  setConversationPhoto(
+    state: EngineState,
+    rng: Rng,
+    ids: ConversationRef,
+    photo: Uint8Array | null,
+  ): Result<MutateOk>
   setGroupName(
     state: EngineState,
     rng: Rng,

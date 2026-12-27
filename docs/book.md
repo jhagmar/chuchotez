@@ -80,7 +80,7 @@ that id. `tick` is the clock; a first successful `tick` is required before
 `poll` and mints. `tick` with `now` less than the last ticked now is
 `ClockWentBackwards`. Equal now is ok.
 
-`wrap_dek` takes `EngineState`, `Policy`, and an unlock secret. It returns a
+`wrap_dek` takes `EngineState`, `Rng`, `Policy`, and an unlock secret. It returns a
 packed `VaultHeader` wrapping the held DEK (minted from `Rng` when absent)
 under a passphrase (UTF-8 length 8..=1024) or a 32-byte PRF secret, and the
 state with this device's keys minted for that `Policy`. `unlock` holds that
@@ -121,12 +121,14 @@ party is the other device.
 
 `sendText`, `editMessage`, `removeMessage`, `sendReaction`, `sendRead`,
 `sendDelivered`, `setConversationPrefs`, and conversation `TxName` /
-`TxPhoto` require an established DM (`WrongPhase` on a handshake).
-`sendTyping` and `sendPresence` are also legal on established Sync. Body
+`TxPhoto` require an established DM or a live group (`WrongPhase` on a
+handshake). `set_conversation_name` and `set_conversation_photo` mint
+`TxName` and `TxPhoto` on an established DM. `sendTyping` and
+`sendPresence` are also legal on established Sync. Body
 and caption are NFC, with UTF-8 length 1..=16384 and at most 4096
 characters. `expire_at` is ticked now plus the conversation’s
 `disappear_after`, or nil when that duration is nil. Query `messages` on
-the established DM is the newest 1000 chat transactions after
+an established DM or live group is the newest 1000 chat transactions after
 `(hlc, tx_id)` sort. Handshake, ratchet, name, photo, prefs, group, and
 engine payloads are omitted, as are txs with `expire_at` ≤ ticked now.
 Typing clears 6 ticked seconds after the signal. Reload has empty typing
@@ -134,7 +136,7 @@ and presence. A folded snapshot restores the chat sender of each stored
 tx. A durable DM send pings the peer `Wake` when that
 subscription is set.
 
-`sendMedia` takes 1..=4 attachments on an established DM. Each attachment
+`sendMedia` takes 1..=4 attachments on an established DM or live group. Each attachment
 carries the blob kind and address from the caller. `media_key` is
 `expand(conversation_secret, "chuchotez/1/media" || hash)`. `poll.blob_put`
 carries `nonce || seal(media_key, media_bytes)` until `write_blob_ack`.
@@ -176,8 +178,8 @@ including Sync on this device. `Engine::ping_posts` keeps `https:` rows and
 gives each an empty body for RFC 8291. `nfc` normalizes display names,
 addresses, ticket text, passphrases, and chat text before the engine gates.
 A host cycle is `tick`, then `poll`, then mapper post, list, listen, and blob
-transfer, then `ingest_packet` / `ingest_list`, `write_ack`, and
-`write_blob_ack`.
+transfer, then `ingest_packet` / `ingest_ephemeral_packet` /
+`ingest_list`, `write_ack`, and `write_blob_ack`.
 
 Group chat, the member list, and each wrap of the group secret are sealed
 512-byte bodies on the group's durable channels. They appear in `poll`. A
@@ -223,7 +225,7 @@ duplicate intro store `FailedReason` overlays. `tick` past `expires`
 pre-confirm stores `InviteExpired`. `confirmation_digest` is
 `text(fingerprint)`. `confirmEstablished` inserts a child DM or Sync
 conversation. Invite-tag list continues until that intro is watermarked.
-Live-path sends and group mint wait on later slices.
+Live-path sends and group mint are shipped.
 
 `std_suite` ships HMAC-SHA-256 over `libcrux-hmac` (`LibcruxHmac`), raw
 Deflate over `flate2` (`miniz_oxide`, `Compression::best()`), unpadded
