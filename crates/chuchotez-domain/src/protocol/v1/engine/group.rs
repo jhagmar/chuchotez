@@ -634,7 +634,7 @@ impl Engine {
                     .map(|m| GroupMemberView {
                         signing_pk: m.signing_pk.clone(),
                         encryption_pk: m.encryption_pk.clone(),
-                        name: live.name.clone(),
+                        name: self.member_name(state, cid, &m.signing_pk, &live.name),
                         photo: live.photo.clone(),
                         typing: None,
                         presence: None,
@@ -1062,6 +1062,38 @@ impl Engine {
 
     fn owner_ids(&self, state: &EngineState, cid: ConversationId) -> Option<(UserId, IdentityId)> {
         state.owner(cid)
+    }
+
+    fn member_name(
+        &self,
+        state: &EngineState,
+        cid: ConversationId,
+        signing_pk: &crate::protocol::v1::SigningPublicKey,
+        fallback: &DisplayName,
+    ) -> DisplayName {
+        if let Some((user, identity)) = state.owner(cid)
+            && let Ok((_, _, local, _, _)) = self.identity_secret(state, &user, &identity)
+            && local == signing_pk.as_bytes()
+            && let Some(name) = state.display_name(identity)
+        {
+            return name.clone();
+        }
+        if let Some((user, identity)) = state.owner(cid)
+            && let Some(dm) = self.dm_with_peer(state, user, identity, signing_pk.as_bytes())
+            && let Some(parent) = state.established_parent(dm)
+        {
+            if let Some(intro) = invitee_intro_for(state, parent)
+                && intro.signing_pk == *signing_pk
+            {
+                return intro.name.clone();
+            }
+            if let Some(intro) = inviter_intro_for(state, parent)
+                && intro.signing_pk == *signing_pk
+            {
+                return intro.name.clone();
+            }
+        }
+        fallback.clone()
     }
 }
 
