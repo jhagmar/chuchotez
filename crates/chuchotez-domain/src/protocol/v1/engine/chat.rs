@@ -259,24 +259,73 @@ fn peer_card(engine: &Engine, state: &EngineState, cid: ConversationId) -> PeerC
             .as_ref()
             .is_none_or(|signing| signing.as_slice() != intro.signing_pk.as_bytes())
     {
-        return PeerCard {
+        let card = PeerCard {
             name: intro.name.clone(),
             profile_pic: intro.profile_pic.clone(),
             encryption_pk: intro.encryption_pk.clone(),
             signing_pk: intro.signing_pk.clone(),
             prefs: intro.prefs.clone(),
         };
+        return apply_peer_profile(state, cid, card);
     }
     if let Some(intro) = super::helpers::invitee_intro_for(state, parent) {
-        return PeerCard {
+        let card = PeerCard {
             name: intro.name.clone(),
             profile_pic: intro.profile_pic.clone(),
             encryption_pk: intro.encryption_pk.clone(),
             signing_pk: intro.signing_pk.clone(),
             prefs: intro.prefs.clone(),
         };
+        return apply_peer_profile(state, cid, card);
     }
     fallback()
+}
+
+fn apply_peer_profile(state: &EngineState, cid: ConversationId, mut card: PeerCard) -> PeerCard {
+    let senders = state
+        .established(cid)
+        .map(|chains| chains.chat_senders.clone())
+        .unwrap_or_default();
+    let mut best_name: Option<(u64, u64, [u8; 32], super::super::DisplayName)> = None;
+    let mut best_photo: Option<(u64, u64, [u8; 32], Option<super::super::ProfilePic>)> = None;
+    for (id, tx) in state.body_pairs() {
+        if tx.conversation_id != cid {
+            continue;
+        }
+        let Some(sender) = senders.get(&id) else {
+            continue;
+        };
+        if sender.as_bytes() != card.signing_pk.as_bytes() {
+            continue;
+        }
+        let idb = *id.as_bytes();
+        match &tx.payload {
+            TxPayload::Name { name } => {
+                let replace = best_name.as_ref().is_none_or(|(wall, counter, prev, _)| {
+                    (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
+                });
+                if replace {
+                    best_name = Some((tx.hlc.wall_ms, tx.hlc.counter, idb, name.clone()));
+                }
+            }
+            TxPayload::Photo { profile_pic } => {
+                let replace = best_photo.as_ref().is_none_or(|(wall, counter, prev, _)| {
+                    (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
+                });
+                if replace {
+                    best_photo = Some((tx.hlc.wall_ms, tx.hlc.counter, idb, profile_pic.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some((_, _, _, name)) = best_name {
+        card.name = name;
+    }
+    if let Some((_, _, _, photo)) = best_photo {
+        card.profile_pic = photo;
+    }
+    card
 }
 
 fn latest_wire(state: &EngineState, cid: ConversationId) -> Option<super::super::OnWirePrefs> {

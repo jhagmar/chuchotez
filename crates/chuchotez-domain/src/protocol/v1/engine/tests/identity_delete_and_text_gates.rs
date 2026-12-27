@@ -1,8 +1,8 @@
 //! identity delete and text gates.
 
-use super::support::established_pair;
+use super::support::{established_pair, ingest_durable};
 use crate::protocol::v1::payload::TxPayload;
-use crate::protocol::v1::{ConversationPrefs, Engine, NotificationPrivacy, Wake};
+use crate::protocol::v1::{Conversation, ConversationPrefs, Engine, NotificationPrivacy, Wake};
 
 #[test]
 fn delete_identity_posts_group_leave() {
@@ -108,4 +108,73 @@ fn dm_set_conversation_prefs_pings_the_peer_wake() {
         !ok.pings().is_empty(),
         "a durable DM tx pings the peer Wake when set"
     );
+}
+
+#[test]
+fn dm_tx_name_updates_the_peer_query_name() {
+    let mut pair = established_pair();
+    let named = pair
+        .engine
+        .set_conversation_name(pair.bob.clone(), &pair.rng, pair.bob_ids, "Bobby")
+        .expect("name");
+    pair.bob = named.state;
+    let writes = pair.engine.poll(&pair.bob).expect("p").write_durable;
+    pair.ada = ingest_durable(&mut pair.engine, &pair.rng, pair.ada, &writes);
+    match pair
+        .engine
+        .get_conversation(&pair.ada, pair.uid, pair.iid, pair.ada_ids.conversation_id)
+        .expect("dm")
+    {
+        Conversation::DirectMessage(dm) => {
+            assert_eq!(dm.name.as_str(), "Bobby");
+        }
+        other => panic!("dm, got {other:?}"),
+    }
+}
+
+#[test]
+fn dm_tx_photo_updates_the_peer_query_photo() {
+    let mut pair = established_pair();
+    let mut webp = vec![0u8; 16];
+    webp[0..4].copy_from_slice(b"RIFF");
+    webp[8..12].copy_from_slice(b"WEBP");
+    let pictured = pair
+        .engine
+        .set_conversation_photo(pair.bob.clone(), &pair.rng, pair.bob_ids, Some(&webp))
+        .expect("photo");
+    pair.bob = pictured.state;
+    let writes = pair.engine.poll(&pair.bob).expect("p").write_durable;
+    pair.ada = ingest_durable(&mut pair.engine, &pair.rng, pair.ada, &writes);
+    match pair
+        .engine
+        .get_conversation(&pair.ada, pair.uid, pair.iid, pair.ada_ids.conversation_id)
+        .expect("dm")
+    {
+        Conversation::DirectMessage(dm) => {
+            assert!(dm.profile_pic.is_some());
+        }
+        other => panic!("dm, got {other:?}"),
+    }
+    pair.engine
+        .set_conversation_photo(pair.ada, &pair.rng, pair.ada_ids, None)
+        .expect("clear");
+}
+
+#[test]
+fn set_conversation_name_on_a_group_is_wrong_phase() {
+    let (pair, gid) = super::support::group_live_pair();
+    let err = pair
+        .engine
+        .set_conversation_name(
+            pair.ada,
+            &pair.rng,
+            crate::protocol::v1::ConversationRef {
+                user_id: pair.uid,
+                identity_id: pair.iid,
+                conversation_id: gid,
+            },
+            "Nope",
+        )
+        .unwrap_err();
+    assert_eq!(err, crate::protocol::v1::EngineError::WrongPhase);
 }

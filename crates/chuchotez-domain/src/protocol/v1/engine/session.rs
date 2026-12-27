@@ -166,6 +166,50 @@ impl Engine {
         self.rephoto_group(state, _rng, ids, profile_pic)
     }
 
+    /// Publish this identity's display name on an established DM.
+    pub fn set_conversation_name(
+        &self,
+        state: EngineState,
+        rng: &dyn Rng,
+        ids: ConversationRef,
+        name: &str,
+    ) -> Result<MutateOk, EngineError> {
+        let name = DisplayName::try_from(name).map_err(|_| EngineError::MalformedDisplayName)?;
+        self.gate_chat(&state, &ids)?;
+        if super::group::group_live(&state, ids.conversation_id).is_some() {
+            return Err(EngineError::WrongPhase);
+        }
+        let payload = TxPayload::Name { name };
+        let secret = self.conv_secret(&state, &ids.conversation_id)?;
+        let ok = self.mint_on(state, rng, &ids, payload.clone())?;
+        self.finish_chat(ok, ids.conversation_id, &secret, &payload)
+    }
+
+    /// Publish this identity's profile picture on an established DM.
+    pub fn set_conversation_photo(
+        &self,
+        state: EngineState,
+        rng: &dyn Rng,
+        ids: ConversationRef,
+        photo: Option<&[u8]>,
+    ) -> Result<MutateOk, EngineError> {
+        let profile_pic = match photo {
+            None => None,
+            Some(bytes) => Some(
+                super::super::ProfilePic::try_from(bytes)
+                    .map_err(|_| EngineError::MalformedPayload)?,
+            ),
+        };
+        self.gate_chat(&state, &ids)?;
+        if super::group::group_live(&state, ids.conversation_id).is_some() {
+            return Err(EngineError::WrongPhase);
+        }
+        let payload = TxPayload::Photo { profile_pic };
+        let secret = self.conv_secret(&state, &ids.conversation_id)?;
+        let ok = self.mint_on(state, rng, &ids, payload.clone())?;
+        self.finish_chat(ok, ids.conversation_id, &secret, &payload)
+    }
+
     /// Send a text message.
     pub fn send_text(
         &self,
