@@ -80,6 +80,44 @@ fn ticket_roundtrip() {
     shove_extra(&mut bad);
     shove_extra(&mut Json::Null);
     assert!(ticket_from_json(&Hex, &bad).is_err());
+    let empty = Json::Object(vec![
+        ("type".into(), Json::String("v1-handshake-ticket".into())),
+        ("secret".into(), Json::String("00".repeat(32))),
+        ("persistents".into(), Json::Array(Vec::new())),
+        ("expires".into(), Json::Number(1)),
+    ]);
+    assert!(ticket_from_json(&Hex, &empty).is_err());
+    let many_ch = DurableChannel::new(
+        Kind::try_from("nostr").expect("k"),
+        Address::try_from("wss://relay.example").expect("a"),
+    );
+    let many = Json::Object(vec![
+        ("type".into(), Json::String("v1-handshake-ticket".into())),
+        ("secret".into(), Json::String("00".repeat(32))),
+        (
+            "persistents".into(),
+            Json::Array(
+                (0..5)
+                    .map(|i| {
+                        let ch = DurableChannel::new(
+                            Kind::try_from("nostr").expect("k"),
+                            Address::try_from(format!("wss://relay{i}.example").as_str())
+                                .expect("a"),
+                        );
+                        durable_json(&ch)
+                    })
+                    .collect(),
+            ),
+        ),
+        ("expires".into(), Json::Number(1)),
+    ]);
+    let _ = many_ch;
+    assert!(ticket_from_json(&Hex, &many).is_err());
+    let eph = Json::Object(vec![
+        ("kind".into(), Json::String("webrtc".into())),
+        ("address".into(), Json::String("https://eph.example".into())),
+    ]);
+    assert!(parse_ephemeral_list(&Json::Array(vec![eph; 5])).is_err());
     assert!(
         extra_ok(
             &[

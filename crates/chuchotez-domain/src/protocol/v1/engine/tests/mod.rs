@@ -5,6 +5,7 @@ mod actor_sort_and_watermark_edges;
 mod advertise_kem_failures_and_fold_ratchet;
 mod advertise_wrap_ack_and_mix;
 mod coverage_edges;
+mod coverage_remaining_branches;
 mod fold_restores_chat_and_groups;
 mod fold_snapshot_chain_frag_and_failed_parse_errors;
 mod fold_snapshot_header_and_tx_parse_errors;

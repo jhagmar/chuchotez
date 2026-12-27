@@ -2554,7 +2554,7 @@ pub(crate) fn is_nfc(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_combining, is_nfc};
+    use super::{hangul_compose, is_combining, is_nfc};
 
     #[test]
     fn combining_marks() {
@@ -2575,5 +2575,12 @@ mod tests {
         assert!(is_nfc("\u{05D0}\u{05BF}"));
         assert!(is_nfc("가"));
         assert!(!is_nfc("\u{1100}\u{1161}"));
+        assert!(!is_nfc("\u{AC00}\u{11A8}"));
+        assert!(is_nfc("각"));
+        assert!(!is_nfc("\u{1100}\u{1161}\u{11A8}"));
+        assert!(!is_nfc("a\u{0316}\u{0301}"));
+        assert_eq!(hangul_compose('\u{1100}', '\u{1161}'), Some('가'));
+        assert_eq!(hangul_compose('가', '\u{11A8}'), Some('각'));
+        assert!(!is_nfc("q\u{0301}\u{0316}"));
     }
 }

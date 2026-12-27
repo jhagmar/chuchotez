@@ -1207,7 +1207,7 @@ fn bstr(b64u: &dyn Base64Url, bytes: &[u8]) -> Json {
 
 #[cfg(test)]
 mod tests {
-    use super::{Json, parse_chains};
+    use super::{Json, parse_chains, parse_notification_privacy, with_notification_privacy};
 
     #[test]
     fn bad_actor_role_is_rejected() {
@@ -1230,5 +1230,28 @@ mod tests {
         let (_, _, senders) =
             parse_chains(b64, &[("chat_senders".into(), Json::Array(vec![sender]))]).expect("role");
         assert_eq!(senders.len(), 1);
+    }
+
+    #[test]
+    fn notification_privacy_parse_and_write() {
+        use super::super::super::NotificationPrivacy;
+        let none = with_notification_privacy(Vec::new(), None);
+        assert!(none.is_empty());
+        let some = with_notification_privacy(Vec::new(), Some(NotificationPrivacy::Name));
+        assert_eq!(
+            parse_notification_privacy(&some).expect("name"),
+            Some(NotificationPrivacy::Name)
+        );
+        assert!(
+            parse_notification_privacy(&[("notification_privacy".into(), Json::Bool(true))])
+                .is_err()
+        );
+        assert!(
+            parse_notification_privacy(&[(
+                "notification_privacy".into(),
+                Json::String("nope".into())
+            )])
+            .is_err()
+        );
     }
 }
