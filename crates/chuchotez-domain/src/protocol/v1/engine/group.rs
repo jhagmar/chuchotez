@@ -490,29 +490,7 @@ impl Engine {
         }
         if wrap.kem_ct.len() == super::super::kem::kem_ct_len(policy) {
             let _ = self.suite.kem().unwrap(policy, &enc_sk, &wrap.kem_ct);
-            return Ok(());
         }
-        let Ok(secret) = open_group_secret(self, policy, &enc_sk, &wrap.kem_ct) else {
-            return Ok(());
-        };
-        let Some(live) = live_mut(state, cid) else {
-            return Ok(());
-        };
-        if live.secret.as_bytes() == &secret {
-            return Ok(());
-        }
-        live.secret = Secret::from_bytes(secret);
-        live.chains.send.clear();
-        live.chains.recv.clear();
-        let chain = super::super::chain::join(
-            self.suite.hmac(),
-            &live.secret,
-            super::super::payload::ConversationSort::Group,
-            &sign_pk,
-        )?;
-        live.chains
-            .send
-            .insert(crate::protocol::v1::Actor::signing(sign_pk), chain);
         Ok(())
     }
 

@@ -138,9 +138,6 @@ pub(crate) fn ticket_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tic
     let secret_bytes = get_bstr(b64u, m, "secret")?;
     let secret = Secret::from_bytes(secret_bytes.try_into().map_err(|_| ())?);
     let persistents = parse_durable_list(get(m, "persistents")?)?;
-    if persistents.is_empty() || persistents.len() > 4 {
-        return Err(());
-    }
     Ok(Ticket {
         secret,
         persistents,
