@@ -336,3 +336,34 @@ fn rewrap_after_unlock_keeps_the_other_vault_secret() {
         .unlock(&rewrapped.header, &UnlockSecret::Prf([8; 32]))
         .expect("PRF wrap remains after a passphrase rewrap that follows unlock");
 }
+
+#[test]
+fn fold_nonce_does_not_repeat_after_engine_reload() {
+    let mut engine = test_engine();
+    let rng = CounterRng::new();
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("wrap");
+    let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
+    let (created, _) = engine.create_user(ticked.state, &rng).expect("user");
+    let first = engine.fold(created.state).expect("fold-a");
+    let mut reloaded = test_engine();
+    reloaded
+        .unlock(
+            &wrapped.header,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("unlock");
+    let restored = reloaded.apply_folded(&first.snapshot).expect("apply");
+    let second = reloaded.fold(restored).expect("fold-b");
+    assert_ne!(
+        &first.snapshot[32..44],
+        &second.snapshot[32..44],
+        "a reloaded Engine does not reuse an FD01 nonce under the same fold_key"
+    );
+}

@@ -127,9 +127,15 @@ impl Engine {
         }
         let users = super::fold_tree::users_json(self.suite.b64u(), &state);
         let device = super::fold_tree::device_json(self.suite.b64u(), &state.device);
+        let fold_seq = self
+            .fold_seq
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .max(state.fold_seq);
+        let next_fold_seq = fold_seq.saturating_add(1);
         let json = Json::Object(vec![
             ("type".into(), Json::String("v1-engine-snapshot".into())),
             ("next_seq".into(), Json::Number(seq.as_u64())),
+            ("fold_seq".into(), Json::Number(next_fold_seq)),
             (
                 "ticked".into(),
                 state
@@ -149,9 +155,9 @@ impl Engine {
             .then_some(())
             .ok_or(EngineError::BodyTooLarge)?;
         let packed = self.suite.compress().compress(&canonical);
-        let fold_seq = self
-            .fold_seq
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.fold_seq
+            .store(next_fold_seq, std::sync::atomic::Ordering::Relaxed);
+        state.fold_seq = next_fold_seq;
         let mut nonce_bytes = [0u8; AEAD_NONCE_LEN];
         nonce_bytes[..4].copy_from_slice(&FOLD_TAG);
         nonce_bytes[4..].copy_from_slice(&fold_seq.to_be_bytes());
@@ -330,6 +336,7 @@ impl Engine {
         const SNAPSHOT_KEYS: &[&str] = &[
             "type",
             "next_seq",
+            "fold_seq",
             "ticked",
             "txs",
             "users",
@@ -355,6 +362,17 @@ impl Engine {
         };
         let mut state = EngineState::new();
         state.next_seq = PersistSeq::from_u64(*next_seq);
+        state.fold_seq = match get("fold_seq") {
+            None => 0,
+            Some(Json::Number(n)) => *n,
+            _ => return Err(EngineError::MalformedPersist),
+        };
+        self.fold_seq.store(
+            self.fold_seq
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .max(state.fold_seq),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         state.ticked = ticked;
         let mut pending_txs = Vec::new();
         if let Some(Json::Array(txs)) = get("txs") {

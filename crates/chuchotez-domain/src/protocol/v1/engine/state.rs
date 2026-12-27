@@ -203,6 +203,9 @@ pub struct EngineState {
     tx_place: BTreeMap<Tag, TxPlace>,
     /// Next persist-record sequence number.
     pub(super) next_seq: PersistSeq,
+    /// Next fold nonce counter. Survives `applyFolded` so a reloaded Engine
+    /// does not reuse an `FD01` nonce.
+    pub(super) fold_seq: u64,
     /// Last `tick` Unix seconds.
     pub(super) ticked: Option<UnixSeconds>,
     /// Outstanding durable 512-byte writes.
