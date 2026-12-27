@@ -298,3 +298,41 @@ fn rewrap_mints_a_fresh_salt() {
         "changing the passphrase writes a new header whose salt is fresh"
     );
 }
+
+#[test]
+fn rewrap_after_unlock_keeps_the_other_vault_secret() {
+    let mut engine = test_engine();
+    let rng = CounterRng::new();
+    let pass = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("pass");
+    let prf = engine
+        .wrap_dek(
+            pass.state,
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Prf([8; 32]),
+        )
+        .expect("prf");
+    engine.lock();
+    engine
+        .unlock(&prf.header, &UnlockSecret::Passphrase("passpass".into()))
+        .expect("unlock");
+    let rewrapped = engine
+        .wrap_dek(
+            prf.state,
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("newpass1".into()),
+        )
+        .expect("rewrap");
+    engine.lock();
+    engine
+        .unlock(&rewrapped.header, &UnlockSecret::Prf([8; 32]))
+        .expect("PRF wrap remains after a passphrase rewrap that follows unlock");
+}

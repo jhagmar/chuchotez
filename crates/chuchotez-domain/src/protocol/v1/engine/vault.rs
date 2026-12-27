@@ -294,7 +294,60 @@ impl Engine {
                 self.dek = Some(AeadKey::from_bytes(dek_arr));
             }
         }
+        self.header = Some(self.vault_header_from_members(&members, salt)?);
         Ok(())
+    }
+
+    fn vault_header_from_members(
+        &self,
+        members: &[(String, Json)],
+        salt: [u8; 16],
+    ) -> Result<VaultHeader, EngineError> {
+        let get = |k: &str| members.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+        let u32_or = |k: &str, fallback: u32| match get(k) {
+            Some(Json::Number(n)) => u32::try_from(*n).unwrap_or(fallback),
+            _ => fallback,
+        };
+        Ok(VaultHeader {
+            salt,
+            m: u32_or("m", VAULT_M),
+            t: u32_or("t", VAULT_T),
+            p: u32_or("p", VAULT_P),
+            passphrase_nonce: self.opt_nonce12(get("passphrase_nonce"))?,
+            passphrase_wrapped_dek: self.opt_bytes(get("passphrase_wrapped_dek"))?,
+            prf_nonce: self.opt_nonce12(get("prf_nonce"))?,
+            prf_wrapped_dek: self.opt_bytes(get("prf_wrapped_dek"))?,
+        })
+    }
+
+    fn opt_nonce12(&self, value: Option<&Json>) -> Result<Option<[u8; 12]>, EngineError> {
+        match value {
+            None | Some(Json::Null) => Ok(None),
+            Some(Json::String(s)) => {
+                let bytes = self
+                    .suite
+                    .b64u()
+                    .decode(s)
+                    .map_err(|_| EngineError::UnlockFailed)?;
+                Ok(Some(
+                    bytes.try_into().map_err(|_| EngineError::UnlockFailed)?,
+                ))
+            }
+            _ => Err(EngineError::UnlockFailed),
+        }
+    }
+
+    fn opt_bytes(&self, value: Option<&Json>) -> Result<Option<Vec<u8>>, EngineError> {
+        match value {
+            None | Some(Json::Null) => Ok(None),
+            Some(Json::String(s)) => self
+                .suite
+                .b64u()
+                .decode(s)
+                .map(Some)
+                .map_err(|_| EngineError::UnlockFailed),
+            _ => Err(EngineError::UnlockFailed),
+        }
     }
 
     /// Drop the held DEK and zero its bytes.
