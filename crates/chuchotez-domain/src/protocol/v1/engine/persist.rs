@@ -219,6 +219,11 @@ impl Engine {
             .map_err(|_| EngineError::MalformedPersist)?;
         let body = durable_body_from_json(self.suite.b64u(), &json)
             .map_err(|_| EngineError::MalformedPersist)?;
+        let seq = PersistSeq::from_u64(u64::from_be_bytes(
+            nonce_bytes[4..]
+                .try_into()
+                .map_err(|_| EngineError::MalformedPersist)?,
+        ));
         let secret = match &body.payload {
             TxPayload::EngineInit
             | TxPayload::EngineSetDefaults { .. }
@@ -234,13 +239,26 @@ impl Engine {
             _ => match self.conv_secret(&state, &body.conversation_id) {
                 Ok(secret) => secret,
                 Err(EngineError::UnknownIds) => {
+                    let expected = state.persist_log.get(&seq).copied();
                     let mut found = None;
                     for (cid, ticket, _) in handshake_rows(&state) {
-                        if cid != body.conversation_id && !state.is_inviter(cid) {
-                            rekey_conversation(&mut state, cid, body.conversation_id);
-                            found = Some(ticket.secret);
-                            break;
+                        if cid == body.conversation_id || state.is_inviter(cid) {
+                            continue;
                         }
+                        if let TxPayload::Notice(notice) = &body.payload
+                            && (ticket.persistents != notice.persistents
+                                || ticket.expires != notice.expires)
+                        {
+                            continue;
+                        }
+                        if let Some(tx_id) = expected
+                            && self.tx_id(&ticket.secret, &body.payload) != tx_id
+                        {
+                            continue;
+                        }
+                        rekey_conversation(&mut state, cid, body.conversation_id);
+                        found = Some(ticket.secret);
+                        break;
                     }
                     found.ok_or(EngineError::UnknownIds)?
                 }
@@ -270,11 +288,6 @@ impl Engine {
         if let Some(device_id) = kick {
             self.note_device_kick(&mut state, device_id)?;
         }
-        let seq = PersistSeq::from_u64(u64::from_be_bytes(
-            nonce_bytes[4..]
-                .try_into()
-                .map_err(|_| EngineError::MalformedPersist)?,
-        ));
         if seq.saturating_add(1) > state.next_seq {
             state.next_seq = seq.saturating_add(1);
         }

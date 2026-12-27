@@ -204,3 +204,73 @@ fn receive_ticket_refuses_an_oversize_host_string() {
         EngineError::MalformedTicket
     );
 }
+
+#[test]
+fn apply_rekeys_the_invitee_row_that_holds_the_matching_ticket() {
+    let (mut engine, rng, state) = unlock_tick();
+    let (created, uid) = engine.create_user(state, &rng).expect("user");
+    let (created, iid) = engine
+        .create_identity(created.state, &rng, uid, Policy::Classic)
+        .expect("id");
+    let named = engine
+        .set_display_name(created.state, &rng, uid, iid, "Ada")
+        .expect("name");
+    let invitee_base = named.state.clone();
+    let (inv_a, cid_a) = engine
+        .create_invite(named.state.clone(), &rng, uid, iid, 1_800_000_000, None)
+        .expect("inv-a");
+    let (inv_b, cid_b) = engine
+        .create_invite(named.state, &rng, uid, iid, 1_800_000_000, None)
+        .expect("inv-b");
+    let ticket_a = engine
+        .ticket_host_string(
+            &inv_a.state,
+            &ConversationRef {
+                user_id: uid,
+                identity_id: iid,
+                conversation_id: cid_a,
+            },
+        )
+        .expect("ta");
+    let ticket_b = engine
+        .ticket_host_string(
+            &inv_b.state,
+            &ConversationRef {
+                user_id: uid,
+                identity_id: iid,
+                conversation_id: cid_b,
+            },
+        )
+        .expect("tb");
+    let (recv_a, local_a) = engine
+        .receive_ticket(invitee_base, &rng, uid, iid, &ticket_a)
+        .expect("ra");
+    let (recv_b, _local_b) = engine
+        .receive_ticket(recv_a.state, &rng, uid, iid, &ticket_b)
+        .expect("rb");
+    let notice_b: Vec<_> = engine.poll(&inv_b.state).expect("nb").write_durable;
+    let ingested = engine
+        .ingest_list(
+            recv_b.state.clone(),
+            &rng,
+            notice_b[0].channel.clone(),
+            notice_b[0].tag,
+            &notice_b.iter().map(|w| w.body.clone()).collect::<Vec<_>>(),
+        )
+        .expect("ingest-b");
+    let mut replayed = recv_b.state;
+    replayed.persist_log = ingested.state.persist_log.clone();
+    for rec in &ingested.persist {
+        replayed = engine.apply(replayed, rec).expect("apply");
+    }
+    assert!(
+        engine.get_conversation(&replayed, uid, iid, cid_b).is_ok(),
+        "apply attaches the notice to the invitee row for that ticket"
+    );
+    assert!(
+        engine
+            .get_conversation(&replayed, uid, iid, local_a)
+            .is_ok(),
+        "apply leaves the other pending invitee row in place"
+    );
+}
