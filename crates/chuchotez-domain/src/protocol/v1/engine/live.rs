@@ -503,9 +503,6 @@ impl Engine {
         tag: &Tag,
         now: UnixSeconds,
     ) -> Option<(ConversationId, Secret, ConversationSort)> {
-        if let Some(hit) = self.group_match(state, channel, tag, now) {
-            return Some(hit);
-        }
         for cid in established_cids(state) {
             let parent = state.established_parent(cid)?;
             let notice = notice_for(state, parent)?;
@@ -523,7 +520,7 @@ impl Engine {
                 return Some((cid, state.established_secret(cid)?, sort));
             }
         }
-        None
+        self.group_match(state, channel, tag, now)
     }
 
     /// Whether this tag is one this device is listening for on a live group.
@@ -534,10 +531,6 @@ impl Engine {
         tag: &Tag,
         now: UnixSeconds,
     ) -> Option<(ConversationId, Secret, ConversationSort)> {
-        let LiveChannel::Durable(durable) = channel else {
-            return None;
-        };
-        let label = ConversationSort::Group.persist_label()?;
         let bins = listen_bins(time_bin(now));
         for user in state.users.values() {
             for ident in user.identities.values() {
@@ -548,7 +541,17 @@ impl Engine {
                         ) => live,
                         _ => continue,
                     };
-                    if !live.persistents.iter().any(|item| item == *durable) {
+                    let (label, matches_ch) = match channel {
+                        LiveChannel::Durable(durable) => (
+                            ConversationSort::Group.persist_label()?,
+                            live.persistents.iter().any(|item| item == *durable),
+                        ),
+                        LiveChannel::Eph(eph) => (
+                            ConversationSort::Group.eph_label()?,
+                            live.ephemerals.iter().any(|item| item == *eph),
+                        ),
+                    };
+                    if !matches_ch {
                         continue;
                     }
                     let owner_listed = live
@@ -559,8 +562,12 @@ impl Engine {
                         return Some((*cid, live.secret, ConversationSort::Group));
                     }
                     for member in &live.members {
+                        let key = match channel {
+                            LiveChannel::Durable(_) => member.send_tag_key,
+                            LiveChannel::Eph(_) => member.eph_send_tag_key,
+                        };
                         for bin in bins {
-                            if bin_tag(self.suite.hmac(), member.send_tag_key, label, bin) == *tag {
+                            if bin_tag(self.suite.hmac(), key, label, bin) == *tag {
                                 return Some((*cid, live.secret, ConversationSort::Group));
                             }
                         }

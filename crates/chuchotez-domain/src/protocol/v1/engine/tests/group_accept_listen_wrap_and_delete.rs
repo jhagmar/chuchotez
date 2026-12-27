@@ -517,3 +517,74 @@ fn group_wrap_kem_ct_is_a_kem_ciphertext() {
         "TxGroupWrap.kem_ct is a KemCiphertext opened with the advertise unused sk"
     );
 }
+
+#[test]
+fn dm_ingest_still_opens_after_group_accept_before_roster() {
+    let mut pair = established_pair();
+    let (grouped, _) = pair
+        .engine
+        .create_group(
+            pair.ada.clone(),
+            &pair.rng,
+            pair.uid,
+            pair.iid,
+            &[pair.ada_ids.conversation_id],
+            "Team",
+            None,
+        )
+        .expect("group");
+    pair.ada = grouped.state;
+    let invite_writes = pair.engine.poll(&pair.ada).expect("i").write_durable;
+    pair.ada = ack_all(&pair.engine, pair.ada);
+    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &invite_writes);
+    let offer = pair
+        .engine
+        .list_conversations(&pair.bob, pair.ie_uid, pair.ie_iid)
+        .expect("list")
+        .into_iter()
+        .find(|row| {
+            matches!(
+                row.conversation,
+                Conversation::Group(GroupQuery::GroupOffer(_))
+            )
+        })
+        .expect("offer");
+    pair.bob = pair
+        .engine
+        .accept_group(
+            pair.bob,
+            &pair.rng,
+            ConversationRef {
+                user_id: pair.ie_uid,
+                identity_id: pair.ie_iid,
+                conversation_id: offer.conversation_id,
+            },
+        )
+        .expect("acc")
+        .state;
+    let sent = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "dm-after-accept", None)
+        .expect("dm");
+    let writes = pair.engine.poll(&sent.state).expect("p").write_durable;
+    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &writes);
+    let saw = match pair
+        .engine
+        .get_conversation(
+            &pair.bob,
+            pair.ie_uid,
+            pair.ie_iid,
+            pair.bob_ids.conversation_id,
+        )
+        .expect("dm")
+    {
+        Conversation::DirectMessage(dm) => dm.messages.iter().any(
+            |item| matches!(&item.item, ChatItem::Text(text) if text.body == "dm-after-accept"),
+        ),
+        other => panic!("direct message, got {other:?}"),
+    };
+    assert!(
+        saw,
+        "a DM packet still opens after acceptGroup and before the roster arrives"
+    );
+}

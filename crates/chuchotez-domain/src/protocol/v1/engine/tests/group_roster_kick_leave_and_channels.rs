@@ -49,6 +49,107 @@ fn group_typing_posts_an_ephemeral_write() {
 }
 
 #[test]
+fn group_ephemeral_typing_ingest_opens_on_the_peer() {
+    let mut pair = established_pair_with_ephemeral();
+    let (grouped, gid) = pair
+        .engine
+        .create_group(
+            pair.ada.clone(),
+            &pair.rng,
+            pair.uid,
+            pair.iid,
+            &[pair.ada_ids.conversation_id],
+            "Team",
+            None,
+        )
+        .expect("group");
+    pair.ada = pair
+        .engine
+        .tick(grouped.state, 1_700_000_003)
+        .expect("flush-invite")
+        .state;
+    pair.bob = pair
+        .engine
+        .tick(pair.bob, 1_700_000_003)
+        .expect("bob-tick")
+        .state;
+    let invite_writes = pair.engine.poll(&pair.ada).expect("i").write_durable;
+    pair.ada = ack_all(&pair.engine, pair.ada);
+    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &invite_writes);
+    let offer = pair
+        .engine
+        .list_conversations(&pair.bob, pair.ie_uid, pair.ie_iid)
+        .expect("list")
+        .into_iter()
+        .find(|row| {
+            matches!(
+                row.conversation,
+                Conversation::Group(GroupQuery::GroupOffer(_))
+            )
+        })
+        .expect("offer");
+    let accepted = pair
+        .engine
+        .accept_group(
+            pair.bob,
+            &pair.rng,
+            ConversationRef {
+                user_id: pair.ie_uid,
+                identity_id: pair.ie_iid,
+                conversation_id: offer.conversation_id,
+            },
+        )
+        .expect("acc");
+    pair.bob = pair
+        .engine
+        .tick(accepted.state, 1_700_000_006)
+        .expect("flush-acc")
+        .state;
+    pair.ada = pair
+        .engine
+        .tick(pair.ada, 1_700_000_006)
+        .expect("ada-tick")
+        .state;
+    let writes = pair.engine.poll(&pair.bob).expect("a").write_durable;
+    pair.bob = ack_all(&pair.engine, pair.bob);
+    pair.ada = ingest_durable(&mut pair.engine, &pair.rng, pair.ada, &writes);
+    pair.ada = pair
+        .engine
+        .tick(pair.ada, 1_700_000_009)
+        .expect("flush-rost")
+        .state;
+    let roster = pair.engine.poll(&pair.ada).expect("rost").write_durable;
+    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &roster);
+    pair.bob = pair
+        .engine
+        .tick(pair.bob, 1_700_000_009)
+        .expect("bob-tick-typed")
+        .state;
+    let typed = pair
+        .engine
+        .send_typing(
+            pair.ada,
+            &pair.rng,
+            ConversationRef {
+                user_id: pair.uid,
+                identity_id: pair.iid,
+                conversation_id: gid,
+            },
+            true,
+        )
+        .expect("typing");
+    let eph = typed
+        .state
+        .eph_writes
+        .last()
+        .cloned()
+        .expect("group typing write");
+    pair.engine
+        .ingest_ephemeral_packet(pair.bob, &pair.rng, eph.channel, eph.tag, &eph.body)
+        .expect("group ephemeral typing ingest matches the live group");
+}
+
+#[test]
 fn invitee_ingests_the_owner_roster_after_accept() {
     let mut pair = established_pair();
     let (grouped, gid) = pair
