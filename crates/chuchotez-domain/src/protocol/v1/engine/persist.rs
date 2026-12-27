@@ -411,9 +411,7 @@ impl Engine {
             }
         }
         if let Some(Json::Array(items)) = get("frags") {
-            if items.len() > super::super::limits::FRAG_SETS_PER_CONVERSATION {
-                return Err(EngineError::MalformedPersist);
-            }
+            let mut by_cid: BTreeMap<ConversationId, usize> = BTreeMap::new();
             for item in items {
                 let Json::Object(m) = item else {
                     return Err(EngineError::MalformedPersist);
@@ -427,6 +425,12 @@ impl Engine {
                     self.suite.b64u(),
                     getm("conversation_id").ok_or(EngineError::MalformedPersist)?,
                 )?;
+                let cid = ConversationId::from_bytes(conversation_id);
+                let n = by_cid.entry(cid).or_insert(0);
+                *n = n.saturating_add(1);
+                if *n > super::super::limits::FRAG_SETS_PER_CONVERSATION {
+                    return Err(EngineError::MalformedPersist);
+                }
                 let last_i = match getm("last_i") {
                     Some(Json::Null) | None => None,
                     Some(Json::Number(n)) => Some(FragIndex::from_u64(*n)),
@@ -454,7 +458,7 @@ impl Engine {
                 state.frags.insert(
                     Tag::from_bytes(tx_id),
                     FragSet {
-                        conversation_id: ConversationId::from_bytes(conversation_id),
+                        conversation_id: cid,
                         parts,
                         last_i,
                     },

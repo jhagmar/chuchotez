@@ -427,3 +427,61 @@ fn apply_folded_refuses_more_than_thirty_two_fragment_sets() {
         EngineError::MalformedPersist
     );
 }
+
+#[test]
+fn apply_folded_accepts_fragment_sets_across_two_conversations() {
+    use super::super::FOLD_VERSION;
+    use crate::protocol::v1::{AEAD_NONCE_LEN, AeadNonce, Json};
+    let mut engine = test_engine();
+    let rng = CounterRng::new();
+    engine
+        .wrap_dek(
+            crate::protocol::v1::EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("wrap");
+    let sealer = crate::protocol::v1::DeviceId::from_bytes([0; 32]);
+    let key = engine
+        .vault_key(b"chuchotez/1/fold", sealer)
+        .expect("fold key");
+    let mut frags = Vec::new();
+    for cid_byte in [1u8, 2u8] {
+        let cid = crate::protocol::v1::codec::bstr(engine.suite.b64u(), &[cid_byte; 32]);
+        for i in 0..20u8 {
+            let mut id = [0u8; 32];
+            id[0] = cid_byte;
+            id[1] = i;
+            frags.push(Json::Object(vec![
+                (
+                    "tx_id".into(),
+                    crate::protocol::v1::codec::bstr(engine.suite.b64u(), &id),
+                ),
+                ("conversation_id".into(), cid.clone()),
+                ("last_i".into(), Json::Null),
+                ("parts".into(), Json::Array(Vec::new())),
+            ]));
+        }
+    }
+    let json = Json::Object(vec![
+        ("next_seq".into(), Json::Number(1)),
+        ("frags".into(), Json::Array(frags)),
+    ]);
+    let canonical = engine.suite.canonical_json().encode(&json);
+    let packed = engine.suite.compress().compress(&canonical);
+    let mut nonce_bytes = [0u8; AEAD_NONCE_LEN];
+    nonce_bytes[..4].copy_from_slice(&FOLD_VERSION.to_be_bytes());
+    nonce_bytes[4..].copy_from_slice(&1u64.to_be_bytes());
+    let ct = engine
+        .suite
+        .aead()
+        .seal(&key, &AeadNonce::from_bytes(nonce_bytes), b"", &packed);
+    let mut snapshot = Vec::new();
+    snapshot.extend_from_slice(sealer.as_bytes());
+    snapshot.extend_from_slice(&nonce_bytes);
+    snapshot.extend_from_slice(&ct);
+    engine
+        .apply_folded(&snapshot)
+        .expect("fold may keep 32 incomplete fragment sets per conversation");
+}
