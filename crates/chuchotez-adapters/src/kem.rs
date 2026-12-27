@@ -18,12 +18,16 @@ fn alg(policy: Policy) -> Algorithm {
     }
 }
 
-fn wrap_seed(policy: Policy, seed: &KemSeed) -> &[u8] {
+fn wrap_seed(policy: Policy, seed: &KemSeed) -> Vec<u8> {
     let bytes = seed.as_bytes();
     match policy {
-        Policy::Classic => &bytes[..SEED_32],
-        Policy::PostQuantum => &bytes[..SEED_32],
-        Policy::Hybrid => bytes.as_slice(),
+        Policy::Classic => bytes[..SEED_32].to_vec(),
+        Policy::PostQuantum => libcrux_sha2::sha256(bytes).to_vec(),
+        Policy::Hybrid => {
+            let mut out = bytes[..SEED_32].to_vec();
+            out.extend_from_slice(&bytes[..SEED_32]);
+            out
+        }
     }
 }
 
@@ -46,7 +50,7 @@ impl Kem for LibcruxKem {
     ) -> Result<(Vec<u8>, Vec<u8>), KemError> {
         let public = PublicKey::decode(alg(policy), pk).map_err(|_| KemError::Wrap)?;
         let (ss, ct) = public
-            .encapsulate_derand(wrap_seed(policy, seed))
+            .encapsulate_derand(&wrap_seed(policy, seed))
             .map_err(|_| KemError::Wrap)?;
         Ok((ss.encode(), ct.encode()))
     }
