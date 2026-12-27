@@ -122,6 +122,7 @@ impl Engine {
                 }
             }
         }
+        self.append_established_list(state, w, &mut list);
         sort_durable_locators(&mut list);
         list.dedup();
         sort_durable_locators(&mut listen_durable);
@@ -212,6 +213,56 @@ impl Engine {
         }
         sort_durable_locators(listen);
         listen.dedup();
+    }
+
+    fn append_established_list(
+        &self,
+        state: &EngineState,
+        now: TimeBin,
+        list: &mut Vec<DurableLocator>,
+    ) {
+        for cid in super::live::established_listen_cids(state) {
+            let Some(parent) = state.established_parent(cid) else {
+                continue;
+            };
+            let Some(notice) = notice_for(state, parent) else {
+                continue;
+            };
+            let Some((_, signing)) = super::live::local_material(self, state, cid) else {
+                continue;
+            };
+            let Some((peer_send, _)) = peer_tag_keys(state, parent, &signing) else {
+                continue;
+            };
+            let sort = if state.is_sync(cid) {
+                super::super::payload::ConversationSort::Synchronization
+            } else {
+                super::super::payload::ConversationSort::DirectMessage
+            };
+            let Some(label) = sort.persist_label() else {
+                continue;
+            };
+            for channel in &notice.persistents {
+                let progress = state.bin_progress.get(&progress_key(channel, &peer_send));
+                let start = catch_up_start(progress, now);
+                let mut bins = BTreeSet::new();
+                for n in start.as_u64()..=now.saturating_add(1).as_u64() {
+                    let bin = TimeBin::from_u64(n);
+                    if !bin_complete(progress, bin) {
+                        bins.insert(bin);
+                    }
+                }
+                for bin in listen_bins(now) {
+                    bins.insert(bin);
+                }
+                for bin in bins {
+                    list.push(DurableLocator {
+                        channel: channel.clone(),
+                        tag: super::live::bin_tag(self.suite.hmac(), peer_send, label, bin),
+                    });
+                }
+            }
+        }
     }
 
     fn append_established_listen(
