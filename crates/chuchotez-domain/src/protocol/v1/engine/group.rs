@@ -421,13 +421,17 @@ impl Engine {
         payload: &TxPayload,
         sender: Option<&[u8]>,
     ) -> Result<(), EngineError> {
+        let group_cid = self.group_cid_for(state, cid, payload);
         match payload {
             TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
             TxPayload::GroupAccept { group_id } => self.note_accept(state, rng, *group_id, sender),
-            TxPayload::GroupRoster(roster) => self.note_roster(state, cid, roster),
-            TxPayload::GroupLeave => self.note_leave(state, cid, sender),
-            TxPayload::GroupKick { signing_pk } => self.note_kick(state, cid, signing_pk, sender),
+            TxPayload::GroupRoster(roster) => self.note_roster(state, group_cid, roster),
+            TxPayload::GroupLeave => self.note_leave(state, group_cid, sender),
+            TxPayload::GroupKick { signing_pk } => {
+                self.note_kick(state, group_cid, signing_pk, sender)
+            }
             TxPayload::GroupReject { group_id } => self.note_reject(state, *group_id, sender),
+            TxPayload::GroupWrap(wrap) => self.note_wrap(state, group_cid, wrap),
             _ => Ok(()),
         }
     }
@@ -445,8 +449,78 @@ impl Engine {
             TxPayload::GroupLeave => Ok(()),
             TxPayload::GroupKick { signing_pk } => self.note_kick(state, cid, signing_pk, None),
             TxPayload::GroupReject { group_id } => self.note_reject(state, *group_id, None),
+            TxPayload::GroupWrap(wrap) => self.note_wrap(state, cid, wrap),
             _ => Ok(()),
         }
+    }
+
+    fn group_cid_for(
+        &self,
+        state: &EngineState,
+        cid: ConversationId,
+        payload: &TxPayload,
+    ) -> ConversationId {
+        if group_live(state, cid).is_some() {
+            return cid;
+        }
+        let owner = match payload {
+            TxPayload::GroupWrap(wrap) => Some(wrap.from.as_bytes().to_vec()),
+            TxPayload::GroupRoster(_) => None,
+            _ => return cid,
+        };
+        for user in state.users.values() {
+            for ident in user.identities.values() {
+                for (group_id, node) in &ident.conversations {
+                    let IdentityConversation::Group(GroupPhase::Live(live)) = &node.kind else {
+                        continue;
+                    };
+                    if let Some(owner) = &owner
+                        && live.owner_signing_pk.as_bytes() != owner.as_slice()
+                    {
+                        continue;
+                    }
+                    return *group_id;
+                }
+            }
+        }
+        cid
+    }
+
+    fn note_wrap(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        wrap: &TxGroupWrap,
+    ) -> Result<(), EngineError> {
+        let Some((user, identity)) = self.owner_ids(state, cid) else {
+            return Ok(());
+        };
+        let (policy, _, sign_pk, enc_sk, _) = self.identity_secret(state, &user, &identity)?;
+        if wrap.to.as_bytes() != sign_pk.as_slice() {
+            return Ok(());
+        }
+        let Ok(secret) = open_group_secret(self, policy, &enc_sk, &wrap.kem_ct) else {
+            return Ok(());
+        };
+        let Some(live) = live_mut(state, cid) else {
+            return Ok(());
+        };
+        if live.secret.as_bytes() == &secret {
+            return Ok(());
+        }
+        live.secret = Secret::from_bytes(secret);
+        live.chains.send.clear();
+        live.chains.recv.clear();
+        let chain = super::super::chain::join(
+            self.suite.hmac(),
+            &live.secret,
+            super::super::payload::ConversationSort::Group,
+            &sign_pk,
+        )?;
+        live.chains
+            .send
+            .insert(crate::protocol::v1::Actor::signing(sign_pk), chain);
+        Ok(())
     }
 
     fn note_kick(
@@ -820,9 +894,9 @@ impl Engine {
             .sign(policy, &sign_sk, &bytes, &rng.random32())
             .map_err(|_| EngineError::MalformedPayload)?;
         #[rustfmt::skip]
-        let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupRoster(roster))?;
+        let (roster_tx, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupRoster(roster))?;
         #[rustfmt::skip]
-        self.post_live(state, rng, ids.conversation_id, &secret, tx_id, &body.payload)?;
+        self.post_live(state, rng, ids.conversation_id, &secret, roster_tx, &body.payload)?;
         let others: Vec<_> = members
             .into_iter()
             .filter(|m| m.signing_pk != owner_pk)
@@ -830,6 +904,7 @@ impl Engine {
         if others.is_empty() {
             return Ok(());
         }
+        let roster_payload = state.body(&roster_tx).expect("roster").payload.clone();
         let seed = KemSeed::from_pair(rng.random32(), rng.random32());
         let keys = self
             .suite
@@ -868,9 +943,29 @@ impl Engine {
             #[rustfmt::skip]
             let kem_ct = seal_group_secret(self, rng, policy, &member.encryption_pk, secret.as_bytes())?;
             #[rustfmt::skip]
-            let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupWrap(TxGroupWrap { to: member.signing_pk, from: owner_pk.clone(), kem_ct, advertise_tx }))?;
+            let wrap = TxPayload::GroupWrap(TxGroupWrap {
+                to: member.signing_pk.clone(),
+                from: owner_pk.clone(),
+                kem_ct,
+                advertise_tx,
+            });
+            #[rustfmt::skip]
+            let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, wrap.clone())?;
             #[rustfmt::skip]
             self.post_live(state, rng, ids.conversation_id, &secret, tx_id, &body.payload)?;
+            if let Some(dm) = self.dm_with_peer(
+                state,
+                ids.user_id,
+                ids.identity_id,
+                member.signing_pk.as_bytes(),
+            ) {
+                let dm_secret = self.conv_secret(state, &dm)?;
+                let (dm_roster, _, _) =
+                    self.merge_tx(state, &dm_secret, dm, roster_payload.clone())?;
+                self.post_live(state, rng, dm, &dm_secret, dm_roster, &roster_payload)?;
+                let (dm_wrap, _, _) = self.merge_tx(state, &dm_secret, dm, wrap.clone())?;
+                self.post_live(state, rng, dm, &dm_secret, dm_wrap, &wrap)?;
+            }
         }
         Ok(())
     }

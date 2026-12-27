@@ -90,6 +90,8 @@ pub(super) enum DmTx {
     GroupInvite(TxGroupInvite),
     GroupAccept { group_id: ConversationId },
     GroupReject { group_id: ConversationId },
+    GroupRoster(TxGroupRoster),
+    GroupWrap(TxGroupWrap),
 }
 
 /// Transactions on a live group.
@@ -307,6 +309,8 @@ impl DmTx {
             TxPayload::GroupInvite(invite) => Some(Self::GroupInvite(invite)),
             TxPayload::GroupAccept { group_id } => Some(Self::GroupAccept { group_id }),
             TxPayload::GroupReject { group_id } => Some(Self::GroupReject { group_id }),
+            TxPayload::GroupRoster(roster) => Some(Self::GroupRoster(roster)),
+            TxPayload::GroupWrap(wrap) => Some(Self::GroupWrap(wrap)),
             _ => None,
         }
     }
@@ -322,6 +326,8 @@ impl DmTx {
             Self::GroupReject { group_id } => TxPayload::GroupReject {
                 group_id: *group_id,
             },
+            Self::GroupRoster(roster) => TxPayload::GroupRoster(roster.clone()),
+            Self::GroupWrap(wrap) => TxPayload::GroupWrap(wrap.clone()),
         }
     }
 }
