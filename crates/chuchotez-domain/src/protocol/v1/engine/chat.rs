@@ -501,6 +501,36 @@ fn latest_online(state: &EngineState, cid: ConversationId) -> Option<bool> {
 fn peer_wake(engine: &Engine, state: &EngineState, cid: ConversationId) -> Option<Wake> {
     let parent = state.established_parent(cid)?;
     let (_, signing) = local_material(engine, state, cid)?;
+    let senders = state
+        .established(cid)
+        .map(|chains| chains.chat_senders.clone());
+    let mut best: Option<(u64, u64, [u8; 32], Option<Wake>)> = None;
+    if let Some(senders) = senders {
+        for (id, tx) in state.body_pairs() {
+            if tx.conversation_id != cid {
+                continue;
+            }
+            let TxPayload::Prefs(prefs) = &tx.payload else {
+                continue;
+            };
+            let Some(sender) = senders.get(&id) else {
+                continue;
+            };
+            if sender.as_bytes() == signing.as_slice() {
+                continue;
+            }
+            let key = (tx.hlc.wall_ms, tx.hlc.counter, *id.as_bytes());
+            if best
+                .as_ref()
+                .is_none_or(|(wall, counter, prev, _)| key > (*wall, *counter, *prev))
+            {
+                best = Some((key.0, key.1, key.2, prefs.wake.clone()));
+            }
+        }
+    }
+    if let Some((_, _, _, wake)) = best {
+        return wake;
+    }
     if let Some(intro) = inviter_intro_for(state, parent)
         && intro.signing_pk != crate::protocol::v1::SigningPublicKey::from_bytes(signing)
     {
