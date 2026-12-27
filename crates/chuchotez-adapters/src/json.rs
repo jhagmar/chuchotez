@@ -27,6 +27,9 @@ impl CanonicalJson for Rfc8785 {
         if !p.rest.is_empty() {
             return Err(CanonicalJsonError::Invalid);
         }
+        if self.encode(&value) != bytes {
+            return Err(CanonicalJsonError::Invalid);
+        }
         Ok(value)
     }
 }
@@ -239,6 +242,9 @@ impl<'a> Parser<'a> {
             }
             self.rest = &self.rest[1..];
             let value = self.value()?;
+            if members.iter().any(|(existing, _)| existing == &key) {
+                return Err(CanonicalJsonError::Invalid);
+            }
             members.push((key, value));
             self.skip_ws();
             if self.rest.starts_with(',') {
@@ -327,7 +333,11 @@ mod tests {
             Json::String("\"\\\u{0008}\u{000c}\n\r\t\u{0001}".into())
         );
         assert_eq!(
-            port.decode(br#""\/""#).expect("slash"),
+            port.decode(br#""\/""#).unwrap_err(),
+            CanonicalJsonError::Invalid
+        );
+        assert_eq!(
+            port.decode(br#""/""#).expect("slash"),
             Json::String("/".into())
         );
         assert_eq!(
