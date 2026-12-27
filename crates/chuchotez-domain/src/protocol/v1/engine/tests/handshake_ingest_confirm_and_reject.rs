@@ -7,8 +7,8 @@ use crate::protocol::v1::payload::{
     ConversationSort, PacketPlain, PacketTxFragMore, TxPayload, time_bin,
 };
 use crate::protocol::v1::{
-    Conversation, ConversationRef, EngineState, Handshake, HandshakeInviter, Policy, Tag,
-    UnlockSecret,
+    Conversation, ConversationRef, EngineState, Handshake, HandshakeInvitee, HandshakeInviter,
+    Policy, Tag, UnlockSecret,
 };
 
 #[test]
@@ -226,4 +226,43 @@ fn reject_established_posts_tx_reject() {
             .is_empty(),
         "rejectEstablished posts TxReject on the handshake durable path"
     );
+}
+
+#[test]
+fn peer_confirm_ingest_does_not_block_local_confirm_established() {
+    let (mut engine, rng, inv_conf, ie_conf, ids, ie_ids) = confirming_pair();
+    let confirmed = engine
+        .confirm_established(inv_conf, &rng, ids)
+        .expect("inv-conf");
+    let writes: Vec<_> = engine
+        .poll(&confirmed.state)
+        .expect("writes")
+        .write_durable
+        .into_iter()
+        .map(|w| (w.channel, w.tag, w.body))
+        .collect();
+    let mut invitee = ie_conf;
+    for write in &writes {
+        invitee = engine
+            .ingest_packet(invitee, &rng, write.0.clone(), write.1, &write.2)
+            .expect("ingest-peer-confirm")
+            .state;
+    }
+    assert!(
+        matches!(
+            engine
+                .get_conversation(
+                    &invitee,
+                    ie_ids.user_id,
+                    ie_ids.identity_id,
+                    ie_ids.conversation_id
+                )
+                .expect("hs"),
+            Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::Confirming { .. }))
+        ),
+        "ingesting the peer TxConfirm leaves the local handshake in Confirming"
+    );
+    engine
+        .confirm_established(invitee, &rng, ie_ids)
+        .expect("local confirmEstablished stays legal after the peer TxConfirm arrives");
 }

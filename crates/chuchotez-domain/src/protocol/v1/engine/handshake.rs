@@ -475,17 +475,7 @@ impl Engine {
             )))
             | Some(Conversation::HandshakeSync(Handshake::Invitee(
                 HandshakeInvitee::Confirming { .. },
-            ))) => {
-                let decided = state.bodies().iter().any(|t| {
-                    matches!(t.payload, TxPayload::Confirm | TxPayload::Reject)
-                        && t.conversation_id == ids.conversation_id
-                });
-                if decided {
-                    Err(EngineError::WrongPhase)
-                } else {
-                    Ok(())
-                }
-            }
+            ))) => Ok(()),
             _ => Err(EngineError::WrongPhase),
         }
     }
