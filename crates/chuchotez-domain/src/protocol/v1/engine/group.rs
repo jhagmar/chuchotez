@@ -1097,7 +1097,7 @@ impl Engine {
     }
 }
 
-fn group_phase(state: &EngineState, cid: ConversationId) -> Option<&GroupPhase> {
+pub(super) fn group_phase(state: &EngineState, cid: ConversationId) -> Option<&GroupPhase> {
     for user in state.users.values() {
         for ident in user.identities.values() {
             if let Some(IdentityConversation::Group(phase)) =

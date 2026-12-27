@@ -20,6 +20,19 @@ impl Engine {
         ids: ConversationRef,
     ) -> Result<MutateOk, EngineError> {
         let cid = ids.conversation_id;
+        if matches!(
+            super::group::group_phase(&state, cid),
+            Some(super::party::GroupPhase::Offer(_))
+        ) {
+            if let Some(phase) = super::group::group_phase_mut(&mut state, cid) {
+                *phase = super::party::GroupPhase::Failed(super::query::GroupEnd::OfferRejected);
+            }
+            return Ok(MutateOk {
+                state,
+                persist: Vec::new(),
+                pings: Vec::new(),
+            });
+        }
         if let Some(ok) = self.delete_group(state.clone(), &ids) {
             return Ok(ok);
         }

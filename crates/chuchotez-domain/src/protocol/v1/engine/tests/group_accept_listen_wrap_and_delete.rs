@@ -2,7 +2,9 @@
 
 use super::support::{ack_all, established_pair, group_live_pair, ingest_durable};
 use crate::protocol::v1::payload::TxPayload;
-use crate::protocol::v1::{ChatItem, Conversation, ConversationRef, EngineError, GroupQuery};
+use crate::protocol::v1::{
+    ChatItem, Conversation, ConversationRef, EngineError, GroupEnd, GroupQuery,
+};
 
 #[test]
 fn accept_group_without_display_name_is_wrong_phase() {
@@ -437,5 +439,62 @@ fn delete_identity_posts_group_leave_packets() {
                 matches!(tx.payload, TxPayload::GroupLeave) && tx.conversation_id == gid
             }),
         "delete_identity posts TxGroupLeave packets on every group that identity is in"
+    );
+}
+
+#[test]
+fn delete_conversation_on_group_offer_rejects_offer() {
+    let mut pair = established_pair();
+    let (grouped, _) = pair
+        .engine
+        .create_group(
+            pair.ada.clone(),
+            &pair.rng,
+            pair.uid,
+            pair.iid,
+            &[pair.ada_ids.conversation_id],
+            "Team",
+            None,
+        )
+        .expect("group");
+    pair.ada = grouped.state;
+    let invite_writes = pair.engine.poll(&pair.ada).expect("i").write_durable;
+    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &invite_writes);
+    let offer = pair
+        .engine
+        .list_conversations(&pair.bob, pair.ie_uid, pair.ie_iid)
+        .expect("list")
+        .into_iter()
+        .find(|row| {
+            matches!(
+                row.conversation,
+                Conversation::Group(GroupQuery::GroupOffer(_))
+            )
+        })
+        .expect("offer");
+    let deleted = pair
+        .engine
+        .delete_conversation(
+            pair.bob,
+            ConversationRef {
+                user_id: pair.ie_uid,
+                identity_id: pair.ie_iid,
+                conversation_id: offer.conversation_id,
+            },
+        )
+        .expect("deleteConversation on GroupOffer is rejectGroup");
+    assert!(
+        matches!(
+            pair.engine
+                .get_conversation(
+                    &deleted.state,
+                    pair.ie_uid,
+                    pair.ie_iid,
+                    offer.conversation_id
+                )
+                .expect("offer after delete"),
+            Conversation::Group(GroupQuery::GroupFailed(GroupEnd::OfferRejected))
+        ),
+        "deleteConversation on GroupOffer stores OfferRejected"
     );
 }
