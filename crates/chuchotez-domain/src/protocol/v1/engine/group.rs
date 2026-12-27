@@ -202,6 +202,9 @@ impl Engine {
             Some(GroupPhase::Offer(offer)) => offer.clone(),
             _ => return Err(EngineError::WrongPhase),
         };
+        if state.display_name(ids.identity_id).is_none() {
+            return Err(EngineError::WrongPhase);
+        }
         let (_, enc_pk, sign_pk, _, _) =
             self.identity_secret(&state, &ids.user_id, &ids.identity_id)?;
         let payload = TxPayload::GroupAccept {
