@@ -2,7 +2,7 @@
 
 use super::support::unlock_tick;
 use crate::protocol::v1::fixtures::{CounterRng, test_engine};
-use crate::protocol::v1::payload::VAULT_MAX_UNCOMPRESSED;
+use crate::protocol::v1::payload::{VAULT_M, VAULT_MAX_UNCOMPRESSED, VAULT_P, VAULT_T};
 use crate::protocol::v1::{EngineError, EngineState, Json, Policy, UnlockSecret};
 use crate::protocol::{Random32, Rng};
 use std::cell::Cell;
@@ -263,6 +263,13 @@ fn header_members(engine: &crate::protocol::v1::Engine, header: &[u8]) -> Vec<(S
     members
 }
 
+fn pack_header(engine: &crate::protocol::v1::Engine, members: Vec<(String, Json)>) -> Vec<u8> {
+    engine
+        .suite
+        .compress()
+        .compress(&engine.suite.canonical_json().encode(&Json::Object(members)))
+}
+
 #[test]
 fn rewrap_mints_a_fresh_salt() {
     let mut engine = test_engine();
@@ -366,4 +373,82 @@ fn fold_nonce_does_not_repeat_after_engine_reload() {
         &second.snapshot[32..44],
         "a reloaded Engine does not reuse an FD01 nonce under the same fold_key"
     );
+}
+
+fn wrapped_passphrase() -> (crate::protocol::v1::Engine, Vec<u8>) {
+    let mut engine = test_engine();
+    let rng = CounterRng::new();
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("wrap");
+    (engine, wrapped.header)
+}
+
+#[test]
+fn unlock_refuses_a_vault_header_whose_m_is_not_v1() {
+    let (mut engine, header) = wrapped_passphrase();
+    let mut members = header_members(&engine, &header);
+    for (k, v) in &mut members {
+        if k == "m" {
+            *v = Json::Number(1);
+        }
+    }
+    let packed = pack_header(&engine, members);
+    engine.lock();
+    assert_eq!(
+        engine
+            .unlock(&packed, &UnlockSecret::Passphrase("passpass".into()))
+            .unwrap_err(),
+        EngineError::UnlockFailed,
+        "unlock refuses a header whose m is not the v1 Argon2id memory"
+    );
+    assert_eq!(VAULT_M, 19456);
+}
+
+#[test]
+fn unlock_refuses_a_vault_header_whose_type_is_not_v1() {
+    let (mut engine, header) = wrapped_passphrase();
+    let mut members = header_members(&engine, &header);
+    for (k, v) in &mut members {
+        if k == "type" {
+            *v = Json::String("v0-vault-header".into());
+        }
+    }
+    let packed = pack_header(&engine, members);
+    engine.lock();
+    assert_eq!(
+        engine
+            .unlock(&packed, &UnlockSecret::Passphrase("passpass".into()))
+            .unwrap_err(),
+        EngineError::UnlockFailed,
+        "unlock refuses a header whose type is not v1-vault-header"
+    );
+}
+
+#[test]
+fn unlock_refuses_a_vault_header_whose_t_or_p_is_not_v1() {
+    let (mut engine, header) = wrapped_passphrase();
+    for key in ["t", "p"] {
+        let mut members = header_members(&engine, &header);
+        for (k, v) in &mut members {
+            if k == key {
+                *v = Json::Number(9);
+            }
+        }
+        let packed = pack_header(&engine, members);
+        engine.lock();
+        assert_eq!(
+            engine
+                .unlock(&packed, &UnlockSecret::Passphrase("passpass".into()))
+                .unwrap_err(),
+            EngineError::UnlockFailed
+        );
+    }
+    assert_eq!(VAULT_T, 2);
+    assert_eq!(VAULT_P, 1);
 }

@@ -203,6 +203,17 @@ impl Engine {
             return Err(EngineError::UnlockFailed);
         }
         let get = |k: &str| members.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+        match get("type") {
+            Some(Json::String(s)) if s == "v1-vault-header" => {}
+            _ => return Err(EngineError::UnlockFailed),
+        }
+        match (get("m"), get("t"), get("p")) {
+            (Some(Json::Number(m)), Some(Json::Number(t)), Some(Json::Number(p)))
+                if *m == u64::from(VAULT_M)
+                    && *t == u64::from(VAULT_T)
+                    && *p == u64::from(VAULT_P) => {}
+            _ => return Err(EngineError::UnlockFailed),
+        }
         let salt_s = match get("salt") {
             Some(Json::String(s)) => s,
             _ => return Err(EngineError::UnlockFailed),
