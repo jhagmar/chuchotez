@@ -424,10 +424,10 @@ fn tick_user_identity_invite() {
         )
         .expect("ph");
     engine.lock();
-    assert_eq!(
-        engine.unlock(&pass_h.header, &UnlockSecret::Prf([8; 32])),
-        Err(EngineError::UnlockFailed)
-    );
+    engine
+        .unlock(&pass_h.header, &UnlockSecret::Prf([8; 32]))
+        .expect("PRF wrap remains after a passphrase wrap that follows unlock");
+    engine.lock();
     engine
         .unlock(&pass_h.header, &UnlockSecret::Passphrase("passpass".into()))
         .expect("pu");
@@ -440,10 +440,10 @@ fn tick_user_identity_invite() {
         )
         .expect("pr2");
     engine.lock();
-    assert_eq!(
-        engine.unlock(&prf_h.header, &UnlockSecret::Passphrase("passpass".into())),
-        Err(EngineError::UnlockFailed)
-    );
+    engine
+        .unlock(&prf_h.header, &UnlockSecret::Passphrase("passpass".into()))
+        .expect("passphrase wrap remains after a PRF wrap that follows unlock");
+    engine.lock();
     engine
         .unlock(&prf_h.header, &UnlockSecret::Prf([8; 32]))
         .expect("pru2");
