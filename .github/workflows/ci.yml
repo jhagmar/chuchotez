@@ -47,6 +47,8 @@ jobs:
         run: cargo test --workspace --locked
       - name: Wasm32
         run: cargo build --workspace --locked --target wasm32-unknown-unknown
+      - name: Wasm32 tests
+        run: cargo test --workspace --locked --target wasm32-unknown-unknown --no-run
       - name: Docs
         run: cargo doc --workspace --locked --no-deps
         env:
