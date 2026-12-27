@@ -640,38 +640,55 @@ impl Engine {
                 owner_signing_pk: offer.owner_signing_pk.clone(),
                 from_conversation_id: offer.from_conversation_id,
             }),
-            GroupPhase::Live(live) => GroupQuery::GroupEstablished(GroupEstablishedView {
-                name: live.name.clone(),
-                photo: live.photo.clone(),
-                owner_signing_pk: live.owner_signing_pk.clone(),
-                members: live
-                    .members
-                    .iter()
-                    .map(|m| GroupMemberView {
-                        signing_pk: m.signing_pk.clone(),
-                        encryption_pk: m.encryption_pk.clone(),
-                        name: self.member_name(state, cid, &m.signing_pk, &live.name),
-                        photo: live.photo.clone(),
-                        typing: None,
-                        presence: None,
-                    })
-                    .collect(),
-                pending: live
-                    .pending
-                    .iter()
-                    .map(|p| GroupPendingView {
-                        signing_pk: p.signing_pk.clone(),
-                        from_conversation_id: p.from_conversation_id,
-                        name: p.name.clone(),
-                        photo: p.photo.clone(),
-                    })
-                    .collect(),
-                persistents: live.persistents.clone(),
-                ephemerals: live.ephemerals.clone(),
-                last_active: state.established(cid).and_then(|chains| chains.presence_at),
-                local_prefs: super::chat::local_prefs(self, state, cid),
-                messages: self.dm_view(state, cid).messages,
-            }),
+            GroupPhase::Live(live) => {
+                let now = state
+                    .ticked
+                    .unwrap_or(super::super::UnixSeconds::from_u64(0));
+                let typing = live.chains.typing.as_ref().and_then(|note| {
+                    (now.as_u64() < note.at.as_u64().saturating_add(6)).then_some(
+                        super::query::TypingView {
+                            composing: note.composing,
+                            last_active: note.at,
+                        },
+                    )
+                });
+                let presence = live
+                    .chains
+                    .presence_at
+                    .map(|at| super::query::PresenceView { last_active: at });
+                GroupQuery::GroupEstablished(GroupEstablishedView {
+                    name: live.name.clone(),
+                    photo: live.photo.clone(),
+                    owner_signing_pk: live.owner_signing_pk.clone(),
+                    members: live
+                        .members
+                        .iter()
+                        .map(|m| GroupMemberView {
+                            signing_pk: m.signing_pk.clone(),
+                            encryption_pk: m.encryption_pk.clone(),
+                            name: self.member_name(state, cid, &m.signing_pk, &live.name),
+                            photo: live.photo.clone(),
+                            typing: typing.clone(),
+                            presence: presence.clone(),
+                        })
+                        .collect(),
+                    pending: live
+                        .pending
+                        .iter()
+                        .map(|p| GroupPendingView {
+                            signing_pk: p.signing_pk.clone(),
+                            from_conversation_id: p.from_conversation_id,
+                            name: p.name.clone(),
+                            photo: p.photo.clone(),
+                        })
+                        .collect(),
+                    persistents: live.persistents.clone(),
+                    ephemerals: live.ephemerals.clone(),
+                    last_active: state.established(cid).and_then(|chains| chains.presence_at),
+                    local_prefs: super::chat::local_prefs(self, state, cid),
+                    messages: self.dm_view(state, cid).messages,
+                })
+            }
             GroupPhase::Failed(reason) => GroupQuery::GroupFailed(*reason),
         }))
     }
