@@ -174,7 +174,7 @@ impl Engine {
 
     /// Apply a persist record.
     pub fn apply(
-        &self,
+        &mut self,
         mut state: EngineState,
         persist: &[u8],
     ) -> Result<EngineState, EngineError> {
@@ -258,6 +258,9 @@ impl Engine {
         self.apply_engine_payload(&mut state, &engine_payload);
         self.apply_group_payload(&mut state, conversation_id, &engine_payload)?;
         self.absorb_peer_wraps(&mut state, conversation_id);
+        if let TxPayload::SyncDek { ct } = &engine_payload {
+            self.hold_sync_dek(&state, ct)?;
+        }
         if is_confirm {
             let _ = self.spawn_child(&mut state, conversation_id);
         }

@@ -124,7 +124,7 @@ fn duplicate_merge_advances_seq_and_seals_a_fresh_nonce() {
 
 #[test]
 fn apply_refuses_a_persist_nonce_that_is_not_ps01() {
-    let (engine, rng, state) = unlock();
+    let (mut engine, rng, state) = unlock();
     let (created, _) = engine.create_user(state, &rng).expect("user");
     let mut rec = created.persist()[0].clone();
     rec[32..36].copy_from_slice(b"FD01");
@@ -137,7 +137,7 @@ fn apply_refuses_a_persist_nonce_that_is_not_ps01() {
 
 #[test]
 fn apply_refuses_legacy_version_one_nonce() {
-    let (engine, rng, state) = unlock();
+    let (mut engine, rng, state) = unlock();
     let (created, _) = engine.create_user(state, &rng).expect("user");
     let mut rec = created.persist()[0].clone();
     rec[32..36].copy_from_slice(&1u32.to_be_bytes());
@@ -156,7 +156,7 @@ fn lock_drops_the_held_dek() {
 
 #[test]
 fn apply_refuses_a_conversation_body_when_the_row_secret_is_missing() {
-    let (engine, rng, state) = unlock();
+    let (mut engine, rng, state) = unlock();
     let (created, uid) = engine.create_user(state, &rng).expect("user");
     let (created, iid) = engine
         .create_identity(created.state, &rng, uid, Policy::Classic)
@@ -263,7 +263,7 @@ fn apply_of_notice_moves_the_invitee_to_invite_received() {
 
 #[test]
 fn apply_of_reject_fails_the_handshake() {
-    let (engine, rng, inviter, invitee, ids, ie_ids) = super::support::confirming_pair();
+    let (mut engine, rng, inviter, invitee, ids, ie_ids) = super::support::confirming_pair();
     let rejected = engine
         .reject_established(invitee, &rng, ie_ids)
         .expect("reject");
@@ -284,7 +284,7 @@ fn apply_of_reject_fails_the_handshake() {
 
 #[test]
 fn apply_of_group_invite_opens_an_offer() {
-    let pair = super::support::established_pair();
+    let mut pair = super::support::established_pair();
     let (grouped, _) = pair
         .engine
         .create_group(

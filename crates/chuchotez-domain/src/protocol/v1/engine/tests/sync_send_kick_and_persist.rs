@@ -189,7 +189,7 @@ fn hold_sync_dek_on_a_direct_message_is_wrong_phase() {
 
 #[test]
 fn fold_restores_kicked_devices_and_apply_notes_the_kick() {
-    let (engine, rng, ada, _, _, _) = established_sync();
+    let (mut engine, rng, ada, _, _, _) = established_sync();
     let peer = ada
         .device
         .conversations
