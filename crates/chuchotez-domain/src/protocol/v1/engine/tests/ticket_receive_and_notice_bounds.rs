@@ -2,8 +2,10 @@
 
 use super::support::unlock_tick;
 use crate::protocol::v1::codec::{parse_durable_list, parse_ephemeral_list};
-use crate::protocol::v1::fixtures::sample_durable;
-use crate::protocol::v1::{ConversationRef, EngineError, IdentityId, Json, Policy, UserId};
+use crate::protocol::v1::fixtures::{sample_durable, test_engine};
+use crate::protocol::v1::{
+    ConversationRef, EngineError, EngineState, IdentityId, Json, Policy, UnlockSecret, UserId,
+};
 
 #[test]
 fn receive_ticket_refuses_unknown_identity() {
@@ -75,6 +77,57 @@ fn receive_ticket_refuses_an_expired_ticket() {
             .receive_ticket(bob.state, &rng, bob_uid, bob_iid, &ticket)
             .is_err(),
         "receive_ticket refuses a ticket whose expires is not after ticked now"
+    );
+}
+
+#[test]
+fn receive_sync_ticket_refuses_an_expired_ticket() {
+    let mut engine = test_engine();
+    let rng = crate::protocol::v1::fixtures::CounterRng::new();
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("wrap");
+    let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
+    let (invited, sid) = engine
+        .create_sync_invite(
+            ticked.state,
+            &rng,
+            Policy::Classic,
+            1_700_000_100,
+            "phone",
+            None,
+        )
+        .expect("sinv");
+    let ticket = engine
+        .ticket_host_string(
+            &invited.state,
+            &ConversationRef {
+                user_id: UserId::from_bytes([0; 32]),
+                identity_id: IdentityId::from_bytes([0; 32]),
+                conversation_id: sid,
+            },
+        )
+        .expect("ticket");
+    let later_wrap = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("ie-wrap");
+    let later = engine.tick(later_wrap.state, 1_700_000_200).expect("later");
+    assert_eq!(
+        engine
+            .receive_sync_ticket(later.state, &rng, &ticket)
+            .unwrap_err(),
+        EngineError::MalformedTicket,
+        "receive_sync_ticket refuses a ticket whose expires is not after ticked now"
     );
 }
 
