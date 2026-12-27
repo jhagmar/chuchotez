@@ -536,7 +536,7 @@ impl Engine {
         let stale = state.device.keys.as_ref().is_some_and(|keys| {
             keys.enc.public_bytes().len() != super::super::kem::kem_pk_len(policy)
         });
-        if state.device.keys.is_none() || stale {
+        if state.device.keys.is_none() || (stale && policy != Policy::Classic) {
             let id = state
                 .device
                 .keys
