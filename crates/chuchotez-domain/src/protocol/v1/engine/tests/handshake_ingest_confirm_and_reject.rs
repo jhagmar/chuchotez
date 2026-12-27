@@ -302,3 +302,42 @@ fn apply_of_peer_confirm_does_not_spawn_before_local_confirm() {
         "apply of a peer TxConfirm does not spawn the child before local confirmEstablished"
     );
 }
+
+#[test]
+fn tick_past_expires_after_peer_confirm_stores_invite_expired() {
+    let (mut engine, rng, inv_conf, ie_conf, ids, ie_ids) = confirming_pair();
+    let confirmed = engine
+        .confirm_established(inv_conf, &rng, ids)
+        .expect("inv-conf");
+    let writes: Vec<_> = engine
+        .poll(&confirmed.state)
+        .expect("writes")
+        .write_durable
+        .into_iter()
+        .map(|w| (w.channel, w.tag, w.body))
+        .collect();
+    let mut invitee = ie_conf;
+    for write in &writes {
+        invitee = engine
+            .ingest_packet(invitee, &rng, write.0.clone(), write.1, &write.2)
+            .expect("ingest-peer-confirm")
+            .state;
+    }
+    let later = engine.tick(invitee, 1_900_000_000).expect("later");
+    assert!(
+        matches!(
+            engine
+                .get_conversation(
+                    &later.state,
+                    ie_ids.user_id,
+                    ie_ids.identity_id,
+                    ie_ids.conversation_id
+                )
+                .expect("hs"),
+            Conversation::HandshakeDm(Handshake::Failed(
+                crate::protocol::v1::FailedReason::InviteExpired { .. }
+            ))
+        ),
+        "tick past expires stores InviteExpired while the local user has not confirmed"
+    );
+}

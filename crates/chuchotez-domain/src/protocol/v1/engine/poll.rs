@@ -37,11 +37,7 @@ impl Engine {
             if state.failed(cid).is_some() || now <= ticket.expires {
                 continue;
             }
-            let conversation_id = cid;
-            let confirmed = state.bodies().iter().any(|t| {
-                matches!(t.payload, TxPayload::Confirm) && t.conversation_id == conversation_id
-            });
-            if !confirmed {
+            if state.child_of(cid).is_none() {
                 expired.push((cid, ticket.expires));
             }
         }
