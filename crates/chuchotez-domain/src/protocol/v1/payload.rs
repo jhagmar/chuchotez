@@ -722,12 +722,24 @@ pub const VAULT_T: u32 = 2;
 pub const VAULT_P: u32 = 1;
 
 /// Unlock secret.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Eq)]
 pub enum UnlockSecret {
     /// Passphrase.
     Passphrase(String),
     /// WebAuthn PRF output.
     Prf([u8; 32]),
+}
+
+impl PartialEq for UnlockSecret {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Passphrase(a), Self::Passphrase(b)) => {
+                crate::protocol::bytes32::ct_eq_slice(a.as_bytes(), b.as_bytes())
+            }
+            (Self::Prf(a), Self::Prf(b)) => crate::protocol::bytes32::ct_eq(a, b),
+            _ => false,
+        }
+    }
 }
 
 impl core::fmt::Debug for UnlockSecret {
@@ -879,6 +891,19 @@ mod tests {
         assert_eq!(
             ConversationSort::Synchronization.mix_label(),
             Some(b"chuchotez/1/sync-kem-mix".as_slice())
+        );
+        assert_eq!(
+            UnlockSecret::Passphrase("passpass".into()),
+            UnlockSecret::Passphrase("passpass".into())
+        );
+        assert_ne!(
+            UnlockSecret::Passphrase("passpass".into()),
+            UnlockSecret::Passphrase("otherpass".into())
+        );
+        assert_eq!(UnlockSecret::Prf([1; 32]), UnlockSecret::Prf([1; 32]));
+        assert_ne!(
+            UnlockSecret::Prf([1; 32]),
+            UnlockSecret::Passphrase("passpass".into())
         );
         assert!(ConversationSort::Engine.mix_label().is_none());
         let p = pad(b"hi", PACKET_PAD_LEN).expect("pad");

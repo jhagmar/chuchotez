@@ -138,7 +138,8 @@ impl SigningKeyPair {
 
 impl PartialEq for SigningKeyPair {
     fn eq(&self, other: &Self) -> bool {
-        self.public == other.public && self.secret == other.secret
+        self.public == other.public
+            && crate::protocol::bytes32::ct_eq_slice(&self.secret, &other.secret)
     }
 }
 
