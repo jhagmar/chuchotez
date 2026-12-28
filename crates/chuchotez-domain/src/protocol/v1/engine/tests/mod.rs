@@ -71,6 +71,7 @@ mod live_path_ack_presence_and_skip;
 mod live_path_group_offer_roster_and_leave;
 mod live_path_sync_uses_device_actor;
 mod live_path_waits_then_falls_back;
+mod live_window_expires_after_thirty_idle_seconds;
 mod nfc_refuses_precomposed_starter_plus_mark;
 mod non_owner_cannot_clear_group_disappear_after;
 mod offer_roster_keeps_invite_channels;

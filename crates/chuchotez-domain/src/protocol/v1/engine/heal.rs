@@ -38,7 +38,9 @@ impl Engine {
         now: UnixSeconds,
         packet: &PacketPlain,
     ) -> Result<(), EngineError> {
-        let already = state.chains(cid).is_some_and(|c| c.live_until.is_some());
+        let already = state
+            .chains(cid)
+            .is_some_and(|c| c.live_until.is_some_and(|until| now < until));
         if let PacketPlain::XorAck(ack) = packet {
             self.settle_live(state, cid, ack.set_xor, now);
             if set_xor_on(state, cid) == ack.set_xor {
