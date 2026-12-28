@@ -77,6 +77,7 @@ mod offer_roster_keeps_invite_channels;
 mod open_sync_dek_uses_the_sync_handshake_policy;
 mod packet_pad_and_open;
 mod peer_ingest_applies_group_name_and_photo;
+mod persistent_ingest_mints_a_durable_xor_ack;
 mod poll_blocked_omits_a_deleted_identity;
 mod poll_listen_and_host_cycle;
 mod poll_queues_and_advertise_json;

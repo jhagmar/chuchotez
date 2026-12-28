@@ -1092,7 +1092,6 @@ impl Engine {
             }
             if matches!(packet, PacketPlain::TxFragLast(_))
                 && let Some(route) = self.live_route(state, cid)
-                && !route.ephemerals.is_empty()
             {
                 let chain =
                     self.sending_chain(state, cid, &self.conv_secret(state, &cid)?, &route)?;
@@ -1101,19 +1100,19 @@ impl Engine {
                     packet_seq: chain.packet_seq.as_u64(),
                     set_xor: set_xor_on(state, cid),
                 });
-                let sealed =
-                    seal_packet(&self.suite, rng, &eph_mk(self.suite.hmac(), &chain), &ack)?;
-                self.push_eph(state, &route, state.ticked.expect("ticked"), sealed);
-                if !persistent {
-                    #[rustfmt::skip]
-                    let sealed = seal_packet(&self.suite, rng, &super::super::chain::mk(self.suite.hmac(), &chain), &ack)?;
-                    self.push_durable(state, &route, state.ticked.expect("ticked"), sealed);
-                    let next = step(self.suite.hmac(), &chain);
-                    if let Some(chains) = state.established_mut(cid) {
-                        chains.send.insert(route.actor.clone(), next);
-                    }
-                    self.note_sent_packet(state, cid);
+                if !route.ephemerals.is_empty() {
+                    let sealed =
+                        seal_packet(&self.suite, rng, &eph_mk(self.suite.hmac(), &chain), &ack)?;
+                    self.push_eph(state, &route, state.ticked.expect("ticked"), sealed);
                 }
+                #[rustfmt::skip]
+                let sealed = seal_packet(&self.suite, rng, &super::super::chain::mk(self.suite.hmac(), &chain), &ack)?;
+                self.push_durable(state, &route, state.ticked.expect("ticked"), sealed);
+                let next = step(self.suite.hmac(), &chain);
+                if let Some(chains) = state.established_mut(cid) {
+                    chains.send.insert(route.actor.clone(), next);
+                }
+                self.note_sent_packet(state, cid);
             }
             self.note_sync_peer(state, cid, actor);
             if let TxPayload::EngineKickDevice { device_id } = &durable.payload {
