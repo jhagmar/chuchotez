@@ -187,7 +187,7 @@ fn coverage_remaining_branches() {
             applied = next;
         }
     }
-    let deleted_user = engine.delete_user(deleted_id.state, uid).expect("du");
+    let deleted_user = engine.delete_user(deleted_id.state, &rng, uid).expect("du");
     for rec in &deleted_user.persist {
         let _ = engine.apply(applied.clone(), rec);
     }

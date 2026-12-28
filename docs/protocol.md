@@ -1943,7 +1943,7 @@ declare class Engine {
     userId: UserId,
     policy: Policy,
   ): Result<CreateIdentityOk>
-  deleteUser(state: EngineState, userId: UserId): Result<MutateOk>
+  deleteUser(state: EngineState, rng: Rng, userId: UserId): Result<MutateOk>
   deleteIdentity(
     state: EngineState,
     rng: Rng,

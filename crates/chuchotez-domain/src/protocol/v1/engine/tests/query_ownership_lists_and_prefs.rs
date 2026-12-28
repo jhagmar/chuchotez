@@ -25,7 +25,9 @@ fn get_conversation_refuses_ids_that_do_not_own_the_row() {
 fn list_users_omits_a_deleted_user() {
     let (engine, rng, state) = unlock_tick();
     let (created, uid) = engine.create_user(state, &rng).expect("user");
-    let deleted = engine.delete_user(created.state, uid).expect("delete");
+    let deleted = engine
+        .delete_user(created.state, &rng, uid)
+        .expect("delete");
     assert!(
         engine.list_users(&deleted.state).expect("list").is_empty(),
         "list_users follows the live user set after delete_user"

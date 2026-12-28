@@ -487,7 +487,7 @@ fn tick_user_identity_invite() {
     engine
         .delete_identity(received.0.state.clone(), &rng, uid, iid)
         .expect("di");
-    engine.delete_user(received.0.state, uid).expect("du");
+    engine.delete_user(received.0.state, &rng, uid).expect("du");
     engine.lock();
     assert_eq!(
         engine.poll(&EngineState::new()).unwrap_err(),

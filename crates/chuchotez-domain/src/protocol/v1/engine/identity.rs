@@ -82,9 +82,11 @@ impl Engine {
         policy: Policy,
     ) -> Result<(MutateOk, IdentityId), EngineError> {
         let secret = self.engine_secret()?;
-        if !state.bodies().iter().any(
-            |t| matches!(&t.payload, TxPayload::EngineCreateUser { user_id: u } if u == &user_id),
-        ) {
+        if !state.users.contains_key(&user_id)
+            || !state.bodies().iter().any(
+                |t| matches!(&t.payload, TxPayload::EngineCreateUser { user_id: u } if u == &user_id),
+            )
+        {
             return Err(EngineError::UnknownIds);
         }
         let identity_id = IdentityId::from(rng.random32());
@@ -118,19 +120,34 @@ impl Engine {
     pub fn delete_user(
         &self,
         state: EngineState,
+        rng: &dyn Rng,
         user_id: UserId,
     ) -> Result<MutateOk, EngineError> {
+        if !state.users.contains_key(&user_id) {
+            return Err(EngineError::UnknownIds);
+        }
+        let identities: Vec<_> = state
+            .users
+            .get(&user_id)
+            .map(|user| user.identities.keys().copied().collect())
+            .unwrap_or_default();
+        let mut state = state;
+        let mut persist = Vec::new();
+        for identity_id in identities {
+            let mut left = self.delete_identity(state, rng, user_id, identity_id)?;
+            persist.append(&mut left.persist);
+            state = left.state;
+        }
         let secret = self.engine_secret()?;
-        self.mutate(
+        let mut ok = self.mutate(
             state,
             None,
             &secret,
             vec![TxPayload::EngineDeleteUser { user_id }],
-        )
-        .map(|mut ok| {
-            ok.state.users.remove(&user_id);
-            ok
-        })
+        )?;
+        ok.persist.extend(persist);
+        ok.state.users.remove(&user_id);
+        Ok(ok)
     }
 
     /// Delete an identity.
