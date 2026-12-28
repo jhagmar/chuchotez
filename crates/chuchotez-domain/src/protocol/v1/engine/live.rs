@@ -832,19 +832,24 @@ impl Engine {
                 }
                 for start in starts {
                     if let Some(mixed) = self.mixed_chain(state, cid, sort, &start, false) {
-                        let key = eph_mk(self.suite.hmac(), &mixed);
-                        if let Ok(packet) = open_plain(&self.suite, &key, body) {
-                            #[rustfmt::skip]
-                            let persist = self.on_established(state, rng, cid, now, &packet, false, actor.as_bytes())?;
-                            self.drop_mixed_shared(state, cid, false, start.epoch.as_u64());
-                            if matches!(packet, PacketPlain::TxFragMore(_) | PacketPlain::TxFragLast(_))
-                                && let Some(chains) = state.established_mut(cid)
-                            {
-                                let next = step(self.suite.hmac(), &mixed);
-                                chains.eph_recv.insert(actor.clone(), next);
+                        let mut cursor = mixed.clone();
+                        for _ in 0..=super::super::chain::SKIP_AHEAD {
+                            let key = eph_mk(self.suite.hmac(), &cursor);
+                            if let Ok(packet) = open_plain(&self.suite, &key, body) {
+                                #[rustfmt::skip]
+                                let persist = self.on_established(state, rng, cid, now, &packet, false, actor.as_bytes())?;
+                                self.drop_mixed_shared(state, cid, false, start.epoch.as_u64());
+                                if matches!(packet, PacketPlain::TxFragMore(_) | PacketPlain::TxFragLast(_))
+                                    && let Some(chains) = state.established_mut(cid)
+                                {
+                                    let next = step(self.suite.hmac(), &cursor);
+                                    chains.eph_recv.insert(actor.clone(), next);
+                                }
+                                #[rustfmt::skip]
+                                return Ok(Some(persist));
                             }
-                            #[rustfmt::skip]
-                            return Ok(Some(persist)); }
+                            cursor = step(self.suite.hmac(), &cursor);
+                        }
                     }
                     let mut cursor = start.clone();
                     for _ in 0..=super::super::chain::SKIP_AHEAD {

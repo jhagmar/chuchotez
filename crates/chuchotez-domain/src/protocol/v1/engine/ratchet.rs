@@ -156,7 +156,7 @@ impl Engine {
         if !mix_due(chain) {
             return None;
         }
-        let shared = next_shared(state, cid, from_us, chain.epoch.as_u64())?;
+        let shared = next_shared(state, cid, from_us)?;
         mix(self.suite.hmac(), chain, sort, &shared).ok()
     }
 
@@ -166,9 +166,9 @@ impl Engine {
         state: &mut EngineState,
         cid: ConversationId,
         from_us: bool,
-        epoch: u64,
+        _epoch: u64,
     ) {
-        let Some(wrap_tx) = next_shared_tx(state, cid, from_us, epoch) else {
+        let Some(wrap_tx) = next_shared_tx(state, cid, from_us) else {
             return;
         };
         state
@@ -343,36 +343,24 @@ fn mix_due(chain: &SendChain) -> bool {
 }
 
 /// The shared secret that belongs to the epoch we are about to enter.
-fn next_shared(
-    state: &EngineState,
-    cid: ConversationId,
-    from_us: bool,
-    epoch: u64,
-) -> Option<Secret> {
-    next_shared_row(state, cid, from_us, epoch).map(|(_, shared)| shared)
+fn next_shared(state: &EngineState, cid: ConversationId, from_us: bool) -> Option<Secret> {
+    next_shared_row(state, cid, from_us).map(|(_, shared)| shared)
 }
 
-fn next_shared_tx(
-    state: &EngineState,
-    cid: ConversationId,
-    from_us: bool,
-    epoch: u64,
-) -> Option<Tag> {
-    next_shared_row(state, cid, from_us, epoch).map(|(id, _)| id)
+fn next_shared_tx(state: &EngineState, cid: ConversationId, from_us: bool) -> Option<Tag> {
+    next_shared_row(state, cid, from_us).map(|(id, _)| id)
 }
 
 fn next_shared_row(
     state: &EngineState,
     cid: ConversationId,
     from_us: bool,
-    epoch: u64,
 ) -> Option<(Tag, Secret)> {
     let agreed = agreed_shareds(state, cid, from_us);
-    let epoch = usize::try_from(epoch).ok()?;
-    if agreed.len() < epoch.saturating_add(MIX_READY) {
+    if agreed.len() < MIX_READY {
         return None;
     }
-    agreed.into_iter().nth(epoch)
+    agreed.into_iter().next()
 }
 
 /// Shared secrets both sides have acknowledged, in the order they should be mixed.

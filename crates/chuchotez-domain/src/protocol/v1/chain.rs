@@ -441,17 +441,10 @@ pub(crate) fn open_at(
     now: u64,
     body: &[u8],
 ) -> Result<Opened, EngineError> {
-    if let Some(mixed) = mixed {
-        let key = mk(suite.hmac(), mixed);
-        if let Ok(packet) = open_plain(suite, &key, body) {
-            return Ok(Opened {
-                packet,
-                chain: step(suite.hmac(), mixed),
-                skipped: Vec::new(),
-                from_cache: false,
-                mk: key,
-            });
-        }
+    if let Some(mixed) = mixed
+        && let Ok(opened) = open_skip_ahead(suite, mixed, cached, now, body)
+    {
+        return Ok(opened);
     }
     open_skip_ahead(suite, start, cached, now, body)
 }
@@ -1102,6 +1095,12 @@ mod tests {
         let opened0 = open_at(&s, &chain, Some(&mixed), &[], 10, &plain_body).expect("plain");
         assert_eq!(opened0.chain.packet_seq, PacketSeq::from_u64(1));
         assert_eq!(opened0.chain.epoch, PacketEpoch::from_u64(0));
+        let later = step(s.hmac(), &mixed);
+        let later_body = seal_packet(&s, &rng, &mk(s.hmac(), &later), &plain).expect("seal1");
+        let opened_later =
+            open_at(&s, &chain, Some(&mixed), &[], 10, &later_body).expect("mixed skip");
+        assert_eq!(opened_later.chain.epoch, PacketEpoch::from_u64(1));
+        assert_eq!(opened_later.chain.packet_seq, PacketSeq::from_u64(2));
     }
 
     #[test]
