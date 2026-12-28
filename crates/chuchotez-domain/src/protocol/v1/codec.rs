@@ -1025,9 +1025,14 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
                     "expires",
                 ],
             )?;
+            let policy = parse_policy(get_str(m, "policy")?).ok_or(())?;
+            let intake_pk = take_enc(b64u, m, "intake_pk")?;
+            if intake_pk.as_bytes().len() != super::kem::kem_pk_len(policy) {
+                return Err(());
+            }
             Ok(TxPayload::Notice(TxNotice {
-                policy: parse_policy(get_str(m, "policy")?).ok_or(())?,
-                intake_pk: take_enc(b64u, m, "intake_pk")?,
+                policy,
+                intake_pk,
                 persistents: parse_durable_list(get(m, "persistents")?)?,
                 ephemerals: parse_ephemeral_list(get(m, "ephemerals")?)?,
                 expires: UnixSeconds::from_u64(get_u64(m, "expires")?),

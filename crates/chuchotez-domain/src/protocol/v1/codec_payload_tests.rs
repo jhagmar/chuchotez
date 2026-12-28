@@ -105,7 +105,7 @@ fn payload_roundtrips() {
     roundtrip(TxPayload::GroupLeave);
     roundtrip(TxPayload::Notice(TxNotice {
         policy: Policy::Hybrid,
-        intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1, 2, 3]),
+        intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 1216]),
         persistents: vec![ch()],
         ephemerals: vec![eph()],
         expires: UnixSeconds::from_u64(9),
@@ -372,7 +372,7 @@ fn payload_roundtrips() {
     for p in [
         TxPayload::Notice(TxNotice {
             policy: Policy::Classic,
-            intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1]),
+            intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 32]),
             persistents: vec![ch()],
             ephemerals: vec![eph()],
             expires: UnixSeconds::from_u64(1),

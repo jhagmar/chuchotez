@@ -46,3 +46,25 @@ fn payload_from_json_refuses_non_nfc_emoji() {
         "TxReaction.emoji is NFC"
     );
 }
+
+#[test]
+fn notice_refuses_wrong_length_intake_pk() {
+    let json = Json::Object(vec![
+        ("type".into(), Json::String("v1-handshake-notice".into())),
+        ("policy".into(), Json::String("Classic".into())),
+        ("intake_pk".into(), Json::String("00".into())),
+        (
+            "persistents".into(),
+            Json::Array(vec![Json::Object(vec![
+                ("kind".into(), Json::String("nostr".into())),
+                ("address".into(), Json::String("wss://relay.example".into())),
+            ])]),
+        ),
+        ("ephemerals".into(), Json::Array(Vec::new())),
+        ("expires".into(), Json::Number(1)),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &json).is_err(),
+        "Classic PublicKey is 32 bytes"
+    );
+}
