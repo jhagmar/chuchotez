@@ -82,9 +82,19 @@ impl Engine {
             self.dek = Some(AeadKey::from_bytes(rng.random32().into_bytes()));
             self.header = None;
         }
-        if state.device.keys.is_none() {
+        let keys_match = state.device.keys.as_ref().is_some_and(|keys| {
+            keys.enc.public_bytes().len() == super::super::kem_pk_len(policy)
+                && keys.sign.public_bytes().len() == super::super::sign::sign_pk_len(policy)
+        });
+        if !keys_match {
+            let id = state
+                .device
+                .keys
+                .as_ref()
+                .map(|keys| keys.id)
+                .unwrap_or_else(|| super::super::DeviceId::from(rng.random32()));
             state.device.keys = Some(DeviceKeys {
-                id: super::super::DeviceId::from(rng.random32()),
+                id,
                 enc: self
                     .suite
                     .kem()

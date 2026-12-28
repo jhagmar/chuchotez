@@ -63,3 +63,4 @@ mod ticket_receive_and_notice_bounds;
 mod vault_header_fold_lock_and_rewrap;
 mod vault_persist_records_and_apply;
 mod watermark_expire_live_ack_and_fold_fields;
+mod wrap_dek_mints_device_keys_for_the_requested_policy;
