@@ -416,3 +416,61 @@ fn duplicate_persistent_ingest_of_a_live_tx_stores_last_ack() {
         "ingest from a DurableChannel stores last Persistent ack when set_xor matches after merge"
     );
 }
+
+#[test]
+fn live_ack_advances_the_send_chain() {
+    let mut pair = super::support::established_pair_with_ephemeral();
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "one", None)
+        .expect("one")
+        .state;
+    for write in pair.ada.eph_writes.clone() {
+        pair.bob = pair
+            .engine
+            .ingest_ephemeral_packet(pair.bob, &pair.rng, write.channel, write.tag, &write.body)
+            .expect("eph")
+            .state;
+    }
+    for write in pair.bob.eph_writes.clone() {
+        pair.ada = pair
+            .engine
+            .ingest_ephemeral_packet(pair.ada, &pair.rng, write.channel, write.tag, &write.body)
+            .expect("ack")
+            .state;
+    }
+    pair.ada.eph_writes.clear();
+    pair.bob.eph_writes.clear();
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "two", None)
+        .expect("two")
+        .state;
+    for write in pair.ada.eph_writes.clone() {
+        pair.bob = pair
+            .engine
+            .ingest_ephemeral_packet(pair.bob, &pair.rng, write.channel, write.tag, &write.body)
+            .expect("second live packet opens after the live ack")
+            .state;
+    }
+    match pair
+        .engine
+        .get_conversation(
+            &pair.bob,
+            pair.ie_uid,
+            pair.ie_iid,
+            pair.bob_ids.conversation_id,
+        )
+        .expect("dm")
+    {
+        crate::protocol::v1::Conversation::DirectMessage(dm) => {
+            assert!(
+                dm.messages.iter().any(|item| {
+                    matches!(&item.item, crate::protocol::v1::ChatItem::Text(text) if text.body == "two")
+                }),
+                "the second live message is stored after the live ack advanced send"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}

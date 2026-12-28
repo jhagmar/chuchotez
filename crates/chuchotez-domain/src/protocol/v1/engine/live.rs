@@ -135,11 +135,28 @@ impl Engine {
             }
         }
         let before = chains.live_pending.len();
+        let settled: Vec<_> = chains
+            .live_pending
+            .iter()
+            .filter(|pending| pending.acks >= pending.needed)
+            .cloned()
+            .collect();
         chains
             .live_pending
             .retain(|pending| pending.acks < pending.needed);
         if chains.live_pending.len() < before {
             chains.live_until = Some(now.saturating_add(LIVE_SECS));
+        }
+        if let Some(last) = settled.last() {
+            let ahead = chains
+                .send
+                .get(&last.actor)
+                .is_none_or(|stored| chain_ahead(&last.sealed_to, stored));
+            if ahead {
+                chains
+                    .send
+                    .insert(last.actor.clone(), last.sealed_to.clone());
+            }
         }
     }
 
