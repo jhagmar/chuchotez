@@ -254,6 +254,9 @@ impl Engine {
                 .try_into()
                 .map_err(|_| EngineError::MalformedPersist)?,
         ));
+        if seq.as_u64() == u64::MAX {
+            return Err(EngineError::MalformedPersist);
+        }
         let secret = match &body.payload {
             TxPayload::EngineInit
             | TxPayload::EngineSetDefaults { .. }
