@@ -39,4 +39,30 @@ fn query_local_prefs_are_this_members_prefs() {
         }
         other => panic!("{other:?}"),
     }
+    let local = ConversationPrefs {
+        read_receipts: false,
+        online_visible: true,
+        send_typing: true,
+        disappear_after: None,
+        notification_privacy: NotificationPrivacy::Name,
+        wake: None,
+    };
+    pair.ada = pair
+        .engine
+        .set_conversation_prefs(pair.ada, &pair.rng, pair.ada_ids, local)
+        .expect("local")
+        .state;
+    match pair
+        .engine
+        .get_conversation(&pair.ada, pair.uid, pair.iid, pair.ada_ids.conversation_id)
+        .expect("q2")
+    {
+        Conversation::DirectMessage(dm) => {
+            assert!(
+                !dm.local_prefs.read_receipts,
+                "QueryLocalPrefs follows this member's TxPrefs"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
 }

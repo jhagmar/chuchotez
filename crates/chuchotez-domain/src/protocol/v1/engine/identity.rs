@@ -607,12 +607,8 @@ impl Engine {
             chains.notification_privacy = Some(prefs.notification_privacy);
             chains.presence_sent = false;
         }
-        ok.pings
-            .extend(self.fill_ping(&ok.state, ids.conversation_id));
-        if super::group::group_live(&ok.state, ids.conversation_id).is_some() {
-            let secret = self.conv_secret(&ok.state, &ids.conversation_id)?;
-            ok = self.finish_chat(ok, ids.conversation_id, &secret, &payload)?;
-        }
+        let secret = self.conv_secret(&ok.state, &ids.conversation_id)?;
+        ok = self.finish_chat(ok, ids.conversation_id, &secret, &payload)?;
         Ok(ok)
     }
 }
