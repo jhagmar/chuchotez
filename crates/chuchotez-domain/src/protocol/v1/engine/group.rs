@@ -1266,7 +1266,7 @@ impl Engine {
             identity,
             invite.group_id,
             IdentityNode {
-                kind: IdentityConversation::Group(GroupPhase::Offer(GroupOffer {
+                kind: IdentityConversation::Group(GroupPhase::Offer(Box::new(GroupOffer {
                     secret: Secret::from_bytes(secret),
                     name: invite.name.clone(),
                     photo: invite.photo.clone(),
@@ -1278,7 +1278,7 @@ impl Engine {
                         .unwrap_or(invite.group_id),
                     persistents: invite.persistents.clone(),
                     ephemerals: invite.ephemerals.clone(),
-                })),
+                }))),
             },
         );
         Ok(())
@@ -1967,7 +1967,7 @@ pub(super) fn parse_group(
     let owner = decode_vec(b64u, field("owner")?)?;
     if m.iter().any(|(k, _)| k == "offer") {
         let from = ConversationId::from_bytes(decode32(b64u, field("from")?)?);
-        return Ok(GroupPhase::Offer(GroupOffer {
+        return Ok(GroupPhase::Offer(Box::new(GroupOffer {
             secret,
             name,
             photo: match optional_field(m, "photo") {
@@ -1997,7 +1997,7 @@ pub(super) fn parse_group(
                     .map_err(|_| EngineError::MalformedPersist)?,
                 None => Vec::new(),
             },
-        }));
+        })));
     }
     let epoch = match field("epoch")? {
         Json::Number(n) => *n,

@@ -615,26 +615,6 @@ pub(super) fn latest_disappear(state: &EngineState, cid: ConversationId) -> Opti
     best.map(|(_, _, _, secs)| secs)
 }
 
-fn latest_online(state: &EngineState, cid: ConversationId) -> Option<bool> {
-    let mut best: Option<(u64, u64, [u8; 32], bool)> = None;
-    for (id, tx) in state.body_pairs() {
-        if tx.conversation_id != cid {
-            continue;
-        }
-        let TxPayload::Prefs(prefs) = &tx.payload else {
-            continue;
-        };
-        let idb = *id.as_bytes();
-        let replace = best.as_ref().is_none_or(|(wall, counter, prev, _)| {
-            (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
-        });
-        if replace {
-            best = Some((tx.hlc.wall_ms, tx.hlc.counter, idb, prefs.online_visible));
-        }
-    }
-    best.map(|(_, _, _, online)| online)
-}
-
 fn peer_wake(engine: &Engine, state: &EngineState, cid: ConversationId) -> Option<Wake> {
     let parent = state.established_parent(cid)?;
     let (_, signing) = local_material(engine, state, cid)?;
@@ -777,7 +757,6 @@ mod tests {
         use super::super::super::{ConversationId, OnWirePrefs};
         use super::super::state::EngineState;
         use super::latest_disappear;
-        use super::latest_online;
         let cid = ConversationId::from_bytes([4; 32]);
         let other = ConversationId::from_bytes([5; 32]);
         let mut state = EngineState::default();
@@ -862,7 +841,6 @@ mod tests {
             )
             .expect("tx");
         assert_eq!(latest_disappear(&state, cid), Some(Some(9)));
-        assert_eq!(latest_online(&state, cid), Some(false));
         assert!(super::latest_wire(&state, cid).is_some());
         state
             .insert_body(

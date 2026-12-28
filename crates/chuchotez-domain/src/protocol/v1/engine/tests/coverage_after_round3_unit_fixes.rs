@@ -1085,7 +1085,7 @@ fn put_group_offer(state: &mut EngineState, cid: ConversationId) {
         cid,
         super::super::state::IdentityNode {
             kind: super::super::party::IdentityConversation::Group(
-                super::super::party::GroupPhase::Offer(super::super::party::GroupOffer {
+                super::super::party::GroupPhase::Offer(Box::new(super::super::party::GroupOffer {
                     secret: crate::protocol::v1::Secret::from_bytes([3; 32]),
                     name: DisplayName::try_from("Offer").expect("n"),
                     photo: None,
@@ -1098,7 +1098,7 @@ fn put_group_offer(state: &mut EngineState, cid: ConversationId) {
                     from_conversation_id: cid,
                     persistents: Vec::new(),
                     ephemerals: Vec::new(),
-                }),
+                })),
             ),
         },
     );

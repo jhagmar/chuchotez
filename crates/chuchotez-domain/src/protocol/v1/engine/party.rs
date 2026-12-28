@@ -657,7 +657,7 @@ pub(super) enum GroupPhase {
     /// Owner or accepted member.
     Live(Box<GroupLive>),
     /// Invitee has the wrapped secret and has not accepted.
-    Offer(GroupOffer),
+    Offer(Box<GroupOffer>),
     /// Terminal group failure.
     Failed(GroupEnd),
 }
