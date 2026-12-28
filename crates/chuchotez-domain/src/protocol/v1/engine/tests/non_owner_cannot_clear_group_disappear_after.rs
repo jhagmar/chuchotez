@@ -37,7 +37,7 @@ fn non_owner_cannot_clear_group_disappear_after() {
     pair.ada = ack_all(&pair.engine, pair.ada);
     pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &writes);
     let err = pair.engine.set_conversation_prefs(
-        pair.bob,
+        pair.bob.clone(),
         &pair.rng,
         member_ids,
         ConversationPrefs {
@@ -53,5 +53,40 @@ fn non_owner_cannot_clear_group_disappear_after() {
         err.unwrap_err(),
         EngineError::NotOwner,
         "group disappear_after is owner-only, including clearing it"
+    );
+    let (_, bob_pk, _) = super::support::signing_secret(&pair.bob, pair.ie_uid, pair.ie_iid);
+    let forged = crate::protocol::v1::Tag::from_bytes([0x77; 32]);
+    pair.bob
+        .insert_body(
+            forged,
+            crate::protocol::v1::payload::DurableBody {
+                conversation_id: gid,
+                hlc: crate::protocol::v1::payload::Hlc {
+                    wall_ms: u64::MAX,
+                    counter: 0,
+                },
+                payload: crate::protocol::v1::payload::TxPayload::Prefs(
+                    crate::protocol::v1::OnWirePrefs {
+                        read_receipts: true,
+                        online_visible: true,
+                        send_typing: true,
+                        disappear_after: None,
+                        wake: None,
+                    },
+                ),
+            },
+        )
+        .expect("forged prefs");
+    pair.bob
+        .established_mut(gid)
+        .expect("group")
+        .chat_senders
+        .insert(forged, crate::protocol::v1::Actor::signing(bob_pk));
+    let expire = pair.engine.expire_at(&pair.bob, gid).expect("expire");
+    let now = pair.bob.ticked.expect("tick");
+    assert_eq!(
+        expire.as_u64(),
+        now.as_u64().saturating_add(60),
+        "group disappear_after follows the owner TxPrefs"
     );
 }

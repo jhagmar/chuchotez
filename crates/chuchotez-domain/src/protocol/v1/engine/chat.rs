@@ -540,6 +540,12 @@ fn group_member_pings(state: &EngineState, cid: ConversationId) -> Vec<PingTarge
 }
 
 pub(super) fn latest_disappear(state: &EngineState, cid: ConversationId) -> Option<Option<u64>> {
+    let owner =
+        super::group::group_live(state, cid).map(|live| live.owner_signing_pk.as_bytes().to_vec());
+    let senders = state
+        .established(cid)
+        .map(|chains| chains.chat_senders.clone())
+        .unwrap_or_default();
     let mut best: Option<(u64, u64, [u8; 32], Option<u64>)> = None;
     for (id, tx) in state.body_pairs() {
         if tx.conversation_id != cid {
@@ -548,6 +554,14 @@ pub(super) fn latest_disappear(state: &EngineState, cid: ConversationId) -> Opti
         let TxPayload::Prefs(prefs) = &tx.payload else {
             continue;
         };
+        if let Some(owner) = &owner {
+            let Some(sender) = senders.get(&id) else {
+                continue;
+            };
+            if sender.as_bytes() != owner.as_slice() {
+                continue;
+            }
+        }
         let idb = *id.as_bytes();
         let replace = best.as_ref().is_none_or(|(wall, counter, prev, _)| {
             (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
