@@ -117,6 +117,12 @@ impl Engine {
         state: &EngineState,
         ids: &ConversationRef,
     ) -> Result<String, EngineError> {
+        match state.scope_of(ids.conversation_id) {
+            Some(super::state::ConversationScope::Identity { user, identity })
+                if user == ids.user_id && identity == ids.identity_id => {}
+            Some(super::state::ConversationScope::Device) => {}
+            _ => return Err(EngineError::UnknownIds),
+        }
         let ticket = state
             .ticket(ids.conversation_id)
             .ok_or(EngineError::UnknownIds)?;
