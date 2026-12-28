@@ -139,6 +139,9 @@ impl Engine {
                 ..
             } = &tx.payload
                 && state.display_name(*identity_id).is_none()
+                && state
+                    .identity(*user_id, *identity_id)
+                    .is_some_and(|row| !row.deleted)
             {
                 blocked.push(BlockedIdentity {
                     user_id: *user_id,

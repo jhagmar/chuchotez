@@ -68,6 +68,7 @@ mod nfc_refuses_precomposed_starter_plus_mark;
 mod non_owner_cannot_clear_group_disappear_after;
 mod packet_pad_and_open;
 mod peer_ingest_applies_group_name_and_photo;
+mod poll_blocked_omits_a_deleted_identity;
 mod poll_listen_and_host_cycle;
 mod poll_queues_and_advertise_json;
 mod query_adt_debug;
