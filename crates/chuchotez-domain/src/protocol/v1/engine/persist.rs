@@ -244,10 +244,8 @@ impl Engine {
             _ => match self.conv_secret(&state, &body.conversation_id) {
                 Ok(secret) => secret,
                 Err(EngineError::UnknownIds) => {
-                    let Some(expected) = state.persist_log.get(&seq).copied() else {
-                        return Err(EngineError::UnknownIds);
-                    };
-                    let mut found = None;
+                    let expected = state.persist_log.get(&seq).copied();
+                    let mut matches = Vec::new();
                     for (cid, ticket, _) in handshake_rows(&state) {
                         if cid == body.conversation_id || state.is_inviter(cid) {
                             continue;
@@ -258,12 +256,17 @@ impl Engine {
                         {
                             continue;
                         }
-                        if self.tx_id(&ticket.secret, &body.payload) != expected {
+                        if let Some(tx_id) = expected
+                            && self.tx_id(&ticket.secret, &body.payload) != tx_id
+                        {
                             continue;
                         }
-                        rekey_conversation(&mut state, cid, body.conversation_id);
-                        found = Some(ticket.secret);
-                        break;
+                        matches.push((cid, ticket.secret));
+                    }
+                    let mut found = None;
+                    if let [(cid, secret)] = matches.as_slice() {
+                        rekey_conversation(&mut state, *cid, body.conversation_id);
+                        found = Some(*secret);
                     }
                     found.ok_or(EngineError::UnknownIds)?
                 }
@@ -294,9 +297,6 @@ impl Engine {
         self.apply_engine_payload(&mut state, &engine_payload);
         self.apply_group_payload(&mut state, conversation_id, &engine_payload)?;
         self.absorb_peer_wraps(&mut state, conversation_id);
-        if let TxPayload::SyncDek { ct } = &engine_payload {
-            self.hold_sync_dek(&state, ct)?;
-        }
         if let Some(device_id) = kick {
             self.note_device_kick(&mut state, device_id)?;
         }
