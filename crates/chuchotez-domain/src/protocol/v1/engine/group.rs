@@ -1374,14 +1374,36 @@ impl Engine {
                     live.list_from,
                     live.prior_secrets.clone(),
                 ),
-                _ => (
-                    self.defaults.persistents().to_vec(),
-                    self.defaults.ephemerals().to_vec(),
-                    Vec::new(),
-                    super::chains::EstablishedChains::default(),
-                    super::super::payload::time_bin(state.ticked.expect("ticked")),
-                    Vec::new(),
-                ),
+                Some(GroupPhase::Offer(offer)) => {
+                    let defaults = self.get_defaults(state)?;
+                    (
+                        if offer.persistents.is_empty() {
+                            defaults.persistents().to_vec()
+                        } else {
+                            offer.persistents.clone()
+                        },
+                        if offer.persistents.is_empty() && offer.ephemerals.is_empty() {
+                            defaults.ephemerals().to_vec()
+                        } else {
+                            offer.ephemerals.clone()
+                        },
+                        Vec::new(),
+                        super::chains::EstablishedChains::default(),
+                        super::super::payload::time_bin(state.ticked.expect("ticked")),
+                        Vec::new(),
+                    )
+                }
+                _ => {
+                    let defaults = self.get_defaults(state)?;
+                    (
+                        defaults.persistents().to_vec(),
+                        defaults.ephemerals().to_vec(),
+                        Vec::new(),
+                        super::chains::EstablishedChains::default(),
+                        super::super::payload::time_bin(state.ticked.expect("ticked")),
+                        Vec::new(),
+                    )
+                }
             };
         if let Some(phase) = group_phase_mut(state, cid) {
             *phase = GroupPhase::Live(Box::new(GroupLive {
