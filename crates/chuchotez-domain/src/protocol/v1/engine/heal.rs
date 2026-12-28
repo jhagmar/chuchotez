@@ -1,12 +1,12 @@
 //! XOR binary search for a mismatched transaction set.
 
 use super::super::Actor;
-use super::super::chain::{SendChain, eph_mk, join, mk, seal_packet, step};
+use super::super::chain::{SendChain, eph_mk, mk, seal_packet, step};
 use super::super::payload::{
     ConversationSort, PacketHealHalfXor, PacketHealHave, PacketHealWant, PacketPlain, time_bin,
 };
 use super::super::{
-    ConversationId, DurableChannel, EngineError, EphemeralChannel, Secret, Tag, UnixSeconds,
+    ConversationId, DurableChannel, EngineError, EphemeralChannel, Secret, Tag, TagKey, UnixSeconds,
 };
 use super::Engine;
 use super::helpers::{in_ack_set, invite_tag, notice_for, set_xor_on};
@@ -352,10 +352,15 @@ impl Engine {
         let actor = send.actor;
         let persist_tag = send.tag;
         let eph_tag = send.eph_tag;
-        let origin = match state.chains(cid).and_then(|c| c.send.get(&actor).cloned()) {
-            Some(chain) => chain,
-            None => join(self.suite.hmac(), &secret, sort, actor.as_bytes())?,
+        let route = super::live::LiveRoute {
+            sort,
+            persistents: durable_ch.clone(),
+            ephemerals: eph_ch.clone(),
+            send_tag_key: TagKey::from_bytes([0; 32]),
+            eph_send_tag_key: TagKey::from_bytes([0; 32]),
+            actor: actor.clone(),
         };
+        let origin = self.sending_chain(state, cid, &secret, &route)?;
         let live = state
             .chains(cid)
             .and_then(|c| c.live_until)

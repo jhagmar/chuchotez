@@ -57,6 +57,7 @@ mod handshake_sync_invite_and_failed_parse;
 mod handshake_sync_mint_rekey_and_codec;
 mod handshake_xor_ack_refuses_a_nonempty_actor_id;
 mod heal_established_live_and_fallback;
+mod heal_probe_does_not_reuse_a_live_pending_packet_seq;
 mod heal_searches_then_retransmits_and_falls_back;
 mod host_cycle_acks_a_post_and_a_blob;
 mod identity_delete_and_text_gates;
