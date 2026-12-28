@@ -128,6 +128,7 @@ impl Engine {
             .insert(actor, TypingNote { composing, at });
     }
 
+    #[cfg(test)]
     pub(super) fn note_presence(
         &self,
         state: &mut EngineState,

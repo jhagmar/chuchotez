@@ -532,6 +532,7 @@ impl Engine {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn apply_group_payload(
         &self,
         state: &mut EngineState,
@@ -626,7 +627,8 @@ impl Engine {
         self.note_accept_applied(state, group_id, send_tag_key, eph_send_tag_key)
     }
 
-    fn apply_local_accept(
+    #[rustfmt::skip]
+    pub(super) fn apply_local_accept(
         &self,
         state: &mut EngineState,
         group_id: ConversationId,
@@ -636,37 +638,34 @@ impl Engine {
         let Some(GroupPhase::Offer(offer)) = group_phase(state, group_id).cloned() else {
             return Ok(());
         };
-        let Some((user, identity)) = self.owner_ids(state, group_id) else {
-            return Ok(());
-        };
-        let (_, enc_pk, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
-        let member = GroupMember {
-            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
-            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(enc_pk),
-            send_tag_key,
-            eph_send_tag_key,
-        };
-        let list_from = super::super::payload::time_bin(state.ticked.expect("ticked"));
-        let phase = group_phase_mut(state, group_id).expect("offer");
-        *phase = GroupPhase::Live(Box::new(GroupLive {
-            secret: offer.secret,
-            prior_secrets: Vec::new(),
-            name: offer.name,
-            photo: offer.photo,
-            owner_signing_pk: offer.owner_signing_pk,
-            persistents: if offer.persistents.is_empty() {
-                self.defaults.persistents().to_vec()
-            } else {
-                offer.persistents
-            },
-            ephemerals: offer.ephemerals,
-            members: vec![member],
-            pending: Vec::new(),
-            epoch: 0,
-            log: std::collections::BTreeMap::new(),
-            chains: super::chains::EstablishedChains::default(),
-            list_from,
-        }));
+        if let Some((user, identity)) = self.owner_ids(state, group_id) {
+            let (_, enc_pk, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
+            let member = GroupMember {
+                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
+                encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(enc_pk),
+                send_tag_key,
+                eph_send_tag_key,
+            };
+            let list_from = super::super::payload::time_bin(state.ticked.expect("ticked"));
+            let phase = group_phase_mut(state, group_id).expect("offer");
+            *phase = GroupPhase::Live(Box::new(GroupLive {
+                secret: offer.secret,
+                prior_secrets: Vec::new(),
+                name: offer.name,
+                photo: offer.photo,
+                owner_signing_pk: offer.owner_signing_pk,
+                persistents: if offer.persistents.is_empty() {
+                    self.defaults.persistents().to_vec()
+                } else {
+                    offer.persistents
+                },
+                ephemerals: offer.ephemerals,
+                members: vec![member],
+                pending: Vec::new(),
+                epoch: 0,
+                log: std::collections::BTreeMap::new(),
+                chains: super::chains::EstablishedChains::default(),
+                list_from, })); }
         Ok(())
     }
 
@@ -709,6 +708,7 @@ impl Engine {
         Ok(())
     }
 
+    #[rustfmt::skip]
     fn group_cid_for(
         &self,
         state: &EngineState,
@@ -741,17 +741,7 @@ impl Engine {
                     {
                         continue;
                     }
-                    let Some(chains) = state.established(*group_id) else {
-                        continue;
-                    };
-                    if chains
-                        .ratchet
-                        .unused
-                        .iter()
-                        .any(|sk| sk.tx_id == wrap.advertise_tx)
-                    {
-                        return *group_id;
-                    }
+                    if let Some(chains) = state.established(*group_id) && chains.ratchet.unused.iter().any(|sk| sk.tx_id == wrap.advertise_tx) { return *group_id; }
                 }
             }
         }
@@ -860,17 +850,8 @@ impl Engine {
             live.chains.send.clear();
             live.chains.recv.clear();
             if let Some(sign) = local.clone() {
-                let chain = super::super::chain::join(
-                    self.suite.hmac(),
-                    &live.secret,
-                    super::super::payload::ConversationSort::Group,
-                    &sign,
-                )?;
-                live.chains
-                    .send
-                    .insert(crate::protocol::v1::Actor::signing(sign), chain);
-            }
-        }
+                let chain = super::super::chain::join(self.suite.hmac(), &live.secret, super::super::payload::ConversationSort::Group, &sign)?;
+                live.chains.send.insert(crate::protocol::v1::Actor::signing(sign), chain); } }
         Ok(())
     }
 
@@ -953,7 +934,7 @@ impl Engine {
         best.map(|(_, _, id, pk)| (id, pk))
     }
 
-    fn wrap_already_posted(
+    pub(super) fn wrap_already_posted(
         &self,
         state: &EngineState,
         gid: ConversationId,
@@ -1013,21 +994,19 @@ impl Engine {
         let Some(live) = group_live(state, ids.conversation_id) else {
             return Ok(());
         };
-        let Some((user, identity)) = self.owner_ids(state, ids.conversation_id) else {
-            return Ok(());
-        };
-        let Ok((_, _, sign_pk, _, _)) = self.identity_secret(state, &user, &identity) else {
-            return Ok(());
-        };
-        let local = crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk);
-        let others: Vec<_> = live
-            .members
-            .iter()
-            .filter(|member| member.signing_pk != local)
-            .cloned()
-            .collect();
-        for member in others {
-            self.post_group_wrap(state, rng, ids.conversation_id, &member)?;
+        if let Some((user, identity)) = self.owner_ids(state, ids.conversation_id)
+            && let Ok((_, _, sign_pk, _, _)) = self.identity_secret(state, &user, &identity)
+        {
+            let local = crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk);
+            let others: Vec<_> = live
+                .members
+                .iter()
+                .filter(|member| member.signing_pk != local)
+                .cloned()
+                .collect();
+            for member in others {
+                self.post_group_wrap(state, rng, ids.conversation_id, &member)?;
+            }
         }
         Ok(())
     }

@@ -323,12 +323,8 @@ impl Engine {
                 state.next_seq = seq.saturating_add(1);
             }
             state.persist_log.insert(seq, tx_id);
-            self.spawn_from_local_confirm(
-                &mut state,
-                existing.conversation_id,
-                &existing.payload,
-                actor.as_deref(),
-            )?;
+            #[rustfmt::skip]
+            self.spawn_from_local_confirm(&mut state, existing.conversation_id, &existing.payload, actor.as_deref())?;
             return Ok(state);
         }
         let kick = match &body.payload {
@@ -351,18 +347,10 @@ impl Engine {
         {
             chains.chat_senders.insert(tx_id, sender);
         }
-        self.spawn_from_local_confirm(
-            &mut state,
-            conversation_id,
-            &engine_payload,
-            actor.as_deref(),
-        )?;
-        self.apply_group_payload_from(
-            &mut state,
-            conversation_id,
-            &engine_payload,
-            actor.as_deref(),
-        )?;
+        #[rustfmt::skip]
+        self.spawn_from_local_confirm(&mut state, conversation_id, &engine_payload, actor.as_deref())?;
+        #[rustfmt::skip]
+        self.apply_group_payload_from(&mut state, conversation_id, &engine_payload, actor.as_deref())?;
         self.absorb_peer_wraps(&mut state, conversation_id);
         if let Some(device_id) = kick {
             self.note_device_kick(&mut state, device_id)?;
@@ -764,15 +752,11 @@ fn parse_handshake_holds(
             return Err(EngineError::MalformedPersist);
         };
         let get = |k: &str| m.iter().find(|(n, _)| n == k).map(|(_, v)| v);
-        let conversation_id = ConversationId::from_bytes(decode_fold32(
-            b64u,
-            get("conversation_id").ok_or(EngineError::MalformedPersist)?,
-        )?);
+        #[rustfmt::skip]
+        let conversation_id = ConversationId::from_bytes(decode_fold32(b64u, get("conversation_id").ok_or(EngineError::MalformedPersist)?)?);
         let channel = parse_fold_channel(get("channel").ok_or(EngineError::MalformedPersist)?)?;
-        let tag = Tag::from_bytes(decode_fold32(
-            b64u,
-            get("tag").ok_or(EngineError::MalformedPersist)?,
-        )?);
+        #[rustfmt::skip]
+        let tag = Tag::from_bytes(decode_fold32(b64u, get("tag").ok_or(EngineError::MalformedPersist)?)?);
         let body = decode_fold_bstr(b64u, get("body").ok_or(EngineError::MalformedPersist)?)?;
         if body.len() != super::super::payload::PACKET_LEN {
             return Err(EngineError::MalformedPersist);
@@ -874,11 +858,10 @@ enum LocalHandshake {
     },
 }
 
+type PersistPlain = (DurableBody, Option<LocalHandshake>, Option<Vec<u8>>);
+
 impl Engine {
-    fn persist_plain(
-        &self,
-        json: &Json,
-    ) -> Result<(DurableBody, Option<LocalHandshake>, Option<Vec<u8>>), EngineError> {
+    fn persist_plain(&self, json: &Json) -> Result<PersistPlain, EngineError> {
         if let Ok(body) = durable_body_from_json(self.suite.b64u(), json) {
             return Ok((body, None, None));
         }

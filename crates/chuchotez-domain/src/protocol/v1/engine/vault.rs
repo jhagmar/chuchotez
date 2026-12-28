@@ -467,9 +467,8 @@ impl Engine {
         body: &DurableBody,
         actor: &[u8],
     ) -> Result<Vec<u8>, EngineError> {
-        let Json::Object(mut members) = durable_body_to_json(self.suite.b64u(), body) else {
-            return Err(EngineError::MalformedPersist);
-        };
+        #[rustfmt::skip]
+        let Json::Object(mut members) = durable_body_to_json(self.suite.b64u(), body) else { return Err(EngineError::MalformedPersist); };
         members.push((
             "actor".into(),
             super::super::codec::bstr(self.suite.b64u(), actor),

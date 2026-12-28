@@ -845,9 +845,7 @@ impl Engine {
                                     let next = step(self.suite.hmac(), &cursor);
                                     chains.eph_recv.insert(actor.clone(), next);
                                 }
-                                #[rustfmt::skip]
-                                return Ok(Some(persist));
-                            }
+                                return Ok(Some(persist)); }
                             cursor = step(self.suite.hmac(), &cursor);
                         }
                     }

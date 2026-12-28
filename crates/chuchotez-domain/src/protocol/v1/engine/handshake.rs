@@ -394,10 +394,8 @@ impl Engine {
         let Some(notice) = notice_for(state, cid) else {
             return;
         };
-        let Some(sk) = state.intake_secret(cid) else {
-            return;
-        };
-        if let Ok(shared) = self.unwrap_shared(notice.policy, &sk, &intro.seed_ct)
+        if let Some(sk) = state.intake_secret(cid)
+            && let Ok(shared) = self.unwrap_shared(notice.policy, &sk, &intro.seed_ct)
             && let Some(mut party) = state.party_mut(cid)
             && let Some(invitee) = party.invitee_mut()
         {

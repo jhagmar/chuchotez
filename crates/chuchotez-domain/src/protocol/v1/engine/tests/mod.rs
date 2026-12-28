@@ -12,6 +12,7 @@ mod apply_refuses_persist_seq_u64_max;
 mod apply_restores_group_leave_accept_and_reject;
 mod audit_flaws;
 mod coverage_after_audit_fixes;
+mod coverage_after_round3_unit_fixes;
 mod coverage_audit_fixes;
 mod coverage_audit_round2;
 mod coverage_audit_round3;
