@@ -641,10 +641,18 @@ impl Engine {
         let list_from = live.list_from;
         let label = ConversationSort::Group.persist_label().expect("label");
         let w = time_bin(now);
+        let mut bins = Vec::new();
+        for n in list_from.as_u64()..=w.saturating_add(1).as_u64() {
+            bins.push(TimeBin::from_u64(n));
+        }
+        for bin in listen_bins(w) {
+            if !bins.contains(&bin) {
+                bins.push(bin);
+            }
+        }
         for send_tag_key in keys {
-            for n in list_from.as_u64()..=w.saturating_add(1).as_u64() {
-                let bin = TimeBin::from_u64(n);
-                if bin_tag(self.suite.hmac(), send_tag_key, label, bin) == *tag {
+            for bin in &bins {
+                if bin_tag(self.suite.hmac(), send_tag_key, label, *bin) == *tag {
                     let key = progress_key(channel, &send_tag_key);
                     let progress = state
                         .bin_progress
@@ -655,9 +663,12 @@ impl Engine {
                             watermark: None,
                             completed: BTreeSet::new(),
                         });
-                    progress.completed.insert(bin);
+                    progress.completed.insert(*bin);
                     advance_progress(progress, list_from);
-                    return true; } } }
+                    return true;
+                }
+            }
+        }
         false
     }
 
