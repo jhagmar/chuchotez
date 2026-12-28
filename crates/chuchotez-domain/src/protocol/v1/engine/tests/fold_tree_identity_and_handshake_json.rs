@@ -103,6 +103,7 @@ fn fold_tree_identity_and_handshake_json() {
     for extra in [
         vec![("chains", Json::Number(1))],
         vec![("recv_chains", Json::Number(1))],
+        vec![("eph_recv_chains", Json::Number(1))],
         vec![("skipped_mks", Json::Number(1))],
         vec![("last_acks", Json::Number(1))],
         vec![("chat_senders", Json::Number(1))],

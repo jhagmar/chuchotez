@@ -220,26 +220,25 @@ impl Engine {
             eph_send_tag_key: TagKey::from(rng.random32()),
         };
         let list_from = super::super::payload::time_bin(ok.state.ticked.expect("ticked"));
-        if let Some(phase) = group_phase_mut(&mut ok.state, ids.conversation_id) {
-            *phase = GroupPhase::Live(Box::new(GroupLive {
-                secret: offer.secret,
-                name: offer.name,
-                photo: offer.photo,
-                owner_signing_pk: offer.owner_signing_pk,
-                persistents: if offer.persistents.is_empty() {
-                    self.defaults.persistents().to_vec()
-                } else {
-                    offer.persistents
-                },
-                ephemerals: offer.ephemerals,
-                members: vec![member],
-                pending: Vec::new(),
-                epoch: 0,
-                log: std::collections::BTreeMap::new(),
-                chains: super::chains::EstablishedChains::default(),
-                list_from,
-            }));
-        }
+        let phase = group_phase_mut(&mut ok.state, ids.conversation_id).expect("offer");
+        *phase = GroupPhase::Live(Box::new(GroupLive {
+            secret: offer.secret,
+            name: offer.name,
+            photo: offer.photo,
+            owner_signing_pk: offer.owner_signing_pk,
+            persistents: if offer.persistents.is_empty() {
+                self.defaults.persistents().to_vec()
+            } else {
+                offer.persistents
+            },
+            ephemerals: offer.ephemerals,
+            members: vec![member],
+            pending: Vec::new(),
+            epoch: 0,
+            log: std::collections::BTreeMap::new(),
+            chains: super::chains::EstablishedChains::default(),
+            list_from,
+        }));
         let _ = sign_pk;
         Ok(ok)
     }
@@ -324,12 +323,8 @@ impl Engine {
         );
         live.chains.send.clear();
         live.chains.recv.clear();
-        let chain = super::super::chain::join(
-            self.suite.hmac(),
-            &live.secret,
-            super::super::payload::ConversationSort::Group,
-            &local_signing,
-        )?;
+        #[rustfmt::skip]
+        let chain = super::super::chain::join(self.suite.hmac(), &live.secret, super::super::payload::ConversationSort::Group, &local_signing)?;
         live.chains
             .send
             .insert(crate::protocol::v1::Actor::signing(local_signing), chain);
@@ -427,32 +422,17 @@ impl Engine {
                 if unused == 0
                     && let Some((user, identity)) = self.owner_ids(state, group_cid)
                 {
-                    self.mint_group_advertise(
-                        state,
-                        rng,
-                        ConversationRef {
-                            user_id: user,
-                            identity_id: identity,
-                            conversation_id: group_cid,
-                        },
-                    )?;
+                    #[rustfmt::skip]
+                    self.mint_group_advertise(state, rng, ConversationRef { user_id: user, identity_id: identity, conversation_id: group_cid })?;
                 }
                 Ok(())
             }
             TxPayload::GroupLeave => self.note_leave(state, group_cid, sender),
             TxPayload::GroupKick { signing_pk } => {
                 self.note_kick(state, group_cid, signing_pk, sender)?;
-                if let Some((user, identity)) = self.owner_ids(state, group_cid) {
-                    self.mint_group_advertise(
-                        state,
-                        rng,
-                        ConversationRef {
-                            user_id: user,
-                            identity_id: identity,
-                            conversation_id: group_cid,
-                        },
-                    )?;
-                }
+                let (user, identity) = self.owner_ids(state, group_cid).expect("owner");
+                #[rustfmt::skip]
+                self.mint_group_advertise(state, rng, ConversationRef { user_id: user, identity_id: identity, conversation_id: group_cid })?;
                 Ok(())
             }
             TxPayload::GroupReject { group_id } => self.note_reject(state, *group_id, sender),
@@ -567,7 +547,8 @@ impl Engine {
         Ok(())
     }
 
-    fn note_kick(
+    #[rustfmt::skip]
+    pub(super) fn note_kick(
         &self,
         state: &mut EngineState,
         cid: ConversationId,
@@ -612,12 +593,12 @@ impl Engine {
                 .into_bytes(),
             );
             live.chains.send.clear();
-            live.chains.recv.clear();
-        }
+            #[rustfmt::skip]
+            live.chains.recv.clear(); }
         Ok(())
     }
 
-    fn mint_group_advertise(
+    pub(super) fn mint_group_advertise(
         &self,
         state: &mut EngineState,
         rng: &dyn Rng,
@@ -641,19 +622,18 @@ impl Engine {
         };
         let (advertise_tx, advertise_body, _) =
             self.merge_tx(state, &secret, ids.conversation_id, advertise)?;
-        if let Some(chains) = state.established_mut(ids.conversation_id) {
-            chains.ratchet.minted.insert(advertise_tx);
-            if chains.ratchet.unused.len() >= 8 {
-                chains.ratchet.unused.remove(0);
-            }
-            chains.ratchet.unused.push(super::chains::UnusedSk {
-                tx_id: advertise_tx,
-                pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(
-                    keys.public_bytes().to_vec(),
-                ),
-                sk: keys.secret_bytes().to_vec(),
-            });
+        let chains = state
+            .established_mut(ids.conversation_id)
+            .expect("live group");
+        chains.ratchet.minted.insert(advertise_tx);
+        if chains.ratchet.unused.len() >= 8 {
+            chains.ratchet.unused.remove(0);
         }
+        chains.ratchet.unused.push(super::chains::UnusedSk {
+            tx_id: advertise_tx,
+            pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(keys.public_bytes().to_vec()),
+            sk: keys.secret_bytes().to_vec(),
+        });
         self.remember_sender(state, ids.conversation_id, advertise_tx);
         self.post_live(
             state,
@@ -665,7 +645,7 @@ impl Engine {
         )
     }
 
-    fn latest_member_advertise(
+    pub(super) fn latest_member_advertise(
         &self,
         state: &EngineState,
         gid: ConversationId,
@@ -714,7 +694,7 @@ impl Engine {
         })
     }
 
-    fn wrap_member_advertise(
+    pub(super) fn wrap_member_advertise(
         &self,
         state: &mut EngineState,
         rng: &dyn Rng,
@@ -727,9 +707,7 @@ impl Engine {
         let Some(live) = group_live(state, gid) else {
             return Ok(());
         };
-        let Some((user, identity)) = self.owner_ids(state, gid) else {
-            return Ok(());
-        };
+        let (user, identity) = self.owner_ids(state, gid).expect("owner");
         let (_, _, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
         if live.owner_signing_pk.as_bytes() != sign_pk.as_slice() {
             return Ok(());
@@ -745,7 +723,7 @@ impl Engine {
         self.post_group_wrap(state, rng, gid, &member)
     }
 
-    fn post_group_wraps(
+    pub(super) fn post_group_wraps(
         &self,
         state: &mut EngineState,
         rng: &dyn Rng,
@@ -767,7 +745,8 @@ impl Engine {
         Ok(())
     }
 
-    fn post_group_wrap(
+    #[rustfmt::skip]
+    pub(super) fn post_group_wrap(
         &self,
         state: &mut EngineState,
         rng: &dyn Rng,
@@ -782,14 +761,10 @@ impl Engine {
         if self.wrap_already_posted(state, gid, &member.signing_pk, advertise_tx) {
             return Ok(());
         }
-        let Some(live) = group_live(state, gid) else {
-            return Ok(());
-        };
+        let live = group_live(state, gid).expect("live");
         let secret = live.secret;
         let owner_pk = live.owner_signing_pk.clone();
-        let Some((user, identity)) = self.owner_ids(state, gid) else {
-            return Ok(());
-        };
+        let (user, identity) = self.owner_ids(state, gid).expect("owner");
         let (policy, _, _, _, _) = self.identity_secret(state, &user, &identity)?;
         if encaps_pk.len() != super::super::kem::kem_pk_len(policy) {
             return Ok(());
@@ -812,12 +787,12 @@ impl Engine {
         if let Some(dm) = self.dm_with_peer(state, user, identity, member.signing_pk.as_bytes()) {
             let dm_secret = self.conv_secret(state, &dm)?;
             let (dm_wrap, _, _) = self.merge_tx(state, &dm_secret, dm, wrap.clone())?;
-            self.post_live(state, rng, dm, &dm_secret, dm_wrap, &wrap)?;
-        }
+            #[rustfmt::skip]
+            self.post_live(state, rng, dm, &dm_secret, dm_wrap, &wrap)?; }
         Ok(())
     }
 
-    fn note_reject(
+    pub(super) fn note_reject(
         &self,
         state: &mut EngineState,
         group_id: ConversationId,
@@ -836,7 +811,7 @@ impl Engine {
         Ok(())
     }
 
-    fn note_accept_applied(
+    pub(super) fn note_accept_applied(
         &self,
         state: &mut EngineState,
         group_id: ConversationId,
@@ -1143,6 +1118,7 @@ impl Engine {
         Ok(())
     }
 
+    #[rustfmt::skip]
     pub(super) fn post_roster(
         &self,
         state: &mut EngineState,
@@ -1191,8 +1167,8 @@ impl Engine {
                 let dm_secret = self.conv_secret(state, &dm)?;
                 let (dm_roster, _, _) =
                     self.merge_tx(state, &dm_secret, dm, roster_payload.clone())?;
-                self.post_live(state, rng, dm, &dm_secret, dm_roster, &roster_payload)?;
-            }
+                #[rustfmt::skip]
+                self.post_live(state, rng, dm, &dm_secret, dm_roster, &roster_payload)?; }
         }
         self.post_group_wraps(state, rng, ids)
     }
@@ -1291,7 +1267,8 @@ impl Engine {
         state.owner(cid)
     }
 
-    fn member_name(
+    #[rustfmt::skip]
+    pub(super) fn member_name(
         &self,
         state: &EngineState,
         cid: ConversationId,
@@ -1317,8 +1294,8 @@ impl Engine {
             if let Some(intro) = inviter_intro_for(state, parent)
                 && intro.signing_pk == *signing_pk
             {
-                return intro.name.clone();
-            }
+                #[rustfmt::skip]
+                return intro.name.clone(); }
         }
         fallback.clone()
     }
@@ -1914,6 +1891,19 @@ mod tests {
                     ("name".into(), Json::String("G".into())),
                     ("owner".into(), Json::String(b64.encode(&[2; 32]))),
                     ("epoch".into(), Json::String("no".into())),
+                ])
+            )
+            .is_err()
+        );
+        assert!(
+            parse_group(
+                b64,
+                &Json::Object(vec![
+                    ("secret".into(), Json::String(b64.encode(&[1; 32]))),
+                    ("name".into(), Json::String("G".into())),
+                    ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    ("epoch".into(), Json::Number(1)),
+                    ("list_from".into(), Json::Bool(true)),
                 ])
             )
             .is_err()

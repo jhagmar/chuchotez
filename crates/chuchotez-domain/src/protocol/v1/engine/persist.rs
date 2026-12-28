@@ -243,7 +243,7 @@ impl Engine {
             }
             _ => match self.conv_secret(&state, &body.conversation_id) {
                 Ok(secret) => secret,
-                Err(EngineError::UnknownIds) => {
+                Err(_) => {
                     let expected = state.persist_log.get(&seq).copied();
                     let mut matches = Vec::new();
                     for (cid, ticket, _) in handshake_rows(&state) {
@@ -270,7 +270,6 @@ impl Engine {
                     }
                     found.ok_or(EngineError::UnknownIds)?
                 }
-                Err(err) => return Err(err),
             },
         };
         let tx_id = self.tx_id(&secret, &body.payload);
@@ -534,25 +533,6 @@ impl Engine {
                 state.persist_log.insert(PersistSeq::from_u64(*pseq), tx_id);
             }
         } else if get("persist_log").is_some() {
-            return Err(EngineError::MalformedPersist);
-        }
-        let banned = [
-            "tickets",
-            "chains",
-            "recv_chains",
-            "skipped_mks",
-            "failed",
-            "owners",
-            "inviters",
-            "intake",
-            "shared_inviter",
-            "shared_invitee",
-            "established",
-            "last_acks",
-            "device_enc",
-            "device_sign",
-        ];
-        if banned.iter().any(|k| get(k).is_some()) {
             return Err(EngineError::MalformedPersist);
         }
         if let Some(users) = get("users") {

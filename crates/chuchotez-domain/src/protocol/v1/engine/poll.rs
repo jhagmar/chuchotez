@@ -91,29 +91,28 @@ impl Engine {
                         channel: ch.clone(),
                         tag: invite_tag(self.suite.hmac(), secret, bin),
                     });
-                    if let Some(label) = row.sort.persist_label() {
-                        if let Some(intro) = inviter_intro_for(state, cid) {
-                            listen_durable.push(DurableLocator {
-                                channel: ch.clone(),
-                                tag: super::live::bin_tag(
-                                    self.suite.hmac(),
-                                    intro.send_tag_key,
-                                    label,
-                                    bin,
-                                ),
-                            });
-                        }
-                        if let Some(intro) = invitee_intro_for(state, cid) {
-                            listen_durable.push(DurableLocator {
-                                channel: ch.clone(),
-                                tag: super::live::bin_tag(
-                                    self.suite.hmac(),
-                                    intro.send_tag_key,
-                                    label,
-                                    bin,
-                                ),
-                            });
-                        }
+                    let label = row.sort.persist_label().expect("handshake persist");
+                    if let Some(intro) = inviter_intro_for(state, cid) {
+                        listen_durable.push(DurableLocator {
+                            channel: ch.clone(),
+                            tag: super::live::bin_tag(
+                                self.suite.hmac(),
+                                intro.send_tag_key,
+                                label,
+                                bin,
+                            ),
+                        });
+                    }
+                    if let Some(intro) = invitee_intro_for(state, cid) {
+                        listen_durable.push(DurableLocator {
+                            channel: ch.clone(),
+                            tag: super::live::bin_tag(
+                                self.suite.hmac(),
+                                intro.send_tag_key,
+                                label,
+                                bin,
+                            ),
+                        });
                     }
                 }
             }
@@ -266,9 +265,7 @@ impl Engine {
         list: &mut Vec<DurableLocator>,
     ) {
         for cid in super::live::established_listen_cids(state) {
-            let Some(parent) = state.established_parent(cid) else {
-                continue;
-            };
+            let parent = state.established_parent(cid).expect("parent");
             let Some(notice) = notice_for(state, parent) else {
                 continue;
             };
@@ -283,9 +280,7 @@ impl Engine {
             } else {
                 super::super::payload::ConversationSort::DirectMessage
             };
-            let Some(label) = sort.persist_label() else {
-                continue;
-            };
+            let label = sort.persist_label().expect("persist");
             let list_from = state.list_from(parent).unwrap_or(now);
             for channel in &notice.persistents {
                 let progress = state.bin_progress.get(&progress_key(channel, &peer_send));
@@ -318,9 +313,7 @@ impl Engine {
         listen_ephemeral: &mut Vec<EphemeralLocator>,
     ) {
         for cid in super::live::established_listen_cids(state) {
-            let Some(parent) = state.established_parent(cid) else {
-                continue;
-            };
+            let parent = state.established_parent(cid).expect("parent");
             let Some(notice) = notice_for(state, parent) else {
                 continue;
             };
@@ -335,24 +328,22 @@ impl Engine {
             } else {
                 super::super::payload::ConversationSort::DirectMessage
             };
-            if let Some(label) = sort.persist_label() {
-                for channel in &notice.persistents {
-                    for bin in listen_bins(now) {
-                        listen_durable.push(DurableLocator {
-                            channel: channel.clone(),
-                            tag: super::live::bin_tag(self.suite.hmac(), peer_send, label, bin),
-                        });
-                    }
+            let persist = sort.persist_label().expect("persist");
+            for channel in &notice.persistents {
+                for bin in listen_bins(now) {
+                    listen_durable.push(DurableLocator {
+                        channel: channel.clone(),
+                        tag: super::live::bin_tag(self.suite.hmac(), peer_send, persist, bin),
+                    });
                 }
             }
-            if let Some(label) = sort.eph_label() {
-                for channel in &notice.ephemerals {
-                    for bin in listen_bins(now) {
-                        listen_ephemeral.push(EphemeralLocator {
-                            channel: channel.clone(),
-                            tag: super::live::bin_tag(self.suite.hmac(), peer_eph, label, bin),
-                        });
-                    }
+            let eph = sort.eph_label().expect("eph");
+            for channel in &notice.ephemerals {
+                for bin in listen_bins(now) {
+                    listen_ephemeral.push(EphemeralLocator {
+                        channel: channel.clone(),
+                        tag: super::live::bin_tag(self.suite.hmac(), peer_eph, eph, bin),
+                    });
                 }
             }
         }
@@ -365,21 +356,21 @@ impl Engine {
                     else {
                         continue;
                     };
-                    if let Some(label) = super::super::payload::ConversationSort::Group.eph_label()
-                    {
-                        for member in &live.members {
-                            for channel in &live.ephemerals {
-                                for bin in listen_bins(now) {
-                                    listen_ephemeral.push(EphemeralLocator {
-                                        channel: channel.clone(),
-                                        tag: super::live::bin_tag(
-                                            self.suite.hmac(),
-                                            member.eph_send_tag_key,
-                                            label,
-                                            bin,
-                                        ),
-                                    });
-                                }
+                    let label = super::super::payload::ConversationSort::Group
+                        .eph_label()
+                        .expect("group eph");
+                    for member in &live.members {
+                        for channel in &live.ephemerals {
+                            for bin in listen_bins(now) {
+                                listen_ephemeral.push(EphemeralLocator {
+                                    channel: channel.clone(),
+                                    tag: super::live::bin_tag(
+                                        self.suite.hmac(),
+                                        member.eph_send_tag_key,
+                                        label,
+                                        bin,
+                                    ),
+                                });
                             }
                         }
                     }

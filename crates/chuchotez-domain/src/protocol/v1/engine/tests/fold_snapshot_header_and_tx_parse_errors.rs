@@ -177,6 +177,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
                     ("recv_chains".into(), Json::Number(1)),
+                    ("eph_recv_chains".into(), Json::Number(1)),
                 ]),
                 0
             ))

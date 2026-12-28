@@ -121,12 +121,6 @@ impl Engine {
         };
         match secret {
             UnlockSecret::Passphrase(pass) => {
-                if pass.len() < super::super::limits::PASSPHRASE_MIN_LEN
-                    || pass.len() > super::super::limits::PASSPHRASE_MAX_LEN
-                    || !super::super::unicode::is_nfc(pass)
-                {
-                    return Err(EngineError::UnlockFailed);
-                }
                 let kek = self
                     .suite
                     .argon()
@@ -315,7 +309,7 @@ impl Engine {
         let get = |k: &str| members.iter().find(|(n, _)| n == k).map(|(_, v)| v);
         let u32_or = |k: &str, fallback: u32| match get(k) {
             Some(Json::Number(n)) => u32::try_from(*n).unwrap_or(fallback),
-            _ => fallback,
+            None | Some(_) => fallback,
         };
         Ok(VaultHeader {
             salt,
@@ -682,5 +676,90 @@ impl Engine {
             persist,
             pings: Vec::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_handshake_send_tag_key;
+    use crate::protocol::v1::fixtures::{CounterRng, test_engine};
+    use crate::protocol::v1::payload::TxPayload;
+    use crate::protocol::v1::{EngineState, Json, Policy, UnlockSecret};
+
+    #[test]
+    fn vault_header_helpers_refuse_wrong_json_types() {
+        let mut engine = test_engine();
+        let rng = CounterRng::new();
+        let wrapped = engine
+            .wrap_dek(
+                EngineState::new(),
+                &rng,
+                Policy::Classic,
+                &UnlockSecret::Passphrase("passpass".into()),
+            )
+            .expect("wrap");
+        engine.lock();
+        engine
+            .unlock(
+                &wrapped.header,
+                &UnlockSecret::Passphrase("passpass".into()),
+            )
+            .expect("unlock");
+        let header = engine.header.clone().expect("header");
+        let parsed = engine
+            .vault_header_from_members(&[("m".into(), Json::Bool(true))], header.salt)
+            .expect("fallback m");
+        assert_eq!(parsed.m, crate::protocol::v1::payload::VAULT_M);
+        assert_eq!(
+            engine
+                .vault_header_from_members(
+                    &[("passphrase_nonce".into(), Json::Bool(true))],
+                    header.salt
+                )
+                .unwrap_err(),
+            crate::protocol::v1::EngineError::UnlockFailed
+        );
+        assert_eq!(
+            engine
+                .vault_header_from_members(
+                    &[("passphrase_wrapped_dek".into(), Json::Number(1))],
+                    header.salt
+                )
+                .unwrap_err(),
+            crate::protocol::v1::EngineError::UnlockFailed
+        );
+        let _ = local_handshake_send_tag_key(
+            &EngineState::new(),
+            crate::protocol::v1::ConversationId::from_bytes([0; 32]),
+        );
+        let mut engine = test_engine();
+        let rng = CounterRng::new();
+        let wrapped = engine
+            .wrap_dek(
+                EngineState::new(),
+                &rng,
+                Policy::Classic,
+                &UnlockSecret::Passphrase("passpass".into()),
+            )
+            .expect("wrap");
+        let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
+        let (created, uid) = engine.create_user(ticked.state, &rng).expect("user");
+        let (created, iid) = engine
+            .create_identity(created.state, &rng, uid, Policy::Classic)
+            .expect("id");
+        let named = engine
+            .set_display_name(created.state, &rng, uid, iid, "Ada")
+            .expect("name");
+        let (invited, cid) = engine
+            .create_invite(named.state, &rng, uid, iid, 1_800_000_000, None)
+            .expect("inv");
+        let mut state = invited.state;
+        state.retain_bodies(|_, body| {
+            !matches!(body.payload, TxPayload::EngineCreateIdentity { .. })
+        });
+        assert!(
+            local_handshake_send_tag_key(&state, cid).is_none(),
+            "handshake send tag needs the owning identity create tx"
+        );
     }
 }

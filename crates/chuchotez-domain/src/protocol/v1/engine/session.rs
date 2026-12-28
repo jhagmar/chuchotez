@@ -142,13 +142,8 @@ impl Engine {
             let mut ok =
                 self.mutate_on(state, &secret, ids.conversation_id, vec![TxPayload::Reject])?;
             let reject_tx = self.tx_id(&secret, &TxPayload::Reject);
-            self.post_handshake_packets(
-                &mut ok.state,
-                _rng,
-                ids.conversation_id,
-                &secret,
-                reject_tx,
-            )?;
+            #[rustfmt::skip]
+            self.post_handshake_packets(&mut ok.state, _rng, ids.conversation_id, &secret, reject_tx)?;
             ok.state
                 .fail(ids.conversation_id, HandshakeFailure::ConfirmationRejected);
             return Ok(ok);

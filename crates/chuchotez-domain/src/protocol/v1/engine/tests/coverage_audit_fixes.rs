@@ -1,8 +1,8 @@
 //! Cover branches left after the audit fixes.
 
 use super::support::{
-    ack_all, confirming_inviter, confirming_pair, established_pair, group_live_pair,
-    ingest_durable, signing_secret,
+    ack_all, confirming_inviter, confirming_pair, established_pair,
+    established_pair_with_ephemeral, group_live_pair, ingest_durable, signing_secret,
 };
 use crate::protocol::v1::fixtures::{CounterRng, test_engine};
 use crate::protocol::v1::payload::{TxGroupWrap, TxPayload, VAULT_MAX_UNCOMPRESSED};
@@ -164,17 +164,38 @@ fn empty_group_and_sync_list_snapshots_complete() {
         .state;
     let writes = pair.engine.poll(&pair.ada).expect("gw").write_durable;
     pair.ada = ack_all(&pair.engine, pair.ada);
+    let dm_tags: Vec<_> = pair
+        .engine
+        .poll(&pair.bob)
+        .expect("dlist")
+        .list
+        .into_iter()
+        .map(|loc| loc.tag)
+        .collect();
     let loc = pair
         .engine
         .poll(&pair.bob)
         .expect("glist")
         .list
         .into_iter()
-        .find(|loc| writes.iter().any(|w| w.tag == loc.tag))
+        .find(|loc| writes.iter().any(|w| w.tag == loc.tag) && !dm_tags.contains(&loc.tag))
+        .or_else(|| {
+            pair.engine
+                .poll(&pair.bob)
+                .expect("glist")
+                .list
+                .into_iter()
+                .find(|loc| writes.iter().any(|w| w.tag == loc.tag))
+        })
         .expect("group locator");
-    pair.engine
-        .ingest_list(pair.bob, &pair.rng, loc.channel, loc.tag, &[])
+    let done = pair
+        .engine
+        .ingest_list(pair.bob.clone(), &pair.rng, loc.channel, loc.tag, &[])
         .expect("empty group list");
+    assert!(
+        !done.state.bin_progress.is_empty(),
+        "empty group list records bin progress"
+    );
 
     let (mut engine, rng, _phone, tablet, _uid) = super::support::sync_after_user();
     let loc = engine
@@ -656,4 +677,132 @@ fn open_sync_dek_without_a_held_key() {
         engine.open_sync_dek(&state, &[0; 8]).unwrap_err(),
         EngineError::WrongPhase
     );
+}
+
+#[test]
+fn audit_fix_coverage_edges() {
+    let (mut pair, gid) = group_live_pair();
+    pair.ada = pair
+        .engine
+        .send_text(
+            pair.ada,
+            &pair.rng,
+            ConversationRef {
+                user_id: pair.uid,
+                identity_id: pair.iid,
+                conversation_id: gid,
+            },
+            "group",
+            None,
+        )
+        .expect("gsend")
+        .state;
+    let writes = pair.engine.poll(&pair.ada).expect("gw").write_durable;
+    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &writes);
+    let loc = pair
+        .engine
+        .poll(&pair.bob)
+        .expect("glist")
+        .list
+        .into_iter()
+        .find(|loc| writes.iter().any(|w| w.channel == loc.channel))
+        .expect("group locator");
+    pair.engine
+        .ingest_list(pair.bob.clone(), &pair.rng, loc.channel, loc.tag, &[])
+        .expect("empty group list completes");
+
+    let bob_pk = signing_secret(&pair.bob, pair.ie_uid, pair.ie_iid).1;
+    let ada_pk = signing_secret(&pair.ada, pair.uid, pair.iid).1;
+    let bad_len = TxPayload::GroupWrap(TxGroupWrap {
+        to: crate::protocol::v1::SigningPublicKey::from_bytes(bob_pk.clone()),
+        from: crate::protocol::v1::SigningPublicKey::from_bytes(ada_pk.clone()),
+        kem_ct: vec![1; 3],
+        advertise_tx: crate::protocol::v1::Tag::from_bytes([9; 32]),
+    });
+    pair.engine
+        .apply_group_payload(&mut pair.bob, gid, &bad_len)
+        .expect("short wrap");
+    let missing = TxPayload::GroupWrap(TxGroupWrap {
+        to: crate::protocol::v1::SigningPublicKey::from_bytes(bob_pk.clone()),
+        from: crate::protocol::v1::SigningPublicKey::from_bytes(ada_pk.clone()),
+        kem_ct: vec![1; 32],
+        advertise_tx: crate::protocol::v1::Tag::from_bytes([9; 32]),
+    });
+    pair.engine
+        .apply_group_payload(&mut pair.bob, gid, &missing)
+        .expect("missing advertise");
+    let fail_unwrap = TxPayload::GroupWrap(TxGroupWrap {
+        to: crate::protocol::v1::SigningPublicKey::from_bytes(bob_pk.clone()),
+        from: crate::protocol::v1::SigningPublicKey::from_bytes(ada_pk.clone()),
+        kem_ct: {
+            let mut ct = vec![0; 32];
+            ct[0] = 0xee;
+            ct[1] = 0xfd;
+            ct
+        },
+        advertise_tx: pair
+            .ada
+            .bodies()
+            .into_iter()
+            .find_map(|tx| match tx.payload {
+                TxPayload::GroupWrap(wrap) if tx.conversation_id == gid => Some(wrap.advertise_tx),
+                _ => None,
+            })
+            .expect("adv"),
+    });
+    if let Some(chains) = pair.bob.established_mut(gid) {
+        chains.ratchet.unused.push(super::super::chains::UnusedSk {
+            tx_id: match &fail_unwrap {
+                TxPayload::GroupWrap(wrap) => wrap.advertise_tx,
+                _ => unreachable!(),
+            },
+            pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 32]),
+            sk: vec![1; 32],
+        });
+    }
+    pair.engine
+        .apply_group_payload(&mut pair.bob, gid, &fail_unwrap)
+        .expect("unwrap fail");
+    let short = TxPayload::GroupWrap(TxGroupWrap {
+        to: crate::protocol::v1::SigningPublicKey::from_bytes(bob_pk),
+        from: crate::protocol::v1::SigningPublicKey::from_bytes(ada_pk),
+        kem_ct: {
+            let mut ct = vec![0; 32];
+            ct[0] = 0xee;
+            ct[1] = 0xfe;
+            ct
+        },
+        advertise_tx: match &fail_unwrap {
+            TxPayload::GroupWrap(wrap) => wrap.advertise_tx,
+            _ => unreachable!(),
+        },
+    });
+    pair.engine
+        .apply_group_payload(&mut pair.bob, gid, &short)
+        .expect("short shared");
+
+    let mut live = established_pair_with_ephemeral();
+    for n in 0..9 {
+        live.ada = live
+            .engine
+            .send_text(live.ada, &live.rng, live.ada_ids, &format!("m{n}"), None)
+            .expect("send")
+            .state;
+        for write in live.ada.eph_writes.clone() {
+            live.bob = live
+                .engine
+                .ingest_ephemeral_packet(live.bob, &live.rng, write.channel, write.tag, &write.body)
+                .expect("eph")
+                .state;
+        }
+        live.ada.eph_writes.clear();
+        for write in live.bob.eph_writes.clone() {
+            live.ada = live
+                .engine
+                .ingest_ephemeral_packet(live.ada, &live.rng, write.channel, write.tag, &write.body)
+                .expect("ack")
+                .state;
+        }
+        live.bob.eph_writes.clear();
+    }
 }

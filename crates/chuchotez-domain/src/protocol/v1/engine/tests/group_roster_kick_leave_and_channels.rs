@@ -169,6 +169,25 @@ fn group_query_member_typing_is_set_after_a_typing_note() {
 }
 
 #[test]
+fn group_query_member_presence_is_set_after_a_presence_note() {
+    let (mut pair, gid) = group_live_pair();
+    let now = pair.ada.ticked.expect("tick");
+    pair.engine.note_presence(&mut pair.ada, gid, now);
+    let view = match pair
+        .engine
+        .get_conversation(&pair.ada, pair.uid, pair.iid, gid)
+        .expect("q")
+    {
+        Conversation::Group(GroupQuery::GroupEstablished(view)) => view,
+        other => panic!("live group, got {other:?}"),
+    };
+    assert!(
+        view.members.iter().any(|member| member.presence.is_some()),
+        "GroupMemberQuery.presence is set from the conversation presence note"
+    );
+}
+
+#[test]
 fn invitee_ingests_the_owner_roster_after_accept() {
     let mut pair = established_pair();
     let (grouped, gid) = pair

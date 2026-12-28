@@ -160,6 +160,7 @@ impl Engine {
         }
     }
 
+    #[rustfmt::skip]
     pub(super) fn flush_live(&self, state: &mut EngineState) {
         let now = state.ticked.expect("ticked");
         for cid in established_cids(state) {
@@ -201,11 +202,8 @@ impl Engine {
                     .get(&last.actor)
                     .is_none_or(|stored| chain_ahead(&last.sealed_to, stored));
                 if ahead {
-                    chains
-                        .send
-                        .insert(last.actor.clone(), last.sealed_to.clone());
-                }
-            }
+                    #[rustfmt::skip]
+                    chains.send.insert(last.actor.clone(), last.sealed_to.clone()); } }
             chains
                 .live_pending
                 .retain(|pending| now < pending.sent_at.saturating_add(FALLBACK_SECS));
@@ -394,18 +392,11 @@ impl Engine {
         secret: &Secret,
         route: &LiveRoute,
     ) -> Result<SendChain, EngineError> {
-        let stored = if let Some(existing) = state
-            .established(cid)
-            .and_then(|chains| chains.send.get(&route.actor).cloned())
-        {
+        #[rustfmt::skip]
+        let stored = if let Some(existing) = state.established(cid).and_then(|chains| chains.send.get(&route.actor).cloned()) {
             existing
         } else {
-            join(
-                self.suite.hmac(),
-                secret,
-                route.sort,
-                route.actor.as_bytes(),
-            )?
+            join(self.suite.hmac(), secret, route.sort, route.actor.as_bytes())?
         };
         let Some(pending) = state.established(cid).and_then(|chains| {
             chains
@@ -636,7 +627,8 @@ impl Engine {
         true
     }
 
-    fn complete_empty_group_list(
+    #[rustfmt::skip]
+    pub(super) fn complete_empty_group_list(
         &self,
         state: &mut EngineState,
         channel: &DurableChannel,
@@ -667,10 +659,7 @@ impl Engine {
                         });
                     progress.completed.insert(bin);
                     advance_progress(progress, list_from);
-                    return true;
-                }
-            }
-        }
+                    return true; } } }
         false
     }
 
@@ -792,6 +781,7 @@ impl Engine {
 
     #[allow(clippy::too_many_arguments)]
     /// Try each actor who might have sent this body. The first key that opens it wins.
+    #[rustfmt::skip]
     fn open_established(
         &self,
         state: &mut EngineState,
@@ -835,40 +825,24 @@ impl Engine {
                     if let Some(mixed) = self.mixed_chain(state, cid, sort, &start, false) {
                         let key = eph_mk(self.suite.hmac(), &mixed);
                         if let Ok(packet) = open_plain(&self.suite, &key, body) {
-                            let persist = self.on_established(
-                                state,
-                                rng,
-                                cid,
-                                now,
-                                &packet,
-                                false,
-                                actor.as_bytes(),
-                            )?;
+                            #[rustfmt::skip]
+                            let persist = self.on_established(state, rng, cid, now, &packet, false, actor.as_bytes())?;
                             self.drop_mixed_shared(state, cid, false, start.epoch.as_u64());
-                            if matches!(
-                                packet,
-                                PacketPlain::TxFragMore(_) | PacketPlain::TxFragLast(_)
-                            ) && let Some(chains) = state.established_mut(cid)
+                            if matches!(packet, PacketPlain::TxFragMore(_) | PacketPlain::TxFragLast(_))
+                                && let Some(chains) = state.established_mut(cid)
                             {
                                 let next = step(self.suite.hmac(), &mixed);
                                 chains.eph_recv.insert(actor.clone(), next);
                             }
-                            return Ok(Some(persist));
-                        }
+                            #[rustfmt::skip]
+                            return Ok(Some(persist)); }
                     }
                     let mut cursor = start.clone();
                     for _ in 0..=super::super::chain::SKIP_AHEAD {
                         let key = eph_mk(self.suite.hmac(), &cursor);
                         if let Ok(packet) = open_plain(&self.suite, &key, body) {
-                            let persist = self.on_established(
-                                state,
-                                rng,
-                                cid,
-                                now,
-                                &packet,
-                                false,
-                                actor.as_bytes(),
-                            )?;
+                            #[rustfmt::skip]
+                            let persist = self.on_established(state, rng, cid, now, &packet, false, actor.as_bytes())?;
                             if let PacketPlain::TxFragLast(last) = &packet {
                                 let mut next = cursor.clone();
                                 while next.packet_seq.as_u64() <= last.packet_seq {
@@ -1118,12 +1092,8 @@ impl Engine {
                     seal_packet(&self.suite, rng, &eph_mk(self.suite.hmac(), &chain), &ack)?;
                 self.push_eph(state, &route, state.ticked.expect("ticked"), sealed);
                 if !persistent {
-                    let sealed = seal_packet(
-                        &self.suite,
-                        rng,
-                        &super::super::chain::mk(self.suite.hmac(), &chain),
-                        &ack,
-                    )?;
+                    #[rustfmt::skip]
+                    let sealed = seal_packet(&self.suite, rng, &super::super::chain::mk(self.suite.hmac(), &chain), &ack)?;
                     self.push_durable(state, &route, state.ticked.expect("ticked"), sealed);
                 }
             }

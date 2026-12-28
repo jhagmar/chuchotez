@@ -120,5 +120,10 @@ mod tests {
             port.decompress(&compressed, 8).unwrap_err(),
             CompressError::Codec
         );
+        assert_eq!(port.decompress(&[], 8).unwrap_err(), CompressError::Codec);
+        assert_eq!(
+            port.decompress(&[0x00], 8).unwrap_err(),
+            CompressError::Codec
+        );
     }
 }

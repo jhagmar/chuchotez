@@ -35,6 +35,29 @@ fn fold_restores_chat_senders() {
 }
 
 #[test]
+fn fold_restores_eph_recv_after_live_packets() {
+    let mut pair = super::support::established_pair_with_ephemeral();
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "live", None)
+        .expect("send")
+        .state;
+    for write in pair.ada.eph_writes.clone() {
+        pair.bob = pair
+            .engine
+            .ingest_ephemeral_packet(pair.bob, &pair.rng, write.channel, write.tag, &write.body)
+            .expect("eph")
+            .state;
+    }
+    pair.bob.persist_log.clear();
+    pair.bob.cover_last_acks();
+    let folded = pair.engine.fold(pair.bob.clone()).expect("fold");
+    pair.engine
+        .apply_folded(&folded.snapshot)
+        .expect("restore eph recv");
+}
+
+#[test]
 fn fold_restores_group_offer_photo() {
     let mut pair = established_pair();
     let photo = webp();

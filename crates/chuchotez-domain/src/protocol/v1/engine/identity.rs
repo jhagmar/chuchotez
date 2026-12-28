@@ -163,29 +163,16 @@ impl Engine {
         let mut state = state;
         let mut persist = Vec::new();
         for cid in groups {
-            if let Ok(group_secret) = self.conv_secret(&state, &cid) {
-                let mut left =
-                    self.mutate_on(state, &group_secret, cid, vec![TxPayload::GroupLeave])?;
-                self.deliver_live(
-                    &mut left.state,
-                    rng,
-                    cid,
-                    &group_secret,
-                    &[TxPayload::GroupLeave],
-                )?;
-                persist.append(&mut left.persist);
-                state = left.state;
-            }
+            let group_secret = self.conv_secret(&state, &cid)?;
+            let mut left =
+                self.mutate_on(state, &group_secret, cid, vec![TxPayload::GroupLeave])?;
+            #[rustfmt::skip]
+            self.deliver_live(&mut left.state, rng, cid, &group_secret, &[TxPayload::GroupLeave])?;
+            persist.append(&mut left.persist);
+            state = left.state;
         }
-        let mut ok = self.mutate(
-            state,
-            None,
-            &secret,
-            vec![TxPayload::EngineDeleteIdentity {
-                user_id,
-                identity_id,
-            }],
-        )?;
+        #[rustfmt::skip]
+        let mut ok = self.mutate(state, None, &secret, vec![TxPayload::EngineDeleteIdentity { user_id, identity_id }])?;
         ok.persist.extend(persist);
         if let Some(user) = ok.state.users.get_mut(&user_id)
             && let Some(ident) = user.identities.get_mut(&identity_id)

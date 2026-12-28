@@ -1235,6 +1235,7 @@ mod tests {
             ("mks".into(), Json::Array(vec![])),
         ]);
         assert!(parse_chains(b64, &[("skipped_mks".into(), Json::Array(vec![skipped]))]).is_err());
+        assert!(parse_chains(b64, &[("eph_recv_chains".into(), Json::Number(1))]).is_err());
         let acks = Json::Object(vec![actor, role, ("tx_ids".into(), Json::Array(vec![]))]);
         assert!(parse_chains(b64, &[("last_acks".into(), Json::Array(vec![acks]))]).is_err());
         let sender = Json::Object(vec![

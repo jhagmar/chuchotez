@@ -3,6 +3,7 @@
 use super::super::Json;
 use super::super::payload::{GroupMember, TxGroupRoster, TxPayload};
 use super::payload_from_json;
+use crate::protocol::v1::Base64Url;
 
 struct Hex;
 impl super::super::Base64Url for Hex {
@@ -32,6 +33,15 @@ impl super::super::Base64Url for Hex {
         }
         Ok(out)
     }
+}
+
+#[test]
+fn hex_decode_refuses_odd_and_non_hex() {
+    assert!(Hex.decode("0").is_err());
+    assert!(Hex.decode("gg").is_err());
+    assert!(Hex.decode("0g").is_err());
+    assert_eq!(Hex.decode("0a").expect("hex"), vec![10]);
+    assert_eq!(Hex.encode(&[10]), "0a");
 }
 
 #[test]

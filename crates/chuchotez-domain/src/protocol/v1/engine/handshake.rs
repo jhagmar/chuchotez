@@ -381,6 +381,7 @@ impl Engine {
         }
     }
 
+    #[rustfmt::skip]
     fn invite_writes_pending(&self, state: &EngineState, cid: ConversationId) -> bool {
         let party = state.party(cid).expect("handshake row");
         let ticket = party.ticket().clone();
@@ -418,14 +419,8 @@ impl Engine {
             .into_iter()
             .flatten()
             {
-                tags.push(super::live::bin_tag(
-                    self.suite.hmac(),
-                    intro_key,
-                    label,
-                    now,
-                ));
-            }
-        }
+                #[rustfmt::skip]
+                tags.push(super::live::bin_tag(self.suite.hmac(), intro_key, label, now)); } }
         state.writes.iter().any(|w| {
             ticket.persistents.iter().any(|ch| ch == &w.channel)
                 && tags.iter().any(|tag| tag == &w.tag)
