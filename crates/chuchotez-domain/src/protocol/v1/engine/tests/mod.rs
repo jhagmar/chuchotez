@@ -82,6 +82,7 @@ mod send_reaction_accepts_nfc_variation_selector;
 mod set_display_name_refuses_unknown_identity;
 mod support;
 mod support_setup;
+mod survivors_mint_group_wrap_after_kick;
 mod sync_dek_hold_and_pre_sync_users;
 mod sync_hybrid_keys_and_apply_dek;
 mod sync_send_kick_and_persist;
