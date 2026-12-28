@@ -815,6 +815,8 @@ impl Engine {
                 persist.extend(ok.persist);
                 state = ok.state;
             }
+            let now = Self::require_tick(&state)?;
+            let _ = self.complete_empty_established_list(&mut state, &channel, &tag, now);
             return Ok(MutateOk {
                 state,
                 persist,

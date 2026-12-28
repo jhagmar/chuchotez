@@ -626,3 +626,32 @@ fn group_ingest_opens_a_packet_from_two_hours_ago() {
         .ingest_packet(pair.bob, &pair.rng, old.channel, old.tag, &old.body)
         .expect("group packet from two hours ago still opens");
 }
+
+#[test]
+fn established_ingest_list_completes_the_bin() {
+    let mut pair = established_pair();
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "hi", None)
+        .expect("send")
+        .state;
+    let writes = pair.engine.poll(&pair.ada).expect("p").write_durable;
+    let channel = writes[0].channel.clone();
+    let tag = writes[0].tag;
+    let bodies: Vec<Vec<u8>> = writes.iter().map(|w| w.body.clone()).collect();
+    pair.bob = pair
+        .engine
+        .ingest_list(pair.bob, &pair.rng, channel, tag, &bodies)
+        .expect("list")
+        .state;
+    pair.bob = pair
+        .engine
+        .tick(pair.bob, 1_700_007_200)
+        .expect("later")
+        .state;
+    let list = pair.engine.poll(&pair.bob).expect("poll").list;
+    assert!(
+        list.iter().all(|loc| loc.tag != tag),
+        "ingest_list of a complete established snapshot marks the bin complete"
+    );
+}
