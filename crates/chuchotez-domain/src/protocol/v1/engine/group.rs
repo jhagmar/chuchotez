@@ -65,6 +65,7 @@ impl Engine {
             }
             peers.push((peer.0, peer.1, *dm));
         }
+        let defaults = self.get_defaults(&state)?;
         let group_id = ConversationId::from(rng.random32());
         let secret = Secret::from(rng.random32());
         let owner = GroupMember {
@@ -90,8 +91,8 @@ impl Engine {
                 TxPayload::GroupInvite(TxGroupInvite {
                     group_id,
                     owner_signing_pk: super::super::SigningPublicKey::from_bytes(sign_pk.clone()),
-                    persistents: self.defaults.persistents().to_vec(),
-                    ephemerals: self.defaults.ephemerals().to_vec(),
+                    persistents: defaults.persistents().to_vec(),
+                    ephemerals: defaults.ephemerals().to_vec(),
                     name: name.clone(),
                     photo: photo.clone(),
                     invitee_signing_pk: signing_pk.clone(),
@@ -109,8 +110,8 @@ impl Engine {
                     name,
                     photo,
                     owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
-                    persistents: self.defaults.persistents().to_vec(),
-                    ephemerals: self.defaults.ephemerals().to_vec(),
+                    persistents: defaults.persistents().to_vec(),
+                    ephemerals: defaults.ephemerals().to_vec(),
                     members: vec![owner],
                     pending,
                     epoch: 0,
