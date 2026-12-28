@@ -239,7 +239,9 @@ impl Engine {
             _ => match self.conv_secret(&state, &body.conversation_id) {
                 Ok(secret) => secret,
                 Err(EngineError::UnknownIds) => {
-                    let expected = state.persist_log.get(&seq).copied();
+                    let Some(expected) = state.persist_log.get(&seq).copied() else {
+                        return Err(EngineError::UnknownIds);
+                    };
                     let mut found = None;
                     for (cid, ticket, _) in handshake_rows(&state) {
                         if cid == body.conversation_id || state.is_inviter(cid) {
@@ -251,9 +253,7 @@ impl Engine {
                         {
                             continue;
                         }
-                        if let Some(tx_id) = expected
-                            && self.tx_id(&ticket.secret, &body.payload) != tx_id
-                        {
+                        if self.tx_id(&ticket.secret, &body.payload) != expected {
                             continue;
                         }
                         rekey_conversation(&mut state, cid, body.conversation_id);
