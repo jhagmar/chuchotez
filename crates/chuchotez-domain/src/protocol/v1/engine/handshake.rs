@@ -847,6 +847,7 @@ impl Engine {
         body: &[u8],
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
+        let _ = self.require_dek()?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
         if hits.iter().any(|hit| state.failed(hit.cid).is_some()) {
             return Err(EngineError::WrongPhase);
