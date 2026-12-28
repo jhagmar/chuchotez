@@ -841,6 +841,7 @@ fn roster_with_an_older_epoch_is_ignored() {
     let mut state = owner_state;
     let (policy, _, sign_sk) = signing_secret(&state, pair.uid, pair.iid);
     let mut roster = TxGroupRoster {
+        group_id: gid,
         epoch: epoch.saturating_sub(1),
         members,
         sig: vec![0; crate::protocol::v1::sign::sign_sig_len(policy)],

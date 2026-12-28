@@ -85,6 +85,7 @@ fn roster_refuses_empty_or_oversize_members() {
     let empty = super::payload_to_json(
         &Hex,
         &TxPayload::GroupRoster(TxGroupRoster {
+            group_id: crate::protocol::v1::ConversationId::from_bytes([5; 32]),
             epoch: 1,
             members: Vec::new(),
             sig: vec![1],
@@ -97,6 +98,7 @@ fn roster_refuses_empty_or_oversize_members() {
     let too_many = super::payload_to_json(
         &Hex,
         &TxPayload::GroupRoster(TxGroupRoster {
+            group_id: crate::protocol::v1::ConversationId::from_bytes([5; 32]),
             epoch: 1,
             members: (0..33)
                 .map(|i| GroupMember {

@@ -1203,6 +1203,7 @@ TxGroupReject = {
 }
 
 TxGroupRoster = {
+  group_id: ConversationId,
   epoch: uint,
   members: [1*32 GroupMember],
   sig: Signature,
@@ -1239,6 +1240,7 @@ where `roster_body` is `TxGroupRoster` with `sig` empty bytes of the Policy
 Persistent/Ephemeral lists (omitted copies `Defaults`), and the creator
 `send_tag_key` / `eph_send_tag_key`. On `acceptGroup` the invitee mints their
 tag keys. `TxGroupRoster.members` carries every accepted member’s keys.
+`TxGroupRoster.group_id` is the group that roster updates.
 
 `TxGroupInvite` is small: no wrap list. After `TxGroupAccept` on that DM, the
 owner promotes the pending invitee whose `signing_pk` matches the accept

@@ -600,6 +600,7 @@ fn group_invite_fields(b64u: &dyn Base64Url, g: &TxGroupInvite) -> Vec<(String, 
 
 fn roster_fields(b64u: &dyn Base64Url, r: &TxGroupRoster) -> Vec<(String, Json)> {
     vec![
+        ("group_id".into(), bstr(b64u, r.group_id.as_bytes())),
         ("epoch".into(), Json::Number(r.epoch)),
         (
             "members".into(),
@@ -979,7 +980,7 @@ fn parse_group_invite(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGr
 }
 
 fn parse_roster(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGroupRoster, ()> {
-    extra_ok(m, &["type", "epoch", "members", "sig"])?;
+    extra_ok(m, &["type", "group_id", "epoch", "members", "sig"])?;
     let Json::Array(items) = get(m, "members")? else {
         return Err(());
     };
@@ -1006,6 +1007,7 @@ fn parse_roster(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGroupRos
         return Err(());
     }
     Ok(TxGroupRoster {
+        group_id: id32(get_bstr(b64u, m, "group_id")?, ConversationId::from_bytes)?,
         epoch: get_u64(m, "epoch")?,
         members,
         sig: get_bstr(b64u, m, "sig")?,

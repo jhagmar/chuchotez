@@ -450,10 +450,11 @@ impl Engine {
         cid: ConversationId,
         payload: &TxPayload,
     ) -> Result<(), EngineError> {
+        let group_cid = self.group_cid_for(state, cid, payload);
         match payload {
             TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
             TxPayload::GroupAccept { group_id } => self.note_accept_applied(state, *group_id),
-            TxPayload::GroupRoster(roster) => self.note_roster(state, cid, roster),
+            TxPayload::GroupRoster(roster) => self.note_roster(state, group_cid, roster),
             TxPayload::GroupLeave => Ok(()),
             TxPayload::GroupKick { signing_pk } => self.note_kick(state, cid, signing_pk, None),
             TxPayload::GroupReject { group_id } => self.note_reject(state, *group_id, None),
@@ -471,9 +472,14 @@ impl Engine {
         if group_live(state, cid).is_some() {
             return cid;
         }
+        if let TxPayload::GroupRoster(roster) = payload {
+            if group_phase(state, roster.group_id).is_some() {
+                return roster.group_id;
+            }
+            return cid;
+        }
         let owner = match payload {
             TxPayload::GroupWrap(wrap) => Some(wrap.from.as_bytes().to_vec()),
-            TxPayload::GroupRoster(_) => None,
             _ => return cid,
         };
         for user in state.users.values() {
@@ -1046,6 +1052,9 @@ impl Engine {
         cid: ConversationId,
         roster: &TxGroupRoster,
     ) -> Result<(), EngineError> {
+        if roster.group_id != cid {
+            return Ok(());
+        }
         let Some((user, identity)) = self.owner_ids(state, cid) else {
             return Ok(());
         };
@@ -1135,6 +1144,7 @@ impl Engine {
         let (policy, _, _, _, sign_sk) =
             self.identity_secret(state, &ids.user_id, &ids.identity_id)?;
         let mut roster = TxGroupRoster {
+            group_id: ids.conversation_id,
             epoch,
             members: members.clone(),
             sig: vec![0; sign_sig_len(policy)],

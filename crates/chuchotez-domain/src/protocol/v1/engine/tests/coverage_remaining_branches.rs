@@ -375,6 +375,7 @@ fn coverage_remaining_branches() {
         advertise_tx: crate::protocol::v1::Tag::from_bytes([3; 32]),
     });
     let roster = TxPayload::GroupRoster(crate::protocol::v1::payload::TxGroupRoster {
+        group_id: gid,
         epoch: 0,
         members: Vec::new(),
         sig: vec![0; 64],

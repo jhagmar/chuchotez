@@ -195,6 +195,7 @@ fn payload_roundtrips() {
         group_id: ConversationId::from_bytes([5; 32]),
     });
     roundtrip(TxPayload::GroupRoster(TxGroupRoster {
+        group_id: ConversationId::from_bytes([5; 32]),
         epoch: 1,
         members: vec![GroupMember {
             signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
@@ -445,6 +446,7 @@ fn payload_roundtrips() {
     let mut roster = payload_to_json(
         &Hex,
         &TxPayload::GroupRoster(TxGroupRoster {
+            group_id: ConversationId::from_bytes([5; 32]),
             epoch: 1,
             members: vec![GroupMember {
                 signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
@@ -460,6 +462,7 @@ fn payload_roundtrips() {
     let mut member_extra = payload_to_json(
         &Hex,
         &TxPayload::GroupRoster(TxGroupRoster {
+            group_id: ConversationId::from_bytes([5; 32]),
             epoch: 1,
             members: vec![GroupMember {
                 signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),

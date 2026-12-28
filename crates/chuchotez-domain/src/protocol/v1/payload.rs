@@ -670,6 +670,8 @@ pub struct GroupMember {
 /// Signed roster.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TxGroupRoster {
+    /// Group this roster updates.
+    pub group_id: super::ConversationId,
     /// Epoch.
     pub epoch: u64,
     /// Members.

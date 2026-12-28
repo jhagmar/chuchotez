@@ -11,6 +11,7 @@ mod coverage_audit_round3;
 mod coverage_audit_round4;
 mod coverage_edges;
 mod coverage_remaining_branches;
+mod dm_roster_routes_to_the_named_group;
 mod fold_restores_chat_and_groups;
 mod fold_snapshot_chain_frag_and_failed_parse_errors;
 mod fold_snapshot_header_and_tx_parse_errors;
