@@ -57,6 +57,7 @@ mod host_cycle_acks_a_post_and_a_blob;
 mod identity_delete_and_text_gates;
 mod ingest_list_merges_notice_and_completes_bin;
 mod ingest_list_sync_fragments_and_helpers;
+mod ingest_refuses_a_roster_with_a_bad_signature;
 mod ingest_tx_id_conversation_and_rekey;
 mod invite_packets_open_from_ticket_secret;
 mod invite_tag_hour_rollover_still_delivers_the_notice;

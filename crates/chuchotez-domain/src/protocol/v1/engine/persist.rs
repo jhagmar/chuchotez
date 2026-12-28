@@ -335,6 +335,7 @@ impl Engine {
         let engine_payload = body.payload.clone();
         let peer_hlc = body.hlc;
         self.apply_handshake_payload(&mut state, conversation_id, &engine_payload)?;
+        self.gate_roster_sig(&state, conversation_id, &engine_payload)?;
         state.insert_body(tx_id, body)?;
         self.restore_local_handshake(&mut state, conversation_id, local)?;
         state.observe_hlc(peer_hlc);

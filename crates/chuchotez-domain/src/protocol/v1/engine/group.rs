@@ -1494,6 +1494,24 @@ impl Engine {
         Ok(self.suite.canonical_json().encode(&json))
     }
 
+    pub(super) fn gate_roster_sig(
+        &self,
+        state: &EngineState,
+        cid: ConversationId,
+        payload: &TxPayload,
+    ) -> Result<(), EngineError> {
+        let TxPayload::GroupRoster(roster) = payload else {
+            return Ok(());
+        };
+        let group_cid = self.group_cid_for(state, cid, payload);
+        let owner = match group_phase(state, group_cid) {
+            Some(GroupPhase::Live(live)) => live.owner_signing_pk.as_bytes(),
+            Some(GroupPhase::Offer(offer)) => offer.owner_signing_pk.as_bytes(),
+            _ => return Ok(()),
+        };
+        self.verify_roster(owner, roster)
+    }
+
     fn verify_roster(&self, owner_pk: &[u8], roster: &TxGroupRoster) -> Result<(), EngineError> {
         for policy in [Policy::Classic, Policy::PostQuantum, Policy::Hybrid] {
             let mut body = roster.clone();

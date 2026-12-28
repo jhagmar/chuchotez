@@ -1066,6 +1066,7 @@ impl Engine {
             if self.tx_id(&secret, &durable.payload) != part.tx_id {
                 return Err(EngineError::MalformedPayload);
             }
+            self.gate_roster_sig(state, cid, &durable.payload)?;
             #[rustfmt::skip]
         let _gate = self.handshake_ingest_gate(state, cid, &durable.payload)?;
             let seq = state.next_seq;
