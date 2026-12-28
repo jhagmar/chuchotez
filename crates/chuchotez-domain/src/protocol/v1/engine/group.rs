@@ -8,7 +8,7 @@ use super::super::payload::{
 use super::super::sign::sign_sig_len;
 use super::super::{
     AeadKey, AeadNonce, ConversationId, DisplayName, EngineError, IdentityId, KemSeed, Policy,
-    ProfilePic, Secret, SigningPublicKey, TagKey, UserId,
+    ProfilePic, Secret, SigningPublicKey, Tag, TagKey, UserId,
 };
 use super::helpers::{invitee_intro_for, inviter_intro_for};
 use super::party::{GroupLive, GroupOffer, GroupPending, GroupPhase, IdentityConversation};
@@ -418,13 +418,48 @@ impl Engine {
         match payload {
             TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
             TxPayload::GroupAccept { group_id } => self.note_accept(state, rng, *group_id, sender),
-            TxPayload::GroupRoster(roster) => self.note_roster(state, group_cid, roster),
+            TxPayload::GroupRoster(roster) => {
+                self.note_roster(state, group_cid, roster)?;
+                let unused = state
+                    .established(group_cid)
+                    .map(|chains| chains.ratchet.unused.len())
+                    .unwrap_or(0);
+                if unused == 0
+                    && let Some((user, identity)) = self.owner_ids(state, group_cid)
+                {
+                    self.mint_group_advertise(
+                        state,
+                        rng,
+                        ConversationRef {
+                            user_id: user,
+                            identity_id: identity,
+                            conversation_id: group_cid,
+                        },
+                    )?;
+                }
+                Ok(())
+            }
             TxPayload::GroupLeave => self.note_leave(state, group_cid, sender),
             TxPayload::GroupKick { signing_pk } => {
-                self.note_kick(state, group_cid, signing_pk, sender)
+                self.note_kick(state, group_cid, signing_pk, sender)?;
+                if let Some((user, identity)) = self.owner_ids(state, group_cid) {
+                    self.mint_group_advertise(
+                        state,
+                        rng,
+                        ConversationRef {
+                            user_id: user,
+                            identity_id: identity,
+                            conversation_id: group_cid,
+                        },
+                    )?;
+                }
+                Ok(())
             }
             TxPayload::GroupReject { group_id } => self.note_reject(state, *group_id, sender),
             TxPayload::GroupWrap(wrap) => self.note_wrap(state, group_cid, wrap),
+            TxPayload::Advertise { .. } => {
+                self.wrap_member_advertise(state, rng, group_cid, sender)
+            }
             _ => Ok(()),
         }
     }
@@ -499,10 +534,10 @@ impl Engine {
             .established(cid)
             .map(|c| c.ratchet.unused.clone())
             .unwrap_or_default();
-        let Some(index) = unused.iter().position(|sk| sk.tx_id == wrap.advertise_tx) else {
+        let Some(unused_sk) = unused.iter().find(|sk| sk.tx_id == wrap.advertise_tx) else {
             return Ok(());
         };
-        let sk = unused[index].sk.clone();
+        let sk = unused_sk.sk.clone();
         let Ok(shared) = self.suite.kem().unwrap(policy, &sk, &wrap.kem_ct) else {
             return Ok(());
         };
@@ -518,17 +553,16 @@ impl Engine {
                 TxPayload::GroupWrap(found) if found == wrap => Some(id),
                 _ => None,
             });
-        if let Some(chains) = state.established_mut(cid) {
-            chains.ratchet.unused.remove(index);
-            if let Some(wrap_tx) = wrap_tx {
-                chains.ratchet.known.push(super::chains::KnownShared {
-                    wrap_tx,
-                    shared: crate::protocol::v1::Secret::from_bytes(bytes),
-                    ct_hash: super::ratchet::digest_tag(self, &wrap.kem_ct),
-                    from_us: false,
-                    encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()),
-                });
-            }
+        if let Some(chains) = state.established_mut(cid)
+            && let Some(wrap_tx) = wrap_tx
+        {
+            chains.ratchet.known.push(super::chains::KnownShared {
+                wrap_tx,
+                shared: crate::protocol::v1::Secret::from_bytes(bytes),
+                ct_hash: super::ratchet::digest_tag(self, &wrap.kem_ct),
+                from_us: false,
+                encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()),
+            });
         }
         Ok(())
     }
@@ -579,6 +613,206 @@ impl Engine {
             );
             live.chains.send.clear();
             live.chains.recv.clear();
+        }
+        Ok(())
+    }
+
+    fn mint_group_advertise(
+        &self,
+        state: &mut EngineState,
+        rng: &dyn Rng,
+        ids: ConversationRef,
+    ) -> Result<(), EngineError> {
+        if group_live(state, ids.conversation_id).is_none() {
+            return Ok(());
+        }
+        let secret = self.conv_secret(state, &ids.conversation_id)?;
+        let (policy, _, _, _, _) = self.identity_secret(state, &ids.user_id, &ids.identity_id)?;
+        let seed = KemSeed::from_pair(rng.random32(), rng.random32());
+        let keys = self
+            .suite
+            .kem()
+            .generate(policy, &seed)
+            .map_err(|_| EngineError::MalformedPayload)?;
+        let advertise = TxPayload::Advertise {
+            encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(
+                keys.public_bytes().to_vec(),
+            ),
+        };
+        let (advertise_tx, advertise_body, _) =
+            self.merge_tx(state, &secret, ids.conversation_id, advertise)?;
+        if let Some(chains) = state.established_mut(ids.conversation_id) {
+            chains.ratchet.minted.insert(advertise_tx);
+            if chains.ratchet.unused.len() >= 8 {
+                chains.ratchet.unused.remove(0);
+            }
+            chains.ratchet.unused.push(super::chains::UnusedSk {
+                tx_id: advertise_tx,
+                pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(
+                    keys.public_bytes().to_vec(),
+                ),
+                sk: keys.secret_bytes().to_vec(),
+            });
+        }
+        self.remember_sender(state, ids.conversation_id, advertise_tx);
+        self.post_live(
+            state,
+            rng,
+            ids.conversation_id,
+            &secret,
+            advertise_tx,
+            &advertise_body.payload,
+        )
+    }
+
+    fn latest_member_advertise(
+        &self,
+        state: &EngineState,
+        gid: ConversationId,
+        signing_pk: &SigningPublicKey,
+    ) -> Option<(Tag, crate::protocol::v1::EncryptionPublicKey)> {
+        let senders = state.established(gid)?.chat_senders.clone();
+        let mut best: Option<(u64, u64, Tag, crate::protocol::v1::EncryptionPublicKey)> = None;
+        for (id, body) in state.body_pairs() {
+            if body.conversation_id != gid {
+                continue;
+            }
+            let TxPayload::Advertise { encaps_pk } = &body.payload else {
+                continue;
+            };
+            let Some(sender) = senders.get(&id) else {
+                continue;
+            };
+            if sender.as_bytes() != signing_pk.as_bytes() {
+                continue;
+            }
+            let key = (body.hlc.wall_ms, body.hlc.counter);
+            if best
+                .as_ref()
+                .is_none_or(|(wall, counter, _, _)| key > (*wall, *counter))
+            {
+                best = Some((key.0, key.1, id, encaps_pk.clone()));
+            }
+        }
+        best.map(|(_, _, id, pk)| (id, pk))
+    }
+
+    fn wrap_already_posted(
+        &self,
+        state: &EngineState,
+        gid: ConversationId,
+        to: &SigningPublicKey,
+        advertise_tx: Tag,
+    ) -> bool {
+        state.body_pairs().into_iter().any(|(_, body)| {
+            body.conversation_id == gid
+                && matches!(
+                    &body.payload,
+                    TxPayload::GroupWrap(wrap)
+                        if wrap.to == *to && wrap.advertise_tx == advertise_tx
+                )
+        })
+    }
+
+    fn wrap_member_advertise(
+        &self,
+        state: &mut EngineState,
+        rng: &dyn Rng,
+        gid: ConversationId,
+        sender: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        let Some(pk) = sender else {
+            return Ok(());
+        };
+        let Some(live) = group_live(state, gid) else {
+            return Ok(());
+        };
+        let Some((user, identity)) = self.owner_ids(state, gid) else {
+            return Ok(());
+        };
+        let (_, _, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
+        if live.owner_signing_pk.as_bytes() != sign_pk.as_slice() {
+            return Ok(());
+        }
+        let Some(member) = live
+            .members
+            .iter()
+            .find(|member| member.signing_pk.as_bytes() == pk)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        self.post_group_wrap(state, rng, gid, &member)
+    }
+
+    fn post_group_wraps(
+        &self,
+        state: &mut EngineState,
+        rng: &dyn Rng,
+        ids: ConversationRef,
+    ) -> Result<(), EngineError> {
+        let Some(live) = group_live(state, ids.conversation_id) else {
+            return Ok(());
+        };
+        let owner_pk = live.owner_signing_pk.clone();
+        let others: Vec<_> = live
+            .members
+            .iter()
+            .filter(|member| member.signing_pk != owner_pk)
+            .cloned()
+            .collect();
+        for member in others {
+            self.post_group_wrap(state, rng, ids.conversation_id, &member)?;
+        }
+        Ok(())
+    }
+
+    fn post_group_wrap(
+        &self,
+        state: &mut EngineState,
+        rng: &dyn Rng,
+        gid: ConversationId,
+        member: &GroupMember,
+    ) -> Result<(), EngineError> {
+        let Some((advertise_tx, encaps_pk)) =
+            self.latest_member_advertise(state, gid, &member.signing_pk)
+        else {
+            return Ok(());
+        };
+        if self.wrap_already_posted(state, gid, &member.signing_pk, advertise_tx) {
+            return Ok(());
+        }
+        let Some(live) = group_live(state, gid) else {
+            return Ok(());
+        };
+        let secret = live.secret;
+        let owner_pk = live.owner_signing_pk.clone();
+        let Some((user, identity)) = self.owner_ids(state, gid) else {
+            return Ok(());
+        };
+        let (policy, _, _, _, _) = self.identity_secret(state, &user, &identity)?;
+        if encaps_pk.len() != super::super::kem::kem_pk_len(policy) {
+            return Ok(());
+        }
+        let seed = KemSeed::from_pair(rng.random32(), rng.random32());
+        let (_shared, kem_ct) = self
+            .suite
+            .kem()
+            .wrap(policy, encaps_pk.as_bytes(), &seed)
+            .map_err(|_| EngineError::MalformedPayload)?;
+        let wrap = TxPayload::GroupWrap(TxGroupWrap {
+            to: member.signing_pk.clone(),
+            from: owner_pk,
+            kem_ct,
+            advertise_tx,
+        });
+        let (tx_id, body, _) = self.merge_tx(state, &secret, gid, wrap.clone())?;
+        self.remember_sender(state, gid, tx_id);
+        self.post_live(state, rng, gid, &secret, tx_id, &body.payload)?;
+        if let Some(dm) = self.dm_with_peer(state, user, identity, member.signing_pk.as_bytes()) {
+            let dm_secret = self.conv_secret(state, &dm)?;
+            let (dm_wrap, _, _) = self.merge_tx(state, &dm_secret, dm, wrap.clone())?;
+            self.post_live(state, rng, dm, &dm_secret, dm_wrap, &wrap)?;
         }
         Ok(())
     }
@@ -947,59 +1181,7 @@ impl Engine {
             return Ok(());
         }
         let roster_payload = state.body(&roster_tx).expect("roster").payload.clone();
-        let seed = KemSeed::from_pair(rng.random32(), rng.random32());
-        let keys = self
-            .suite
-            .kem()
-            .generate(policy, &seed)
-            .map_err(|_| EngineError::MalformedPayload)?;
-        let advertise = TxPayload::Advertise {
-            encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(
-                keys.public_bytes().to_vec(),
-            ),
-        };
-        let (advertise_tx, advertise_body, _) =
-            self.merge_tx(state, &secret, ids.conversation_id, advertise)?;
-        if let Some(chains) = state.established_mut(ids.conversation_id) {
-            chains.ratchet.minted.insert(advertise_tx);
-            if chains.ratchet.unused.len() >= 8 {
-                chains.ratchet.unused.remove(0);
-            }
-            chains.ratchet.unused.push(super::chains::UnusedSk {
-                tx_id: advertise_tx,
-                pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(
-                    keys.public_bytes().to_vec(),
-                ),
-                sk: keys.secret_bytes().to_vec(),
-            });
-        }
-        self.post_live(
-            state,
-            rng,
-            ids.conversation_id,
-            &secret,
-            advertise_tx,
-            &advertise_body.payload,
-        )?;
-        for member in others {
-            #[rustfmt::skip]
-            let seed = KemSeed::from_pair(rng.random32(), rng.random32());
-            let (_shared, kem_ct) = self
-                .suite
-                .kem()
-                .wrap(policy, keys.public_bytes(), &seed)
-                .map_err(|_| EngineError::MalformedPayload)?;
-            #[rustfmt::skip]
-            let wrap = TxPayload::GroupWrap(TxGroupWrap {
-                to: member.signing_pk.clone(),
-                from: owner_pk.clone(),
-                kem_ct,
-                advertise_tx,
-            });
-            #[rustfmt::skip]
-            let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, wrap.clone())?;
-            #[rustfmt::skip]
-            self.post_live(state, rng, ids.conversation_id, &secret, tx_id, &body.payload)?;
+        for member in &others {
             if let Some(dm) = self.dm_with_peer(
                 state,
                 ids.user_id,
@@ -1010,11 +1192,9 @@ impl Engine {
                 let (dm_roster, _, _) =
                     self.merge_tx(state, &dm_secret, dm, roster_payload.clone())?;
                 self.post_live(state, rng, dm, &dm_secret, dm_roster, &roster_payload)?;
-                let (dm_wrap, _, _) = self.merge_tx(state, &dm_secret, dm, wrap.clone())?;
-                self.post_live(state, rng, dm, &dm_secret, dm_wrap, &wrap)?;
             }
         }
-        Ok(())
+        self.post_group_wraps(state, rng, ids)
     }
 
     fn roster_bytes(&self, roster: &TxGroupRoster) -> Result<Vec<u8>, EngineError> {

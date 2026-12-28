@@ -2,7 +2,7 @@ use super::super::{Conversation, ConversationRef, Engine, EngineState};
 use super::support::{Pair, ack_all, established_pair, established_pair_with, ingest_durable};
 use crate::protocol::v1::chain::{join, open_skip_ahead, seal_packet};
 use crate::protocol::v1::fixtures::{CounterRng, sample_durable, test_engine};
-use crate::protocol::v1::payload::{ConversationSort, PacketPlain, TxPayload};
+use crate::protocol::v1::payload::{ConversationSort, PacketPlain};
 use crate::protocol::v1::{
     Address, Defaults, EphemeralChannel, GroupQuery, IdentityId, Kind, NotificationPrivacy, Policy,
     Secret, Tag, UnlockSecret, UserId,
@@ -500,24 +500,14 @@ pub(super) fn group_live_pair() -> (Pair, crate::protocol::v1::ConversationId) {
     let writes = pair.engine.poll(&accepted.state).expect("a").write_durable;
     pair.bob = ack_all(&pair.engine, accepted.state);
     pair.ada = ingest_durable(&mut pair.engine, &pair.rng, pair.ada, &writes);
-    if let Some(roster) = pair
-        .ada
-        .bodies()
-        .into_iter()
-        .find_map(|tx| match tx.payload {
-            TxPayload::GroupRoster(roster) if tx.conversation_id == gid => Some(roster),
-            _ => None,
-        })
-    {
-        pair.engine
-            .on_group_payload(
-                &mut pair.bob,
-                &pair.rng,
-                offer.conversation_id,
-                &TxPayload::GroupRoster(roster),
-                None,
-            )
-            .expect("roster");
-    }
+    let roster_writes = pair.engine.poll(&pair.ada).expect("rw").write_durable;
+    pair.ada = ack_all(&pair.engine, pair.ada);
+    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &roster_writes);
+    let advertise_writes = pair.engine.poll(&pair.bob).expect("aw").write_durable;
+    pair.bob = ack_all(&pair.engine, pair.bob);
+    pair.ada = ingest_durable(&mut pair.engine, &pair.rng, pair.ada, &advertise_writes);
+    let wrap_writes = pair.engine.poll(&pair.ada).expect("ww").write_durable;
+    pair.ada = ack_all(&pair.engine, pair.ada);
+    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &wrap_writes);
     (pair, gid)
 }

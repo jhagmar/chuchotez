@@ -856,18 +856,16 @@ fn send_media_refuses_non_nfc_filename() {
 
 #[test]
 fn group_wrap_opens_with_the_advertise_unused_sk() {
-    let (mut pair, gid) = group_live_pair();
-    let writes = pair.engine.poll(&pair.ada).expect("p").write_durable;
-    pair.bob = super::support::ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &writes);
+    let (pair, gid) = group_live_pair();
     let wrap = pair
         .bob
-        .bodies()
+        .body_pairs()
         .into_iter()
-        .find_map(|tx| match tx.payload {
+        .find_map(|(id, tx)| match tx.payload {
             crate::protocol::v1::payload::TxPayload::GroupWrap(wrap)
                 if tx.conversation_id == gid =>
             {
-                Some(wrap)
+                Some((id, wrap))
             }
             _ => None,
         })
@@ -880,12 +878,27 @@ fn group_wrap_opens_with_the_advertise_unused_sk() {
                 .ratchet
                 .unused
                 .iter()
-                .any(|sk| sk.tx_id == wrap.advertise_tx)
+                .any(|sk| sk.tx_id == wrap.1.advertise_tx)
         })
-        .unwrap_or(true);
+        .unwrap_or(false);
     assert!(
-        !unused,
-        "TxGroupWrap opens with the advertise unused sk, which is then consumed"
+        unused,
+        "TxGroupWrap.advertise_tx names the member advertise whose unused sk opens kem_ct"
+    );
+    let opened = pair
+        .bob
+        .established(gid)
+        .map(|chains| {
+            chains
+                .ratchet
+                .known
+                .iter()
+                .any(|known| known.wrap_tx == wrap.0)
+        })
+        .unwrap_or(false);
+    assert!(
+        opened,
+        "TxGroupWrap opens with the advertise unused sk and records the shared"
     );
 }
 
