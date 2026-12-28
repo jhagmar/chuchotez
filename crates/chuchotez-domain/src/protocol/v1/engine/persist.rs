@@ -293,6 +293,9 @@ impl Engine {
                     }
                     let mut found = None;
                     if let [(cid, secret)] = matches.as_slice() {
+                        if state.sort_of(body.conversation_id).is_some() {
+                            return Err(EngineError::MalformedPersist);
+                        }
                         rekey_conversation(&mut state, *cid, body.conversation_id);
                         found = Some(*secret);
                     }

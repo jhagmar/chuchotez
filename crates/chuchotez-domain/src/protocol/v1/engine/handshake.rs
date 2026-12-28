@@ -1179,6 +1179,9 @@ impl Engine {
             Err(()) => { store_unlock_failed(state, hit.cid); return Ok(Vec::new()); }
         };
         if durable.conversation_id != hit.cid {
+            if state.sort_of(durable.conversation_id).is_some() {
+                return Err(EngineError::MalformedPayload);
+            }
             rekey_conversation(state, hit.cid, durable.conversation_id);
         }
         if self.tx_id(&hit.secret, &durable.payload) != part.tx_id {
