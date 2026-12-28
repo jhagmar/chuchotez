@@ -472,7 +472,51 @@ impl Engine {
             TxPayload::Advertise { .. } => {
                 self.wrap_member_advertise(state, rng, group_cid, sender)
             }
+            TxPayload::Name { name } => {
+                self.note_group_name(state, group_cid, name, sender);
+                Ok(())
+            }
+            TxPayload::Photo { profile_pic } => {
+                self.note_group_photo(state, group_cid, profile_pic, sender);
+                Ok(())
+            }
             _ => Ok(()),
+        }
+    }
+
+    fn note_group_name(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        name: &DisplayName,
+        sender: Option<&[u8]>,
+    ) {
+        let Some(live) = group_live(state, cid) else {
+            return;
+        };
+        if sender.is_some_and(|pk| pk != live.owner_signing_pk.as_bytes()) {
+            return;
+        }
+        if let Some(live) = live_mut(state, cid) {
+            live.name = name.clone();
+        }
+    }
+
+    fn note_group_photo(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        photo: &Option<ProfilePic>,
+        sender: Option<&[u8]>,
+    ) {
+        let Some(live) = group_live(state, cid) else {
+            return;
+        };
+        if sender.is_some_and(|pk| pk != live.owner_signing_pk.as_bytes()) {
+            return;
+        }
+        if let Some(live) = live_mut(state, cid) {
+            live.photo = photo.clone();
         }
     }
 
@@ -533,6 +577,14 @@ impl Engine {
                 self.note_reject(state, *group_id, sender)
             }
             TxPayload::GroupWrap(wrap) => self.note_wrap(state, group_cid, wrap),
+            TxPayload::Name { name } => {
+                self.note_group_name(state, group_cid, name, sender);
+                Ok(())
+            }
+            TxPayload::Photo { profile_pic } => {
+                self.note_group_photo(state, group_cid, profile_pic, sender);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
