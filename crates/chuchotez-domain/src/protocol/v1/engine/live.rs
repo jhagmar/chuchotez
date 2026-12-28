@@ -1,8 +1,6 @@
 //! Ephemeral-first durable sends on an established DM or Sync conversation.
 
-use super::super::chain::{
-    SendChain, eph_mk, join, mk, open_at, open_plain, seal_packet, set_xor_for, step,
-};
+use super::super::chain::{SendChain, eph_mk, join, mk, open_at, open_plain, seal_packet, step};
 use super::super::codec::durable_body_from_json;
 use super::super::hmac::{HmacSha256, HmacSha256Key, expand};
 use super::super::payload::{
@@ -17,7 +15,7 @@ use super::Engine;
 use super::heal::{FALLBACK_SECS, LIVE_SECS};
 use super::helpers::{
     advance_progress, frag_parts, invitee_intro_for, inviter_intro_for, listen_bins, notice_for,
-    progress_key, store_durable_last_ack,
+    progress_key, set_xor_on, store_durable_last_ack,
 };
 use super::party::{DeviceConversation, IdentityConversation};
 use super::query::{DurableWrite, EphemeralWrite, MutateOk};
@@ -240,7 +238,7 @@ impl Engine {
         }
         let body = state.body(&tx_id).expect("tx").clone();
         let mut packed = super::super::chain::packed_tx(&self.suite, &body);
-        let set_xor = set_xor_for(state.body_pairs(), cid);
+        let set_xor = set_xor_on(state, cid);
         let eph_key = eph_mk(self.suite.hmac(), &chain);
         let mut frag_i = 0u64;
         let mut durable = Vec::new();
@@ -1086,7 +1084,7 @@ impl Engine {
                 let ack = PacketPlain::XorAck(super::super::payload::PacketXorAck {
                     actor_id: route.actor.as_bytes().to_vec(),
                     packet_seq: chain.packet_seq.as_u64(),
-                    set_xor: set_xor_for(state.body_pairs(), cid),
+                    set_xor: set_xor_on(state, cid),
                 });
                 let sealed =
                     seal_packet(&self.suite, rng, &eph_mk(self.suite.hmac(), &chain), &ack)?;

@@ -55,6 +55,7 @@ mod support_setup;
 mod sync_dek_hold_and_pre_sync_users;
 mod sync_hybrid_keys_and_apply_dek;
 mod sync_send_kick_and_persist;
+mod sync_set_xor_includes_engine_txs;
 mod tick_user_identity_invite;
 mod ticket_receive_and_notice_bounds;
 mod vault_header_fold_lock_and_rewrap;

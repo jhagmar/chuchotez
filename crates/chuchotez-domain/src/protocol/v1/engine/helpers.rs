@@ -4,7 +4,8 @@ use super::super::chain::set_xor_for;
 use super::super::hmac::{HmacSha256, HmacSha256Key, expand};
 use super::super::kem::{KEM_SHARED_LEN, kem_ct_len, kem_pk_len};
 use super::super::payload::{
-    ConversationSort, PacketPlain, Ticket, TxInviteeIntro, TxInviterIntro, TxNotice, TxPayload,
+    ConversationSort, DurableBody, PacketPlain, Ticket, TxInviteeIntro, TxInviterIntro, TxNotice,
+    TxPayload,
 };
 use super::super::sign::sign_pk_len;
 use super::super::{
@@ -475,6 +476,45 @@ pub(super) fn actor_for(
     }
 }
 
+pub(super) fn is_engine_payload(payload: &TxPayload) -> bool {
+    matches!(
+        payload,
+        TxPayload::EngineInit
+            | TxPayload::EngineSetDefaults { .. }
+            | TxPayload::EngineCreateUser { .. }
+            | TxPayload::EngineCreateIdentity { .. }
+            | TxPayload::EngineDeleteUser { .. }
+            | TxPayload::EngineDeleteIdentity { .. }
+            | TxPayload::EngineSetDisplayName { .. }
+            | TxPayload::EngineUnsetDisplayName { .. }
+            | TxPayload::EngineSetProfilePic { .. }
+            | TxPayload::EngineSetDeviceName { .. }
+            | TxPayload::EngineKickDevice { .. }
+    )
+}
+
+pub(super) fn in_ack_set(
+    state: &EngineState,
+    conversation_id: ConversationId,
+    body: &DurableBody,
+) -> bool {
+    if body.conversation_id == conversation_id {
+        return true;
+    }
+    state.sort_of(conversation_id) == Some(ConversationSort::Synchronization)
+        && is_engine_payload(&body.payload)
+}
+
+pub(super) fn set_xor_on(state: &EngineState, conversation_id: ConversationId) -> Tag {
+    let pairs = state.body_pairs().into_iter().map(|(id, mut body)| {
+        if in_ack_set(state, conversation_id, &body) {
+            body.conversation_id = conversation_id;
+        }
+        (id, body)
+    });
+    set_xor_for(pairs, conversation_id)
+}
+
 pub(super) fn conversation_tx_ids(
     state: &EngineState,
     conversation_id: ConversationId,
@@ -482,7 +522,7 @@ pub(super) fn conversation_tx_ids(
     state
         .body_pairs()
         .into_iter()
-        .filter(|(_, body)| body.conversation_id == conversation_id)
+        .filter(|(_, body)| in_ack_set(state, conversation_id, body))
         .map(|(id, _)| id)
         .collect()
 }
@@ -539,7 +579,7 @@ pub(super) fn store_durable_last_ack(
     actor_id: &[u8],
     set_xor: Tag,
 ) {
-    if set_xor_for(state.body_pairs(), conversation_id) != set_xor {
+    if set_xor_on(state, conversation_id) != set_xor {
         return;
     }
     let Some(sort) = state.sort_of(conversation_id) else {

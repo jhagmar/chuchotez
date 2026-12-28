@@ -1,6 +1,6 @@
 //! Vault wrap, persist records, and mutation.
 
-use super::super::chain::{join, mk, next_fragment, packed_tx, seal_packet, set_xor_for, step};
+use super::super::chain::{join, mk, next_fragment, packed_tx, seal_packet, step};
 use super::super::codec::{durable_body_to_json, vault_header_to_json};
 use super::super::hmac::{HmacSha256Key, expand};
 use super::super::kem::KemSeed;
@@ -563,7 +563,7 @@ impl Engine {
         }
         let body = state.body(&tx_id).ok_or(EngineError::UnknownIds)?.clone();
         let mut packed = packed_tx(&self.suite, &body);
-        let set_xor = set_xor_for(state.body_pairs(), conversation_id);
+        let set_xor = super::helpers::set_xor_on(state, conversation_id);
         let mut chain = match state
             .chains(conversation_id)
             .and_then(|c| c.send.get(&actor))

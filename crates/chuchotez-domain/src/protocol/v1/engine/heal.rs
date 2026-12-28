@@ -1,7 +1,7 @@
 //! XOR binary search for a mismatched transaction set.
 
 use super::super::Actor;
-use super::super::chain::{SendChain, eph_mk, join, mk, seal_packet, set_xor_for, step};
+use super::super::chain::{SendChain, eph_mk, join, mk, seal_packet, step};
 use super::super::payload::{
     ConversationSort, PacketHealHalfXor, PacketHealHave, PacketHealWant, PacketPlain, time_bin,
 };
@@ -9,7 +9,7 @@ use super::super::{
     ConversationId, DurableChannel, EngineError, EphemeralChannel, Secret, Tag, UnixSeconds,
 };
 use super::Engine;
-use super::helpers::{invite_tag, notice_for};
+use super::helpers::{in_ack_set, invite_tag, notice_for, set_xor_on};
 use super::live::bin_tag;
 use super::query::{DurableWrite, EphemeralWrite};
 use super::state::{EngineState, Heal, HealProbe};
@@ -41,7 +41,7 @@ impl Engine {
         let already = state.chains(cid).is_some_and(|c| c.live_until.is_some());
         if let PacketPlain::XorAck(ack) = packet {
             self.settle_live(state, cid, ack.set_xor, now);
-            if set_xor_for(state.body_pairs(), cid) == ack.set_xor {
+            if set_xor_on(state, cid) == ack.set_xor {
                 self.note_live(state, cid, now);
             }
             self.note_set_xor(state, rng, cid, ack.set_xor)?;
@@ -91,7 +91,7 @@ impl Engine {
         cid: ConversationId,
         remote: Tag,
     ) -> Result<(), EngineError> {
-        let local = set_xor_for(state.body_pairs(), cid);
+        let local = set_xor_on(state, cid);
         if local == remote {
             if let Some(chains) = state.chains_mut(cid) {
                 chains.heal = Heal::default();
@@ -264,7 +264,7 @@ impl Engine {
             .filter(|id| {
                 state
                     .body(id)
-                    .is_some_and(|body| body.conversation_id == cid)
+                    .is_some_and(|body| in_ack_set(state, cid, &body))
             })
             .collect();
         self.retransmit(state, rng, cid, &ids)
@@ -288,7 +288,7 @@ impl Engine {
             .filter(|id| {
                 !state
                     .body(id)
-                    .is_some_and(|body| body.conversation_id == cid)
+                    .is_some_and(|body| in_ack_set(state, cid, &body))
             })
             .take(ID_CAP)
             .collect();
@@ -560,7 +560,7 @@ fn conv_ids(state: &EngineState, cid: ConversationId) -> Vec<Tag> {
     let mut ids: Vec<Tag> = state
         .body_pairs()
         .into_iter()
-        .filter(|(_, body)| body.conversation_id == cid)
+        .filter(|(_, body)| in_ack_set(state, cid, body))
         .map(|(id, _)| id)
         .collect();
     ids.sort();
