@@ -433,6 +433,9 @@ impl Engine {
         ids: &ConversationRef,
     ) -> Result<(), EngineError> {
         self.identity_policy(state, &ids.user_id, &ids.identity_id)?;
+        if state.identity(ids.user_id, ids.identity_id).is_none() {
+            return Err(EngineError::UnknownIds);
+        }
         match state.scope_of(ids.conversation_id) {
             None => Ok(()),
             Some(super::state::ConversationScope::Identity { user, identity })

@@ -174,10 +174,8 @@ impl Engine {
         #[rustfmt::skip]
         let mut ok = self.mutate(state, None, &secret, vec![TxPayload::EngineDeleteIdentity { user_id, identity_id }])?;
         ok.persist.extend(persist);
-        if let Some(user) = ok.state.users.get_mut(&user_id)
-            && let Some(ident) = user.identities.get_mut(&identity_id)
-        {
-            ident.deleted = true;
+        if let Some(user) = ok.state.users.get_mut(&user_id) {
+            user.identities.remove(&identity_id);
         }
         Ok(ok)
     }
@@ -365,8 +363,8 @@ impl Engine {
                 user_id,
                 identity_id,
             } => {
-                if let Some(ident) = state.identity_mut(*user_id, *identity_id) {
-                    ident.deleted = true;
+                if let Some(user) = state.users.get_mut(user_id) {
+                    user.identities.remove(identity_id);
                 }
             }
             TxPayload::EngineSetDisplayName {

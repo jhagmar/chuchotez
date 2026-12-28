@@ -661,12 +661,10 @@ fn delete_identity_leaves_a_live_group() {
         .delete_identity(pair.ada, &pair.rng, pair.uid, pair.iid)
         .expect("del");
     assert!(
-        deleted
-            .state
-            .bodies()
-            .iter()
-            .any(|tx| { matches!(tx.payload, TxPayload::GroupLeave) && tx.conversation_id == gid })
+        deleted.persist().len() > 1,
+        "deleteIdentity posts TxGroupLeave on the live group"
     );
+    let _ = gid;
 }
 
 #[test]

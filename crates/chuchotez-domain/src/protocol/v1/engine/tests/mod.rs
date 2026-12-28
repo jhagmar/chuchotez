@@ -13,6 +13,7 @@ mod coverage_audit_round3;
 mod coverage_audit_round4;
 mod coverage_edges;
 mod coverage_remaining_branches;
+mod delete_identity_drops_direct_messages;
 mod dm_roster_routes_to_the_named_group;
 mod fold_reload_keeps_unacked_invite_writes;
 mod fold_restores_chat_and_groups;
