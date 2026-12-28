@@ -488,12 +488,47 @@ impl Engine {
         let Some((user, identity)) = self.owner_ids(state, cid) else {
             return Ok(());
         };
-        let (policy, _, sign_pk, enc_sk, _) = self.identity_secret(state, &user, &identity)?;
+        let (policy, _, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
         if wrap.to.as_bytes() != sign_pk.as_slice() {
             return Ok(());
         }
-        if wrap.kem_ct.len() == super::super::kem::kem_ct_len(policy) {
-            let _ = self.suite.kem().unwrap(policy, &enc_sk, &wrap.kem_ct);
+        if wrap.kem_ct.len() != super::super::kem::kem_ct_len(policy) {
+            return Ok(());
+        }
+        let unused = state
+            .established(cid)
+            .map(|c| c.ratchet.unused.clone())
+            .unwrap_or_default();
+        let Some(index) = unused.iter().position(|sk| sk.tx_id == wrap.advertise_tx) else {
+            return Ok(());
+        };
+        let sk = unused[index].sk.clone();
+        let Ok(shared) = self.suite.kem().unwrap(policy, &sk, &wrap.kem_ct) else {
+            return Ok(());
+        };
+        if shared.len() != super::super::kem::KEM_SHARED_LEN {
+            return Ok(());
+        }
+        let mut bytes = [0u8; 32];
+        bytes.copy_from_slice(&shared);
+        let wrap_tx = state
+            .body_pairs()
+            .into_iter()
+            .find_map(|(id, body)| match &body.payload {
+                TxPayload::GroupWrap(found) if found == wrap => Some(id),
+                _ => None,
+            });
+        if let Some(chains) = state.established_mut(cid) {
+            chains.ratchet.unused.remove(index);
+            if let Some(wrap_tx) = wrap_tx {
+                chains.ratchet.known.push(super::chains::KnownShared {
+                    wrap_tx,
+                    shared: crate::protocol::v1::Secret::from_bytes(bytes),
+                    ct_hash: super::ratchet::digest_tag(self, &wrap.kem_ct),
+                    from_us: false,
+                    encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()),
+                });
+            }
         }
         Ok(())
     }
@@ -952,7 +987,7 @@ impl Engine {
             let (_shared, kem_ct) = self
                 .suite
                 .kem()
-                .wrap(policy, member.encryption_pk.as_bytes(), &seed)
+                .wrap(policy, keys.public_bytes(), &seed)
                 .map_err(|_| EngineError::MalformedPayload)?;
             #[rustfmt::skip]
             let wrap = TxPayload::GroupWrap(TxGroupWrap {

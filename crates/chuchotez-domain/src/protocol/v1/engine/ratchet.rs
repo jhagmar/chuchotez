@@ -416,7 +416,7 @@ fn ack_watermarked(state: &EngineState, cid: ConversationId, tag: Tag) -> bool {
 }
 
 /// Hash of a public key or ciphertext, used as the value an acknowledgement names.
-fn digest_tag(engine: &Engine, bytes: &[u8]) -> Tag {
+pub(super) fn digest_tag(engine: &Engine, bytes: &[u8]) -> Tag {
     Tag::from_bytes(engine.suite.hash().hash(bytes))
 }
 
