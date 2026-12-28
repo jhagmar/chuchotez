@@ -431,7 +431,9 @@ fn library_edges() {
         engine.apply(collide_apply, &rec0).unwrap_err(),
         EngineError::Equivocation
     );
-    let sync_fold = engine.fold(sync_ok.state.clone()).expect("sfold");
+    let mut sync_fold_state = sync_ok.state.clone();
+    sync_fold_state.cover_last_acks();
+    let sync_fold = engine.fold(sync_fold_state).expect("sfold");
     let restored_sync = engine.apply_folded(&sync_fold.snapshot).expect("as");
     assert!(restored_sync.has_sync_handshake());
 }

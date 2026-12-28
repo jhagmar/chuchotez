@@ -16,7 +16,9 @@ fn fold_reload_keeps_unacked_invite_writes() {
     let invited = engine
         .create_invite(named.state, &rng, uid, iid, 1_800_000_000, None)
         .expect("inv");
-    let folded = engine.fold(invited.0.state).expect("fold");
+    let mut fold_state = invited.0.state;
+    fold_state.cover_last_acks();
+    let folded = engine.fold(fold_state).expect("fold");
     let restored = engine.apply_folded(&folded.snapshot).expect("reload");
     let ticked = engine.tick(restored, 1_700_000_000).expect("tick");
     assert!(

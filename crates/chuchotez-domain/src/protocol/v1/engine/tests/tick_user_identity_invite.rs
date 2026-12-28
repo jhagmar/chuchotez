@@ -124,7 +124,9 @@ fn tick_user_identity_invite() {
     );
     let rec = invited.persist()[0].clone();
     let folded = engine.apply(acked.state.clone(), &rec).expect("apply");
-    let snap = engine.fold(folded.clone()).expect("foldok");
+    let mut fold_state = folded.clone();
+    fold_state.cover_last_acks();
+    let snap = engine.fold(fold_state).expect("foldok");
     let _ = snap.persist();
     let _ = snap.pings();
     let restored = engine.apply_folded(&snap.snapshot).expect("fold");

@@ -17,6 +17,7 @@ fn fold_restores_chat_senders() {
         .expect("send");
     pair.ada = sent.state;
     pair.ada.persist_log.clear();
+    pair.ada.cover_last_acks();
     let folded = pair.engine.fold(pair.ada.clone()).expect("fold");
     let restored = pair.engine.apply_folded(&folded.snapshot).expect("apply");
     let view = pair

@@ -998,8 +998,12 @@ impl EngineState {
         }
         let apply = |cid: ConversationId, chains: &mut PacketChains| {
             if let Some(ids) = by_cid.get(&cid) {
-                for set in chains.last_acks.values_mut() {
-                    *set = ids.clone();
+                if chains.last_acks.is_empty() {
+                    chains.last_acks.insert(Actor::handshake(), ids.clone());
+                } else {
+                    for set in chains.last_acks.values_mut() {
+                        *set = ids.clone();
+                    }
                 }
             }
         };

@@ -533,7 +533,7 @@ pub(super) fn watermark_of(state: &EngineState, conversation_id: ConversationId)
     };
     let mut iter = chains.last_acks.values().filter(|set| !set.is_empty());
     let Some(first) = iter.next() else {
-        return conversation_tx_ids(state, conversation_id);
+        return BTreeSet::new();
     };
     iter.fold(first.clone(), |acc, set| {
         acc.intersection(set).copied().collect()

@@ -183,6 +183,7 @@ fn fold_serializes_pending_intro_writes() {
     let (invited, _ids, _ticket, notice) = named_invite(&engine, &rng, state, "Ada");
     let mut inviter = ack_all(&engine, invited);
     inviter.pending_intro_writes.push(notice[0].clone());
+    inviter.cover_last_acks();
     engine.fold(inviter).expect("fold pending");
 }
 
@@ -195,7 +196,9 @@ fn apply_of_inviter_intro_restores_introduction_minted() {
         handshake_inviter(&engine, &inviter, ids),
         HandshakeInviter::NoticePinned { .. }
     ));
-    let folded = engine.fold(inviter.clone()).expect("fold pinned");
+    let mut pinned = inviter.clone();
+    pinned.cover_last_acks();
+    let folded = engine.fold(pinned).expect("fold pinned");
     let ie = engine.tick(EngineState::new(), 1_700_000_000).expect("t");
     let (ie_user, ie_uid) = engine.create_user(ie.state, &rng).expect("iu");
     let (ie_id, ie_iid) = engine

@@ -48,6 +48,14 @@ fn actor_sort_and_watermark_edges() {
         ),
     );
     assert_eq!(state.sort_of(sid), Some(ConversationSort::Synchronization));
+    assert!(
+        watermark_of(&state, cid).is_empty(),
+        "watermark stays empty until a Persistent ack"
+    );
+    assert!(
+        watermark_of(&state, ConversationId::from_bytes([99; 32])).is_empty(),
+        "a conversation with no txs has an empty watermark"
+    );
     state.put_last_ack(
         cid,
         super::super::super::Actor::signing(vec![1]),

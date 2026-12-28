@@ -131,6 +131,7 @@ fn advertise_wrap_ack_and_mix() {
     )
     .expect("tx");
     acks.established_mut(dm).expect("c").ratchet.since = 50;
+    acks.cover_last_acks();
     engine
         .mint_if_owed(&mut acks, &rng, dm, &dm_secret)
         .expect("ackad");
@@ -249,6 +250,7 @@ fn advertise_wrap_ack_and_mix() {
         )
         .expect("tx");
     engine.absorb_peer_wraps(&mut peer_wrap, dm);
+    peer_wrap.cover_last_acks();
     engine
         .mint_if_owed(&mut peer_wrap, &rng, dm, &dm_secret)
         .expect("ackwrap");
@@ -522,6 +524,7 @@ fn advertise_wrap_ack_and_mix() {
             )
             .expect("tx");
     }
+    mix_state.cover_last_acks();
     let before = mix_state
         .established(dm)
         .expect("c")

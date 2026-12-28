@@ -172,7 +172,11 @@ fn watermark_expire_live_ack_and_fold_fields() {
     engine.fold(ghost).expect("ghost");
     let mut empty_actors = ingested.state.clone();
     empty_actors.put_last_ack(cid, Actor::handshake(), Default::default());
-    engine.fold(empty_actors).expect("emptyack");
+    assert_eq!(
+        engine.fold(empty_actors).unwrap_err(),
+        EngineError::WrongPhase,
+        "fold waits until a Persistent ack names the handshake txs"
+    );
     let mut orphan = ingested.state.clone();
     orphan.persist_log.insert(
         crate::protocol::v1::PersistSeq::from_u64(999),
