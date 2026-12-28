@@ -8,6 +8,7 @@ mod advertise_wrap_ack_and_mix;
 mod apply_invitee_intro_restores_introduction_minted;
 mod apply_refuses_persist_seq_u64_max;
 mod audit_flaws;
+mod coverage_after_audit_fixes;
 mod coverage_audit_fixes;
 mod coverage_audit_round2;
 mod coverage_audit_round3;

@@ -1225,31 +1225,22 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
                     "signing",
                 ],
             )?;
+            let policy = parse_policy(get_str(m, "policy")?).ok_or(())?;
+            let encryption = parse_keypair(b64u, get(m, "encryption")?)?;
+            let signing = parse_sign_pair(b64u, get(m, "signing")?)?;
+            if encryption.public_bytes().len() != super::kem::kem_pk_len(policy)
+                || encryption.secret_bytes().len() != super::kem::kem_sk_len(policy)
+                || signing.public_bytes().len() != super::sign::sign_pk_len(policy)
+                || signing.secret_bytes().len() != super::sign::sign_sk_len(policy)
+            {
+                return Err(());
+            }
             Ok(TxPayload::EngineCreateIdentity {
                 user_id: id32(get_bstr(b64u, m, "user_id")?, UserId::from_bytes)?,
                 identity_id: id32(get_bstr(b64u, m, "identity_id")?, IdentityId::from_bytes)?,
-                policy: parse_policy(get_str(m, "policy")?).ok_or(())?,
-                encryption: parse_keypair(b64u, get(m, "encryption")?)?,
-                signing: parse_sign_pair(b64u, get(m, "signing")?)?,
-            })
-            .and_then(|payload| {
-                let TxPayload::EngineCreateIdentity {
-                    policy,
-                    encryption,
-                    signing,
-                    ..
-                } = &payload
-                else {
-                    return Err(());
-                };
-                if encryption.public_bytes().len() != super::kem::kem_pk_len(*policy)
-                    || encryption.secret_bytes().len() != super::kem::kem_sk_len(*policy)
-                    || signing.public_bytes().len() != super::sign::sign_pk_len(*policy)
-                    || signing.secret_bytes().len() != super::sign::sign_sk_len(*policy)
-                {
-                    return Err(());
-                }
-                Ok(payload)
+                policy,
+                encryption,
+                signing,
             })
         }
         "v1-engine-delete-user" => {
