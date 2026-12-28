@@ -120,20 +120,27 @@ impl Engine {
                 }))),
             },
         );
-        let mut ok = MutateOk {
-            state,
-            persist: Vec::new(),
-            pings: Vec::new(),
-        };
+        let mut persist = Vec::new();
+        let mut pings = Vec::new();
         for (dm, payload) in payloads_by_dm {
             let dm_ids = ConversationRef {
                 user_id,
                 identity_id,
                 conversation_id: dm,
             };
-            ok = self.mint_on(ok.state, rng, &dm_ids, payload)?;
+            let minted = self.mint_on(state, rng, &dm_ids, payload)?;
+            persist.extend(minted.persist);
+            pings.extend(self.fill_ping(&minted.state, dm));
+            state = minted.state;
         }
-        Ok((ok, group_id))
+        Ok((
+            MutateOk {
+                state,
+                persist,
+                pings,
+            },
+            group_id,
+        ))
     }
 
     /// Invite another contact into a group.
@@ -189,6 +196,8 @@ impl Engine {
                 photo: row.photo.clone(),
             });
         }
+        ok.pings
+            .extend(self.fill_ping(&ok.state, contact_conversation_id));
         Ok(ok)
     }
 
@@ -217,6 +226,8 @@ impl Engine {
         };
         #[rustfmt::skip]
         let mut ok = self.mint_on(state, rng, &ConversationRef { conversation_id: offer.from_conversation_id, ..ids }, payload)?;
+        ok.pings
+            .extend(self.fill_ping(&ok.state, offer.from_conversation_id));
         let member = GroupMember {
             signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk.clone()),
             encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(enc_pk),
@@ -263,6 +274,8 @@ impl Engine {
         };
         #[rustfmt::skip]
         let mut ok = self.mint_on(state, rng, &ConversationRef { conversation_id: offer.from_conversation_id, ..ids }, payload)?;
+        ok.pings
+            .extend(self.fill_ping(&ok.state, offer.from_conversation_id));
         if let Some(phase) = group_phase_mut(&mut ok.state, ids.conversation_id) {
             *phase = GroupPhase::Failed(super::query::GroupEnd::OfferRejected);
         }
@@ -333,6 +346,8 @@ impl Engine {
             .send
             .insert(crate::protocol::v1::Actor::signing(local_signing), chain);
         self.post_roster(&mut ok.state, rng, ids)?;
+        ok.pings
+            .extend(self.fill_ping(&ok.state, ids.conversation_id));
         Ok(ok)
     }
 
@@ -350,6 +365,8 @@ impl Engine {
             return Err(EngineError::WrongPhase);
         }
         let mut ok = self.mint_on(state, rng, &ids, TxPayload::GroupLeave)?;
+        ok.pings
+            .extend(self.fill_ping(&ok.state, ids.conversation_id));
         if let Some(phase) = group_phase_mut(&mut ok.state, ids.conversation_id) {
             *phase = GroupPhase::Failed(super::query::GroupEnd::Left);
         }
