@@ -480,16 +480,16 @@ fn live_path_waits_then_falls_back() {
             .unwrap_err(),
         EngineError::WrongPhase
     );
-    let mark = ada.eph_writes.len();
-    ada = engine
-        .send_typing(ada, &rng, ada_ids, false)
+    let mark = bob.eph_writes.len();
+    bob = engine
+        .send_typing(bob, &rng, bob_ids, false)
         .expect("type")
         .state;
-    ada = engine
-        .send_presence(ada, &rng, ada_ids)
+    bob = engine
+        .send_presence(bob, &rng, bob_ids)
         .expect("pres")
         .state;
-    let signals: Vec<_> = ada.eph_writes[mark..].to_vec();
+    let signals: Vec<_> = bob.eph_writes[mark..].to_vec();
     for write in signals {
         ada = engine
             .ingest_ephemeral_packet(ada, &rng, write.channel, write.tag, &write.body)
