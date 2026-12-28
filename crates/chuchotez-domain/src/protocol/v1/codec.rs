@@ -18,6 +18,7 @@ use super::{
     Base64Url, ConversationId, DeviceId, IdentityId, Json, KeyPair, Secret, SigningKeyPair, Tag,
     TagKey, UnixSeconds, UserId,
 };
+use crate::protocol::Policy;
 
 fn chat_body_ok(value: &str) -> Result<(), ()> {
     let chars = value.chars().count();
@@ -1123,9 +1124,14 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         "v1-media" => Ok(TxPayload::Media(parse_media(b64u, m)?)),
         "v1-advertise" => {
             extra_ok(m, &["type", "encaps_pk"])?;
-            Ok(TxPayload::Advertise {
-                encaps_pk: take_enc(b64u, m, "encaps_pk")?,
-            })
+            let encaps_pk = take_enc(b64u, m, "encaps_pk")?;
+            if ![Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+                .into_iter()
+                .any(|policy| encaps_pk.len() == super::kem::kem_pk_len(policy))
+            {
+                return Err(());
+            }
+            Ok(TxPayload::Advertise { encaps_pk })
         }
         "v1-wrap" => {
             extra_ok(m, &["type", "advertise_tx", "kem_ct"])?;

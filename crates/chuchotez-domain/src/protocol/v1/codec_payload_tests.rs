@@ -165,7 +165,7 @@ fn payload_roundtrips() {
         expire_at: Some(UnixSeconds::from_u64(9)),
     }));
     roundtrip(TxPayload::Advertise {
-        encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1]),
+        encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 32]),
     });
     roundtrip(TxPayload::Wrap {
         advertise_tx: Tag::from_bytes([0; 32]),

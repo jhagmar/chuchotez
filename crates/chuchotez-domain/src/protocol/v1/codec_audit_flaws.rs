@@ -163,3 +163,15 @@ fn reaction_parse_accepts_nfc_keycap_emoji() {
         "TxReaction.emoji is NFC"
     );
 }
+
+#[test]
+fn advertise_parse_refuses_wrong_policy_key_length() {
+    let json = Json::Object(vec![
+        ("type".into(), Json::String("v1-advertise".into())),
+        ("encaps_pk".into(), Json::String("01".into())),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &json).is_err(),
+        "TxAdvertise.encaps_pk length follows Policy"
+    );
+}
