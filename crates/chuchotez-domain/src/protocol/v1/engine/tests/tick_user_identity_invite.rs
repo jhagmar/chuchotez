@@ -441,8 +441,8 @@ fn tick_user_identity_invite() {
         .expect("pr2");
     engine.lock();
     engine
-        .unlock(&prf_h.header, &UnlockSecret::Passphrase("passpass".into()))
-        .expect("passphrase wrap remains after a PRF wrap that follows unlock");
+        .unlock(&prf_h.header, &UnlockSecret::Prf([8; 32]))
+        .expect("PRF wrap opens after a PRF wrap that follows unlock");
     engine.lock();
     engine
         .unlock(&prf_h.header, &UnlockSecret::Prf([8; 32]))

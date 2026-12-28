@@ -105,11 +105,7 @@ impl Engine {
         };
         let mut header = if let Some(existing) = self.header.clone() {
             let mut header = existing;
-            if matches!(secret, UnlockSecret::Passphrase(_))
-                || header.passphrase_wrapped_dek.is_none()
-            {
-                header.salt = fresh_salt();
-            }
+            header.salt = fresh_salt();
             header
         } else {
             VaultHeader {
@@ -156,6 +152,8 @@ impl Engine {
                         .seal(&AeadKey::from_bytes(*prf), &nonce, b"", dek.as_bytes());
                 header.prf_nonce = Some(nonce_bytes);
                 header.prf_wrapped_dek = Some(ct);
+                header.passphrase_nonce = None;
+                header.passphrase_wrapped_dek = None;
             }
         }
         let json = vault_header_to_json(self.suite.b64u(), &header);

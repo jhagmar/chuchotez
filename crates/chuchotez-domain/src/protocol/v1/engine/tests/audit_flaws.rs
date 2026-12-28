@@ -1,9 +1,40 @@
 //! Proofs for protocol and engine flaws found in the audit.
 
 use super::support::{established_pair, invitee_ready, unlock_tick};
+use crate::protocol::v1::payload::VAULT_MAX_UNCOMPRESSED;
 use crate::protocol::v1::{
-    Conversation, ConversationRef, EngineError, Handshake, HandshakeInvitee, Policy, UserId,
+    Conversation, ConversationRef, EngineError, EngineState, Handshake, HandshakeInvitee, Json,
+    Policy, UnlockSecret, UserId,
 };
+use crate::protocol::{Random32, Rng};
+use std::cell::Cell;
+
+struct SaltRng(Cell<u8>);
+
+impl Rng for SaltRng {
+    fn random32(&self) -> Random32 {
+        let i = self.0.get();
+        self.0.set(i.wrapping_add(1));
+        Random32::from_bytes([i; 32])
+    }
+}
+
+fn salt_of(engine: &crate::protocol::v1::engine::Engine, header: &[u8]) -> Json {
+    let packed = engine
+        .suite
+        .compress()
+        .decompress(header, VAULT_MAX_UNCOMPRESSED)
+        .expect("header");
+    let json = engine.suite.canonical_json().decode(&packed).expect("json");
+    let Json::Object(members) = json else {
+        panic!("header");
+    };
+    members
+        .into_iter()
+        .find(|(k, _)| k == "salt")
+        .map(|(_, v)| v)
+        .expect("salt")
+}
 
 #[test]
 fn ticket_host_string_refuses_ids_that_do_not_own_the_row() {
@@ -309,5 +340,39 @@ fn sync_invitee_refuses_tx_sync_dek_when_a_dek_is_already_held() {
         hold_err,
         Some(EngineError::WrongPhase),
         "holding TxSyncDek is WrongPhase when this Engine already holds a DEK"
+    );
+}
+
+#[test]
+fn prf_rewrap_mints_a_fresh_salt() {
+    let mut engine = crate::protocol::v1::fixtures::test_engine();
+    let rng = SaltRng(Cell::new(1));
+    let pass = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("pass");
+    let first = engine
+        .wrap_dek(
+            pass.state,
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Prf([1; 32]),
+        )
+        .expect("prf1");
+    let second = engine
+        .wrap_dek(
+            first.state,
+            &rng,
+            Policy::Classic,
+            &UnlockSecret::Prf([2; 32]),
+        )
+        .expect("prf2");
+    assert_ne!(
+        salt_of(&engine, &first.header),
+        salt_of(&engine, &second.header)
     );
 }
