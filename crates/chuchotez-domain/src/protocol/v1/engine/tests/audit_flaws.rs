@@ -1,7 +1,9 @@
 //! Proofs for protocol and engine flaws found in the audit.
 
 use super::support::{established_pair, invitee_ready};
-use crate::protocol::v1::{ConversationRef, EngineError, Policy};
+use crate::protocol::v1::{
+    Conversation, ConversationRef, EngineError, Handshake, HandshakeInvitee, Policy,
+};
 
 #[test]
 fn ticket_host_string_refuses_ids_that_do_not_own_the_row() {
@@ -53,5 +55,116 @@ fn ingest_packet_requires_an_unlocked_engine() {
             )
             .unwrap_err(),
         EngineError::Locked
+    );
+}
+
+#[test]
+fn apply_of_the_same_invitee_intro_is_a_duplicate_merge() {
+    let (mut engine, rng, invitee, writes, _) = invitee_ready();
+    let ingested = engine
+        .ingest_list(
+            invitee.clone(),
+            &rng,
+            writes[0].0.clone(),
+            writes[0].1,
+            &writes.iter().map(|w| w.2.clone()).collect::<Vec<_>>(),
+        )
+        .expect("notice");
+    let mut replayed = invitee;
+    for rec in ingested.persist() {
+        replayed = engine.apply(replayed, rec).expect("apply");
+    }
+    let again = engine
+        .apply(replayed.clone(), ingested.persist().last().expect("intro"))
+        .expect("dup");
+    let user = again.users.keys().copied().next().expect("user");
+    let ident = again
+        .users
+        .values()
+        .next()
+        .expect("user")
+        .identities
+        .keys()
+        .copied()
+        .next()
+        .expect("id");
+    let cid = engine
+        .list_conversations(&again, user, ident)
+        .expect("list")
+        .into_iter()
+        .find(|row| matches!(row.conversation, Conversation::HandshakeDm(_)))
+        .expect("hs")
+        .conversation_id;
+    let phase = engine
+        .get_conversation(&again, user, ident, cid)
+        .expect("row");
+    assert!(
+        !matches!(
+            phase,
+            Conversation::HandshakeDm(Handshake::Failed(
+                crate::protocol::v1::FailedReason::DuplicateIntro
+            ))
+        ),
+        "apply of the same invitee intro persist is a duplicate merge, got {phase:?}"
+    );
+}
+
+#[test]
+fn apply_of_invitee_intro_after_fold_is_idempotent() {
+    let (mut engine, rng, invitee, writes, _) = invitee_ready();
+    let after_notice = engine
+        .ingest_list(
+            invitee,
+            &rng,
+            writes[0].0.clone(),
+            writes[0].1,
+            &writes.iter().map(|w| w.2.clone()).collect::<Vec<_>>(),
+        )
+        .expect("notice");
+    let user = after_notice
+        .state
+        .users
+        .keys()
+        .copied()
+        .next()
+        .expect("user");
+    let ident = after_notice
+        .state
+        .users
+        .values()
+        .next()
+        .expect("user")
+        .identities
+        .keys()
+        .copied()
+        .next()
+        .expect("id");
+    let cid = engine
+        .list_conversations(&after_notice.state, user, ident)
+        .expect("list")
+        .into_iter()
+        .find(|row| matches!(row.conversation, Conversation::HandshakeDm(_)))
+        .expect("hs")
+        .conversation_id;
+    let mut fold_state = after_notice.state.clone();
+    fold_state.cover_last_acks();
+    let snap = engine.fold(fold_state).expect("fold");
+    let mut restored = engine.apply_folded(&snap.snapshot).expect("reload");
+    restored = engine.tick(restored, 1_700_000_000).expect("tick").state;
+    for rec in after_notice.persist() {
+        restored = engine.apply(restored, rec).expect("apply");
+    }
+    let phase = engine
+        .get_conversation(&restored, user, ident, cid)
+        .expect("row");
+    assert!(
+        matches!(
+            phase,
+            Conversation::HandshakeDm(Handshake::Invitee(
+                HandshakeInvitee::IntroductionMinted { .. }
+                    | HandshakeInvitee::IntroductionSent { .. }
+            ))
+        ),
+        "apply of invitee intro persist after fold stays IntroductionMinted, got {phase:?}"
     );
 }

@@ -266,10 +266,15 @@ impl Engine {
             },
         };
         let tx_id = self.tx_id(&secret, &body.payload);
-        if let Some(existing) = state.body(&tx_id)
-            && existing.payload != body.payload
-        {
-            return Err(EngineError::Equivocation);
+        if let Some(existing) = state.body(&tx_id) {
+            if existing.payload != body.payload {
+                return Err(EngineError::Equivocation);
+            }
+            if seq.saturating_add(1) > state.next_seq {
+                state.next_seq = seq.saturating_add(1);
+            }
+            state.persist_log.insert(seq, tx_id);
+            return Ok(state);
         }
         let kick = match &body.payload {
             TxPayload::EngineKickDevice { device_id } => Some(*device_id),
