@@ -892,6 +892,11 @@ impl Engine {
         .map_err(|_| EngineError::MalformedPersist)?;
         match kind.as_str() {
             "v1-persist-local-invitee-intro" => {
+                if members.iter().any(|(k, _)| {
+                    !matches!(k.as_str(), "type" | "body" | "intake" | "shared_inviter")
+                }) {
+                    return Err(EngineError::MalformedPersist);
+                }
                 let (pk, sk) = parse_fold_keypair(
                     self.suite.b64u(),
                     get("intake").ok_or(EngineError::MalformedPersist)?,
@@ -910,6 +915,14 @@ impl Engine {
                 ))
             }
             "v1-persist-local-inviter-intro" => {
+                if members.iter().any(|(k, _)| {
+                    !matches!(
+                        k.as_str(),
+                        "type" | "body" | "shared_inviter" | "shared_invitee"
+                    )
+                }) {
+                    return Err(EngineError::MalformedPersist);
+                }
                 let shared_inviter = decode_fold32(
                     self.suite.b64u(),
                     get("shared_inviter").ok_or(EngineError::MalformedPersist)?,

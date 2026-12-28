@@ -7,6 +7,7 @@ mod advertise_kem_failures_and_fold_ratchet;
 mod advertise_wrap_ack_and_mix;
 mod apply_invitee_intro_restores_introduction_minted;
 mod apply_of_local_confirm_restores_the_spawned_child;
+mod apply_refuses_a_local_intro_with_an_extra_member;
 mod apply_refuses_persist_seq_u64_max;
 mod apply_restores_group_leave_accept_and_reject;
 mod audit_flaws;
