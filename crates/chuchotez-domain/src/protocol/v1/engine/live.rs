@@ -936,6 +936,7 @@ impl Engine {
     }
 
     /// Record a packet that opened, and advance the receive chain to the position after it.
+    #[allow(clippy::too_many_arguments)]
     fn on_established(
         &self,
         state: &mut EngineState,
@@ -964,6 +965,7 @@ impl Engine {
     }
 
     /// Store one fragment. When the last fragment arrives, reassemble the transaction and apply it.
+    #[allow(clippy::too_many_arguments)]
     fn accept_fragment(
         &self,
         state: &mut EngineState,
