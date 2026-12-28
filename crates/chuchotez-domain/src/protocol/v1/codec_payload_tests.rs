@@ -225,9 +225,9 @@ fn payload_roundtrips() {
     roundtrip(TxPayload::EngineCreateIdentity {
         user_id: UserId::from_bytes([1; 32]),
         identity_id: IdentityId::from_bytes([2; 32]),
-        policy: Policy::PostQuantum,
-        encryption: KeyPair::from_parts(vec![1], vec![2]),
-        signing: SigningKeyPair::from_parts(vec![3], vec![4]),
+        policy: Policy::Classic,
+        encryption: KeyPair::from_parts(vec![1; 32], vec![2; 32]),
+        signing: SigningKeyPair::from_parts(vec![3; 32], vec![4; 32]),
     });
     roundtrip(TxPayload::EngineDeleteIdentity {
         user_id: UserId::from_bytes([1; 32]),
@@ -426,8 +426,8 @@ fn payload_roundtrips() {
             user_id: UserId::from_bytes([1; 32]),
             identity_id: IdentityId::from_bytes([2; 32]),
             policy: Policy::Classic,
-            encryption: KeyPair::from_parts(vec![1], vec![2]),
-            signing: SigningKeyPair::from_parts(vec![3], vec![4]),
+            encryption: KeyPair::from_parts(vec![1; 32], vec![2; 32]),
+            signing: SigningKeyPair::from_parts(vec![3; 32], vec![4; 32]),
         },
         TxPayload::EngineSetDefaults {
             defaults: Defaults::try_new(

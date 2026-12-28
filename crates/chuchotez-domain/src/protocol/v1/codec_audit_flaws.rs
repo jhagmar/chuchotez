@@ -81,6 +81,37 @@ fn notice_refuses_wrong_length_intake_pk() {
 }
 
 #[test]
+fn identity_parse_refuses_wrong_policy_key_lengths() {
+    let json = Json::Object(vec![
+        (
+            "type".into(),
+            Json::String("v1-engine-create-identity".into()),
+        ),
+        ("user_id".into(), Json::String("01".repeat(32))),
+        ("identity_id".into(), Json::String("02".repeat(32))),
+        ("policy".into(), Json::String("Classic".into())),
+        (
+            "encryption".into(),
+            Json::Object(vec![
+                ("pk".into(), Json::String("01".into())),
+                ("sk".into(), Json::String("02".into())),
+            ]),
+        ),
+        (
+            "signing".into(),
+            Json::Object(vec![
+                ("pk".into(), Json::String("03".into())),
+                ("sk".into(), Json::String("04".into())),
+            ]),
+        ),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &json).is_err(),
+        "TxEngineCreateIdentity key lengths follow Policy"
+    );
+}
+
+#[test]
 fn roster_refuses_empty_or_oversize_members() {
     let empty = super::payload_to_json(
         &Hex,

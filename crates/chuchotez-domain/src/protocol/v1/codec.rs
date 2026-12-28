@@ -1232,6 +1232,25 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
                 encryption: parse_keypair(b64u, get(m, "encryption")?)?,
                 signing: parse_sign_pair(b64u, get(m, "signing")?)?,
             })
+            .and_then(|payload| {
+                let TxPayload::EngineCreateIdentity {
+                    policy,
+                    encryption,
+                    signing,
+                    ..
+                } = &payload
+                else {
+                    return Err(());
+                };
+                if encryption.public_bytes().len() != super::kem::kem_pk_len(*policy)
+                    || encryption.secret_bytes().len() != super::kem::kem_sk_len(*policy)
+                    || signing.public_bytes().len() != super::sign::sign_pk_len(*policy)
+                    || signing.secret_bytes().len() != super::sign::sign_sk_len(*policy)
+                {
+                    return Err(());
+                }
+                Ok(payload)
+            })
         }
         "v1-engine-delete-user" => {
             extra_ok(m, &["type", "user_id"])?;
