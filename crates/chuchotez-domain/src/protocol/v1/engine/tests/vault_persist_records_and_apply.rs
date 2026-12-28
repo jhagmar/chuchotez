@@ -34,6 +34,19 @@ fn fold_nonce_starts_with_fd01() {
 }
 
 #[test]
+fn fold_seq_lives_on_engine_state() {
+    let (engine, rng, state) = unlock();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let first = engine.fold(created.state).expect("fold");
+    let second = engine.fold(first.state).expect("fold again");
+    assert_ne!(
+        &first.snapshot[36..44],
+        &second.snapshot[36..44],
+        "fold_seq on EngineState advances the FD01 nonce"
+    );
+}
+
+#[test]
 fn persist_record_starts_with_sealer_device_id() {
     let (engine, rng, state) = unlock();
     let (created, _) = engine.create_user(state, &rng).expect("user");

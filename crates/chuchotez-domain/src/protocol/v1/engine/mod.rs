@@ -50,26 +50,12 @@ pub(super) const HANDSHAKE_DM_ESTABLISHED_INFO: &[u8] = b"chuchotez/1/handshake-
 pub(super) const HANDSHAKE_SYNC_ESTABLISHED_INFO: &[u8] = b"chuchotez/1/handshake-sync-established";
 
 /// Host-owned handle bound to a suite and Defaults.
+#[derive(Clone)]
 pub struct Engine {
     pub(super) suite: Suite,
     pub(super) defaults: Defaults,
     pub(super) dek: Option<AeadKey>,
     pub(super) header: Option<super::payload::VaultHeader>,
-    pub(super) fold_seq: std::sync::atomic::AtomicU64,
-}
-
-impl Clone for Engine {
-    fn clone(&self) -> Self {
-        Self {
-            suite: self.suite.clone(),
-            defaults: self.defaults.clone(),
-            dek: self.dek.clone(),
-            header: self.header.clone(),
-            fold_seq: std::sync::atomic::AtomicU64::new(
-                self.fold_seq.load(std::sync::atomic::Ordering::Relaxed),
-            ),
-        }
-    }
 }
 
 impl core::fmt::Debug for Engine {
@@ -89,7 +75,6 @@ impl Engine {
             defaults,
             dek: None,
             header: None,
-            fold_seq: std::sync::atomic::AtomicU64::new(0),
         }
     }
 

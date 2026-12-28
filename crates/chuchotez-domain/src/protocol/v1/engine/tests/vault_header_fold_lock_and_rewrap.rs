@@ -23,8 +23,8 @@ impl Rng for SaltRng {
 fn two_folds_of_the_same_state_use_distinct_nonces() {
     let (engine, rng, state) = unlock_tick();
     let (created, _) = engine.create_user(state, &rng).expect("user");
-    let first = engine.fold(created.state.clone()).expect("fold-a");
-    let second = engine.fold(created.state).expect("fold-b");
+    let first = engine.fold(created.state).expect("fold-a");
+    let second = engine.fold(first.state.clone()).expect("fold-b");
     assert_ne!(
         &first.snapshot[32..44],
         &second.snapshot[32..44],
