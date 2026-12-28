@@ -1,6 +1,6 @@
 //! Mapper kind, address, DurableChannel, and EphemeralChannel.
 
-use super::unicode::is_combining;
+use super::unicode::{is_combining, is_nfc};
 use super::{ADDRESS_MAX_LEN, KIND_MAX_LEN};
 
 /// Why a mapper kind string was rejected.
@@ -39,6 +39,8 @@ pub enum AddressError {
     CombiningMark,
     /// Bytes were not UTF-8 (codec path).
     InvalidUtf8,
+    /// String is not Unicode Normalization Form C.
+    NotNfc,
 }
 
 impl core::fmt::Display for AddressError {
@@ -49,6 +51,7 @@ impl core::fmt::Display for AddressError {
             Self::Nul => f.write_str("address contains NUL"),
             Self::CombiningMark => f.write_str("address contains a combining mark"),
             Self::InvalidUtf8 => f.write_str("address is not UTF-8"),
+            Self::NotNfc => f.write_str("address is not Unicode NFC"),
         }
     }
 }
@@ -85,6 +88,9 @@ pub(crate) fn parse_address(value: &str) -> Result<String, AddressError> {
     }
     if value.chars().any(is_combining) {
         return Err(AddressError::CombiningMark);
+    }
+    if !is_nfc(value) {
+        return Err(AddressError::NotNfc);
     }
     Ok(value.to_owned())
 }
@@ -279,6 +285,11 @@ mod tests {
         assert_eq!(
             format!("{}", AddressError::CombiningMark),
             "address contains a combining mark"
+        );
+        assert_eq!(parse_address("\u{212B}").unwrap_err(), AddressError::NotNfc);
+        assert_eq!(
+            format!("{}", AddressError::NotNfc),
+            "address is not Unicode NFC"
         );
         assert_eq!(
             format!("{}", AddressError::InvalidUtf8),
