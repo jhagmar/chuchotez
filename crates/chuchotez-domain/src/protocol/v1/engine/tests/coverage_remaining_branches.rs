@@ -41,9 +41,12 @@ fn coverage_remaining_branches() {
     .expect("d2");
     let set1 = pair
         .engine
-        .set_defaults(pair.ada.clone(), first)
+        .set_defaults(pair.ada.clone(), &pair.rng, first)
         .expect("s1");
-    let set2 = pair.engine.set_defaults(set1.state, second).expect("s2");
+    let set2 = pair
+        .engine
+        .set_defaults(set1.state, &pair.rng, second)
+        .expect("s2");
     let _ = pair.engine.get_defaults(&set2.state).expect("get");
     pair.ada = set2.state;
 
@@ -171,7 +174,7 @@ fn coverage_remaining_branches() {
         .expect("pic");
     let pictured_state = pictured.state.clone();
     let unset = engine
-        .unset_display_name(pictured.state, uid, iid)
+        .unset_display_name(pictured.state, &rng, uid, iid)
         .expect("unset");
     let deleted_id = engine
         .delete_identity(unset.state, &rng, uid, iid)

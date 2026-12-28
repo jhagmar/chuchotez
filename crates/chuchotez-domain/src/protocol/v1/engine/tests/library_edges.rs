@@ -358,7 +358,7 @@ fn library_edges() {
     );
     assert_eq!(
         engine
-            .unset_display_name(maxed.clone(), uid, iid)
+            .unset_display_name(maxed.clone(), &rng, uid, iid)
             .unwrap_err(),
         EngineError::MalformedPersist
     );
@@ -398,6 +398,7 @@ fn library_edges() {
         engine
             .set_defaults(
                 collided,
+                &rng,
                 engine.get_defaults(&EngineState::new()).expect("gd")
             )
             .unwrap_err(),

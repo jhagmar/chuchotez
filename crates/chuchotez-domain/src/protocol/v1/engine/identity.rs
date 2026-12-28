@@ -36,6 +36,7 @@ impl Engine {
     pub fn set_defaults(
         &self,
         state: EngineState,
+        rng: &dyn Rng,
         defaults: Defaults,
     ) -> Result<MutateOk, EngineError> {
         let secret = self.engine_secret()?;
@@ -48,7 +49,7 @@ impl Engine {
             .then_some(TxPayload::EngineInit),
         );
         payloads.push(TxPayload::EngineSetDefaults { defaults });
-        self.mutate(state, None, &secret, payloads)
+        self.mutate(state, Some(rng), &secret, payloads)
     }
 
     /// Mint a user.
@@ -141,7 +142,7 @@ impl Engine {
         let secret = self.engine_secret()?;
         let mut ok = self.mutate(
             state,
-            None,
+            Some(rng),
             &secret,
             vec![TxPayload::EngineDeleteUser { user_id }],
         )?;
@@ -189,7 +190,7 @@ impl Engine {
             state = left.state;
         }
         #[rustfmt::skip]
-        let mut ok = self.mutate(state, None, &secret, vec![TxPayload::EngineDeleteIdentity { user_id, identity_id }])?;
+        let mut ok = self.mutate(state, Some(rng), &secret, vec![TxPayload::EngineDeleteIdentity { user_id, identity_id }])?;
         ok.persist.extend(persist);
         if let Some(user) = ok.state.users.get_mut(&user_id) {
             user.identities.remove(&identity_id);
@@ -231,13 +232,14 @@ impl Engine {
     pub fn unset_display_name(
         &self,
         state: EngineState,
+        rng: &dyn Rng,
         user_id: UserId,
         identity_id: IdentityId,
     ) -> Result<MutateOk, EngineError> {
         let secret = self.engine_secret()?;
         let mut ok = self.mutate(
             state,
-            None,
+            Some(rng),
             &secret,
             vec![TxPayload::EngineUnsetDisplayName {
                 user_id,

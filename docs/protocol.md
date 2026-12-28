@@ -1939,7 +1939,7 @@ declare class Engine {
   ): Result<WrapDekOk>
   fold(state: EngineState): Result<FoldOk>
   getDefaults(state: EngineState): Result<Defaults>
-  setDefaults(state: EngineState, defaults: Defaults): Result<MutateOk>
+  setDefaults(state: EngineState, rng: Rng, defaults: Defaults): Result<MutateOk>
   createUser(state: EngineState, rng: Rng): Result<CreateUserOk>
   createIdentity(
     state: EngineState,
@@ -2032,6 +2032,7 @@ declare class Engine {
   ): Result<MutateOk>
   unsetDisplayName(
     state: EngineState,
+    rng: Rng,
     userId: UserId,
     identityId: IdentityId,
   ): Result<MutateOk>

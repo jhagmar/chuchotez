@@ -38,7 +38,7 @@ fn accept_group_without_display_name_is_wrong_phase() {
         .expect("offer");
     let unnamed = pair
         .engine
-        .unset_display_name(pair.bob, pair.ie_uid, pair.ie_iid)
+        .unset_display_name(pair.bob, &pair.rng, pair.ie_uid, pair.ie_iid)
         .expect("unset");
     let err = pair
         .engine

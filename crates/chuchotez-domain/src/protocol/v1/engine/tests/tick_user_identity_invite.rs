@@ -35,11 +35,12 @@ fn tick_user_identity_invite() {
     assert!(poll.write_durable.is_empty());
     let defaults = engine.get_defaults(&ticked.state).expect("def");
     let set = engine
-        .set_defaults(ticked.state.clone(), defaults)
+        .set_defaults(ticked.state.clone(), &rng, defaults)
         .expect("set");
     let set = engine
         .set_defaults(
             set.state,
+            &rng,
             engine.get_defaults(&EngineState::new()).expect("gd2"),
         )
         .expect("set2");
@@ -70,7 +71,7 @@ fn tick_user_identity_invite() {
         .set_display_name(created.state.clone(), &rng, uid, iid, "Ada")
         .expect("name");
     let unnamed = engine
-        .unset_display_name(named.state, uid, iid)
+        .unset_display_name(named.state, &rng, uid, iid)
         .expect("unset");
     assert_eq!(
         engine

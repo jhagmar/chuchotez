@@ -27,7 +27,7 @@ fn offer_roster_keeps_invite_channels() {
     .expect("d");
     pair.ada = pair
         .engine
-        .set_defaults(pair.ada, defaults)
+        .set_defaults(pair.ada, &pair.rng, defaults)
         .expect("set")
         .state;
     let (grouped, gid) = pair

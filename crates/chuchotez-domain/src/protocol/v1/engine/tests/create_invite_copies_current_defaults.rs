@@ -28,7 +28,9 @@ fn create_invite_copies_current_defaults() {
     )
     .expect("d");
     let channel = defaults.persistents()[0].clone();
-    let updated = engine.set_defaults(named.state, defaults).expect("set");
+    let updated = engine
+        .set_defaults(named.state, &rng, defaults)
+        .expect("set");
     let (invited, cid) = engine
         .create_invite(updated.state, &rng, uid, iid, 1_800_000_000, None)
         .expect("inv");

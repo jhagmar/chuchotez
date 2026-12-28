@@ -21,7 +21,7 @@ fn create_sync_invite_copies_current_defaults() {
     )
     .expect("d");
     let channel = defaults.persistents()[0].clone();
-    let updated = engine.set_defaults(state, defaults).expect("set");
+    let updated = engine.set_defaults(state, &rng, defaults).expect("set");
     let (invited, cid) = engine
         .create_sync_invite(
             updated.state,

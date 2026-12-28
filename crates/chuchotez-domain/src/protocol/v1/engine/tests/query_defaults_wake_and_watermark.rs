@@ -20,7 +20,7 @@ fn get_defaults_returns_the_last_set_defaults() {
     .expect("defaults");
     let ok = pair
         .engine
-        .set_defaults(pair.ada.clone(), next)
+        .set_defaults(pair.ada.clone(), &pair.rng, next)
         .expect("set");
     let got = pair.engine.get_defaults(&ok.state).expect("get");
     assert!(

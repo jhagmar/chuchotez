@@ -32,7 +32,7 @@ fn handshake_intro_copies_current_defaults_prefs() {
     )
     .expect("d");
     let updated = engine
-        .set_defaults(named.state, defaults.clone())
+        .set_defaults(named.state, &rng, defaults.clone())
         .expect("set");
     let (invited, cid) = engine
         .create_invite(updated.state, &rng, uid, iid, 1_800_000_000, None)
@@ -54,7 +54,7 @@ fn handshake_intro_copies_current_defaults_prefs() {
         .set_display_name(ie_id.state, &rng, ie_uid, ie_iid, "Bob")
         .expect("in");
     let ie_set = engine
-        .set_defaults(ie_named.state, defaults)
+        .set_defaults(ie_named.state, &rng, defaults)
         .expect("ieset");
     let (received, _) = engine
         .receive_ticket(ie_set.state, &rng, ie_uid, ie_iid, &ticket)

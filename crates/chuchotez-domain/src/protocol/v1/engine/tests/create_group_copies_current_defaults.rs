@@ -25,7 +25,7 @@ fn create_group_copies_current_defaults() {
     .expect("d");
     pair.ada = pair
         .engine
-        .set_defaults(pair.ada, defaults)
+        .set_defaults(pair.ada, &pair.rng, defaults)
         .expect("set")
         .state;
     let (grouped, gid) = pair
