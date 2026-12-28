@@ -1362,13 +1362,33 @@ impl Engine {
         let Some((user, identity)) = self.owner_ids(state, cid) else {
             return Ok(());
         };
-        let (owner_signing_pk, secret, name, photo, log) = match group_phase(state, cid) {
+        let (
+            owner_signing_pk,
+            secret,
+            name,
+            photo,
+            log,
+            mut persistents,
+            mut ephemerals,
+            pending,
+            chains,
+            list_from,
+            prior_secrets,
+            from_offer,
+        ) = match group_phase(state, cid) {
             Some(GroupPhase::Live(live)) => (
                 live.owner_signing_pk.clone(),
                 live.secret,
                 live.name.clone(),
                 live.photo.clone(),
                 live.log.clone(),
+                live.persistents.clone(),
+                live.ephemerals.clone(),
+                live.pending.clone(),
+                live.chains.clone(),
+                live.list_from,
+                live.prior_secrets.clone(),
+                false,
             ),
             Some(GroupPhase::Offer(offer)) => (
                 offer.owner_signing_pk.clone(),
@@ -1376,6 +1396,13 @@ impl Engine {
                 offer.name.clone(),
                 offer.photo.clone(),
                 std::collections::BTreeMap::new(),
+                offer.persistents.clone(),
+                offer.ephemerals.clone(),
+                Vec::new(),
+                super::chains::EstablishedChains::default(),
+                super::super::payload::time_bin(state.ticked.expect("ticked")),
+                Vec::new(),
+                true,
             ),
             _ => return Ok(()),
         };
@@ -1396,47 +1423,13 @@ impl Engine {
             }
             return Ok(());
         }
-        let (persistents, ephemerals, pending, chains, list_from, prior_secrets) =
-            match group_phase(state, cid) {
-                Some(GroupPhase::Live(live)) => (
-                    live.persistents.clone(),
-                    live.ephemerals.clone(),
-                    live.pending.clone(),
-                    live.chains.clone(),
-                    live.list_from,
-                    live.prior_secrets.clone(),
-                ),
-                Some(GroupPhase::Offer(offer)) => {
-                    let defaults = self.get_defaults(state)?;
-                    (
-                        if offer.persistents.is_empty() {
-                            defaults.persistents().to_vec()
-                        } else {
-                            offer.persistents.clone()
-                        },
-                        if offer.persistents.is_empty() && offer.ephemerals.is_empty() {
-                            defaults.ephemerals().to_vec()
-                        } else {
-                            offer.ephemerals.clone()
-                        },
-                        Vec::new(),
-                        super::chains::EstablishedChains::default(),
-                        super::super::payload::time_bin(state.ticked.expect("ticked")),
-                        Vec::new(),
-                    )
-                }
-                _ => {
-                    let defaults = self.get_defaults(state)?;
-                    (
-                        defaults.persistents().to_vec(),
-                        defaults.ephemerals().to_vec(),
-                        Vec::new(),
-                        super::chains::EstablishedChains::default(),
-                        super::super::payload::time_bin(state.ticked.expect("ticked")),
-                        Vec::new(),
-                    )
-                }
-            };
+        if from_offer && persistents.is_empty() {
+            let defaults = self.get_defaults(state)?;
+            persistents = defaults.persistents().to_vec();
+            if ephemerals.is_empty() {
+                ephemerals = defaults.ephemerals().to_vec();
+            }
+        }
         if let Some(phase) = group_phase_mut(state, cid) {
             *phase = GroupPhase::Live(Box::new(GroupLive {
                 secret,

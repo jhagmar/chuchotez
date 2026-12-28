@@ -516,9 +516,7 @@ impl Engine {
     }
 
     pub(super) fn on_wire_prefs(&self, state: &EngineState) -> OnWirePrefs {
-        let defaults = self
-            .get_defaults(state)
-            .unwrap_or_else(|_| self.defaults.clone());
+        let defaults = self.get_defaults(state).expect("defaults");
         OnWirePrefs {
             read_receipts: defaults.read_receipts(),
             online_visible: defaults.online_visible(),

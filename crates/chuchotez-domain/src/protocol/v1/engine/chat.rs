@@ -258,12 +258,7 @@ impl Engine {
     pub(super) fn shows_online(&self, state: &EngineState, cid: ConversationId) -> bool {
         local_wire(self, state, cid)
             .map(|prefs| prefs.online_visible)
-            .unwrap_or_else(|| {
-                self.get_defaults(state)
-                    .ok()
-                    .map(|defaults| defaults.online_visible())
-                    .unwrap_or_else(|| self.defaults.online_visible())
-            })
+            .unwrap_or_else(|| self.get_defaults(state).expect("defaults").online_visible())
     }
 }
 

@@ -762,6 +762,7 @@ impl Engine {
         Ok((tx_id, body, persist))
     }
 
+    #[rustfmt::skip]
     pub(super) fn mutate(
         &self,
         state: EngineState,
@@ -771,13 +772,9 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         let conversation_id = self.engine_conversation_id()?;
         let mut state = state;
-        if let Some(rng) = rng {
-            self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
-        }
+        if let Some(rng) = rng { self.ensure_device_keys(&mut state, rng, Policy::Classic)?; }
         let mut ok = self.mutate_on(state, conv_secret, conversation_id, payloads.clone())?;
-        if let Some(rng) = rng {
-            self.fan_engine_to_sync(&mut ok.state, rng, &payloads)?;
-        }
+        if let Some(rng) = rng { self.fan_engine_to_sync(&mut ok.state, rng, &payloads)?; }
         Ok(ok)
     }
 

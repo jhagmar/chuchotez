@@ -1040,7 +1040,8 @@ fn parse_group_invite(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGr
         owner_eph_send_tag_key: id32(
             get_bstr(b64u, m, "owner_eph_send_tag_key")?,
             TagKey::from_bytes,
-        )?,
+        )
+        .map_err(|_| ())?,
         persistents: parse_durable_list(get(m, "persistents")?)?,
         ephemerals: parse_ephemeral_list(get(m, "ephemerals")?)?,
         name: parse_name(get_str(m, "name")?)?,

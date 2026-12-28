@@ -14,6 +14,7 @@ mod audit_flaws;
 mod confirming_handshake_keeps_persist_locators;
 mod coverage_after_audit_fixes;
 mod coverage_after_round3_unit_fixes;
+mod coverage_after_round4_unit_fixes;
 mod coverage_audit_fixes;
 mod coverage_audit_round2;
 mod coverage_audit_round3;

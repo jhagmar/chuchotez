@@ -185,15 +185,118 @@ fn intro_parse_refuses_wrong_policy_key_length() {
             wake: None,
         },
     });
-    let Json::Object(mut members) = payload_to_json(&Hex, &intro) else {
-        panic!("intro");
-    };
-    if let Some((_, slot)) = members.iter_mut().find(|(k, _)| k == "encryption_pk") {
+    let mut json = payload_to_json(&Hex, &intro);
+    if let Json::Object(members) = &mut json
+        && let Some((_, slot)) = members.iter_mut().find(|(k, _)| k == "encryption_pk")
+    {
         *slot = Json::String("01".into());
     }
     assert!(
-        payload_from_json(&Hex, &Json::Object(members)).is_err(),
+        payload_from_json(&Hex, &json).is_err(),
         "TxInviterIntro.encryption_pk length follows Policy"
+    );
+}
+
+fn mutate_bstr(json: &mut Json, key: &str, value: &str) {
+    if let Json::Object(members) = json
+        && let Some((_, slot)) = members.iter_mut().find(|(k, _)| k == key)
+    {
+        *slot = Json::String(value.into());
+    }
+}
+
+#[test]
+fn group_payload_parse_refuses_wrong_policy_lengths() {
+    use super::payload_to_json;
+    use crate::protocol::v1::payload::{
+        GroupMember, TxGroupInvite, TxGroupRoster, TxGroupWrap, TxPayload,
+    };
+    use crate::protocol::v1::{
+        Address, ConversationId, DisplayName, DurableChannel, Kind, Tag, TagKey,
+    };
+
+    let mut invite = payload_to_json(
+        &Hex,
+        &TxPayload::GroupInvite(TxGroupInvite {
+            group_id: ConversationId::from_bytes([5; 32]),
+            owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+            owner_send_tag_key: TagKey::from_bytes([4; 32]),
+            owner_eph_send_tag_key: TagKey::from_bytes([5; 32]),
+            persistents: vec![DurableChannel::new(
+                Kind::try_from("nostr").expect("k"),
+                Address::try_from("wss://relay.example").expect("a"),
+            )],
+            ephemerals: Vec::new(),
+            name: DisplayName::try_from("Team").expect("n"),
+            photo: None,
+            invitee_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2; 32]),
+            group_secret_ct: vec![3; 92],
+        }),
+    );
+    mutate_bstr(&mut invite, "owner_signing_pk", "01");
+    assert!(
+        payload_from_json(&Hex, &invite).is_err(),
+        "TxGroupInvite.owner_signing_pk length follows Policy"
+    );
+
+    let mut roster = payload_to_json(
+        &Hex,
+        &TxPayload::GroupRoster(TxGroupRoster {
+            group_id: ConversationId::from_bytes([5; 32]),
+            epoch: 1,
+            members: vec![GroupMember {
+                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+                encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2; 32]),
+                send_tag_key: TagKey::from_bytes([4; 32]),
+                eph_send_tag_key: TagKey::from_bytes([5; 32]),
+            }],
+            sig: vec![9; 64],
+        }),
+    );
+    mutate_bstr(&mut roster, "sig", "01");
+    assert!(
+        payload_from_json(&Hex, &roster).is_err(),
+        "TxGroupRoster.sig length follows Policy"
+    );
+
+    let mut wrap = payload_to_json(
+        &Hex,
+        &TxPayload::Wrap {
+            advertise_tx: Tag::from_bytes([1; 32]),
+            kem_ct: vec![2; 32],
+        },
+    );
+    mutate_bstr(&mut wrap, "kem_ct", "01");
+    assert!(
+        payload_from_json(&Hex, &wrap).is_err(),
+        "TxWrap.kem_ct length follows Policy"
+    );
+
+    let mut group_wrap = payload_to_json(
+        &Hex,
+        &TxPayload::GroupWrap(TxGroupWrap {
+            to: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+            from: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2; 32]),
+            kem_ct: vec![3; 32],
+            advertise_tx: Tag::from_bytes([4; 32]),
+        }),
+    );
+    mutate_bstr(&mut group_wrap, "kem_ct", "01");
+    assert!(
+        payload_from_json(&Hex, &group_wrap).is_err(),
+        "TxGroupWrap.kem_ct length follows Policy"
+    );
+
+    let mut kick = payload_to_json(
+        &Hex,
+        &TxPayload::GroupKick {
+            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+        },
+    );
+    mutate_bstr(&mut kick, "signing_pk", "01");
+    assert!(
+        payload_from_json(&Hex, &kick).is_err(),
+        "TxGroupKick.signing_pk length follows Policy"
     );
 }
 
