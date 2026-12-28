@@ -239,7 +239,7 @@ impl Engine {
                 intake.public_bytes().to_vec(),
             ),
             persistents: persistents.clone(),
-            ephemerals: self.defaults.ephemerals().to_vec(),
+            ephemerals: defaults.ephemerals().to_vec(),
             expires,
         });
         let tx_id = self.tx_id(&secret, &payload);

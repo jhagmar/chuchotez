@@ -22,6 +22,7 @@ mod coverage_edges;
 mod coverage_remaining_branches;
 mod create_group_copies_current_defaults;
 mod create_invite_copies_current_defaults;
+mod create_sync_invite_copies_current_defaults;
 mod delete_conversation_on_group_offer_posts_reject;
 mod delete_identity_drops_direct_messages;
 mod delete_user_leaves_groups_and_stays_deleted;
