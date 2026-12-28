@@ -19,6 +19,7 @@ mod delete_conversation_on_group_offer_posts_reject;
 mod delete_identity_drops_direct_messages;
 mod delete_user_leaves_groups_and_stays_deleted;
 mod dm_roster_routes_to_the_named_group;
+mod dm_wrap_routes_to_the_named_group;
 mod empty_group_list_of_w_minus_one_completes;
 mod fold_reload_keeps_unacked_invite_writes;
 mod fold_restores_chat_and_groups;

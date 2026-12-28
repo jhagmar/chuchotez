@@ -494,7 +494,7 @@ impl Engine {
             TxPayload::GroupLeave => Ok(()),
             TxPayload::GroupKick { signing_pk } => self.note_kick(state, cid, signing_pk, None),
             TxPayload::GroupReject { group_id } => self.note_reject(state, *group_id, None),
-            TxPayload::GroupWrap(wrap) => self.note_wrap(state, cid, wrap),
+            TxPayload::GroupWrap(wrap) => self.note_wrap(state, group_cid, wrap),
             _ => Ok(()),
         }
     }
@@ -514,9 +514,8 @@ impl Engine {
             }
             return cid;
         }
-        let owner = match payload {
-            TxPayload::GroupWrap(wrap) => Some(wrap.from.as_bytes().to_vec()),
-            _ => return cid,
+        let TxPayload::GroupWrap(wrap) = payload else {
+            return cid;
         };
         for user in state.users.values() {
             for ident in user.identities.values() {
@@ -524,12 +523,20 @@ impl Engine {
                     let IdentityConversation::Group(GroupPhase::Live(live)) = &node.kind else {
                         continue;
                     };
-                    if let Some(owner) = &owner
-                        && live.owner_signing_pk.as_bytes() != owner.as_slice()
-                    {
+                    if live.owner_signing_pk != wrap.from {
                         continue;
                     }
-                    return *group_id;
+                    let Some(chains) = state.established(*group_id) else {
+                        continue;
+                    };
+                    if chains
+                        .ratchet
+                        .unused
+                        .iter()
+                        .any(|sk| sk.tx_id == wrap.advertise_tx)
+                    {
+                        return *group_id;
+                    }
                 }
             }
         }
