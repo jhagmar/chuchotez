@@ -322,6 +322,12 @@ impl Engine {
                 state.next_seq = seq.saturating_add(1);
             }
             state.persist_log.insert(seq, tx_id);
+            self.spawn_from_local_confirm(
+                &mut state,
+                existing.conversation_id,
+                &existing.payload,
+                actor.as_deref(),
+            )?;
             return Ok(state);
         }
         let kick = match &body.payload {
@@ -344,6 +350,12 @@ impl Engine {
         {
             chains.chat_senders.insert(tx_id, sender);
         }
+        self.spawn_from_local_confirm(
+            &mut state,
+            conversation_id,
+            &engine_payload,
+            actor.as_deref(),
+        )?;
         self.apply_group_payload_from(
             &mut state,
             conversation_id,
@@ -360,6 +372,24 @@ impl Engine {
         state.persist_log.insert(seq, tx_id);
         let _ = PACKET_NONCE_LEN;
         Ok(state)
+    }
+
+    fn spawn_from_local_confirm(
+        &self,
+        state: &mut EngineState,
+        conversation_id: ConversationId,
+        payload: &TxPayload,
+        actor: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        if matches!(payload, TxPayload::Confirm)
+            && actor.is_some_and(|bytes| {
+                super::live::local_material(self, state, conversation_id)
+                    .is_some_and(|(local, _)| bytes == local.as_bytes())
+            })
+        {
+            self.spawn_child(state, conversation_id)?;
+        }
+        Ok(())
     }
 
     /// Apply a folded snapshot.

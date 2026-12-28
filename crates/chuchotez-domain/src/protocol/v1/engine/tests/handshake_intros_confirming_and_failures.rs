@@ -289,19 +289,14 @@ fn handshake_intros_confirming_and_failures() {
     let _ = engine.fold(no_map).expect("nfold");
     let persist = confirmed.persist()[0].clone();
     let applied = engine.apply(inv_conf.clone(), &persist).expect("applyc");
-    assert!(applied.established_secret(child).is_none());
-    let confirmed_from_apply = engine
-        .confirm_established(applied, &rng, ids)
-        .expect("local confirm after apply of TxConfirm");
-    assert!(
-        confirmed_from_apply
-            .state
-            .established_secret(child)
-            .is_some()
+    assert!(applied.established_secret(child).is_some());
+    assert_eq!(
+        engine
+            .confirm_established(applied.clone(), &rng, ids)
+            .unwrap_err(),
+        EngineError::WrongPhase
     );
-    let _ = engine
-        .apply(confirmed_from_apply.state, &persist)
-        .expect("applyc2");
+    let _ = engine.apply(applied, &persist).expect("applyc2");
     let mut missing = inv_conf.clone();
     missing.retain_bodies(|_, body| {
         !matches!(

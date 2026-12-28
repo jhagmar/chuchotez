@@ -482,7 +482,9 @@ impl Engine {
             Some(
                 ConversationSort::DirectMessage
                 | ConversationSort::Group
-                | ConversationSort::Synchronization,
+                | ConversationSort::Synchronization
+                | ConversationSort::HandshakeDm
+                | ConversationSort::HandshakeSync,
             ) => super::live::local_material(self, state, body.conversation_id)
                 .map(|(actor, _)| actor.as_bytes().to_vec())
                 .unwrap_or_default(),
