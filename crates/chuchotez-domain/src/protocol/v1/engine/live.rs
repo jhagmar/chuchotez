@@ -1109,6 +1109,11 @@ impl Engine {
                     #[rustfmt::skip]
                     let sealed = seal_packet(&self.suite, rng, &super::super::chain::mk(self.suite.hmac(), &chain), &ack)?;
                     self.push_durable(state, &route, state.ticked.expect("ticked"), sealed);
+                    let next = step(self.suite.hmac(), &chain);
+                    if let Some(chains) = state.established_mut(cid) {
+                        chains.send.insert(route.actor.clone(), next);
+                    }
+                    self.note_sent_packet(state, cid);
                 }
             }
             self.note_sync_peer(state, cid, actor);
