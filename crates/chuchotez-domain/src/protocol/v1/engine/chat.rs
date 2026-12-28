@@ -63,7 +63,9 @@ impl Engine {
     pub(super) fn chat_emoji(&self, emoji: &str) -> Result<(), EngineError> {
         if emoji.is_empty()
             || emoji.len() > super::super::limits::EMOJI_MAX_LEN
-            || emoji.chars().any(is_combining)
+            || emoji
+                .chars()
+                .any(|c| is_combining(c) && !super::super::unicode::is_variation_selector(c))
             || !super::super::unicode::is_nfc(emoji)
         {
             return Err(EngineError::MalformedPayload);

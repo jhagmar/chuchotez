@@ -13,7 +13,7 @@ use super::payload::{
     TxGroupInvite, TxGroupRoster, TxGroupWrap, TxInviteeIntro, TxInviterIntro, TxMedia, TxNotice,
     TxPayload, TxReaction, TxText, VaultHeader, parse_policy, policy_str,
 };
-use super::unicode::{is_combining, is_nfc};
+use super::unicode::{is_combining, is_nfc, is_variation_selector};
 use super::{
     Base64Url, ConversationId, DeviceId, IdentityId, Json, KeyPair, Secret, SigningKeyPair, Tag,
     TagKey, UnixSeconds, UserId,
@@ -30,7 +30,9 @@ fn chat_body_ok(value: &str) -> Result<(), ()> {
 fn emoji_ok(emoji: &str) -> Result<(), ()> {
     if emoji.is_empty()
         || emoji.len() > EMOJI_MAX_LEN
-        || emoji.chars().any(is_combining)
+        || emoji
+            .chars()
+            .any(|c| is_combining(c) && !is_variation_selector(c))
         || !is_nfc(emoji)
     {
         return Err(());
