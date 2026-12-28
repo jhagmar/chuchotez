@@ -1,6 +1,7 @@
 //! Proofs for codec bounds found in the audit.
 
 use super::super::Json;
+use super::super::payload::{GroupMember, TxGroupRoster, TxPayload};
 use super::payload_from_json;
 
 struct Hex;
@@ -66,5 +67,42 @@ fn notice_refuses_wrong_length_intake_pk() {
     assert!(
         payload_from_json(&Hex, &json).is_err(),
         "Classic PublicKey is 32 bytes"
+    );
+}
+
+#[test]
+fn roster_refuses_empty_or_oversize_members() {
+    let empty = super::payload_to_json(
+        &Hex,
+        &TxPayload::GroupRoster(TxGroupRoster {
+            epoch: 1,
+            members: Vec::new(),
+            sig: vec![1],
+        }),
+    );
+    assert!(
+        payload_from_json(&Hex, &empty).is_err(),
+        "TxGroupRoster.members is [1*32]"
+    );
+    let too_many = super::payload_to_json(
+        &Hex,
+        &TxPayload::GroupRoster(TxGroupRoster {
+            epoch: 1,
+            members: (0..33)
+                .map(|i| GroupMember {
+                    signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![i as u8]),
+                    encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![
+                        i as u8,
+                    ]),
+                    send_tag_key: crate::protocol::v1::TagKey::from_bytes([i as u8; 32]),
+                    eph_send_tag_key: crate::protocol::v1::TagKey::from_bytes([i as u8; 32]),
+                })
+                .collect(),
+            sig: vec![1],
+        }),
+    );
+    assert!(
+        payload_from_json(&Hex, &too_many).is_err(),
+        "TxGroupRoster.members is [1*32]"
     );
 }

@@ -1002,6 +1002,9 @@ fn parse_roster(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGroupRos
             eph_send_tag_key: id32(get_bstr(b64u, im, "eph_send_tag_key")?, TagKey::from_bytes)?,
         });
     }
+    if members.is_empty() || members.len() > super::limits::GROUP_MEMBER_CAP {
+        return Err(());
+    }
     Ok(TxGroupRoster {
         epoch: get_u64(m, "epoch")?,
         members,
