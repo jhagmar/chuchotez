@@ -96,6 +96,8 @@ pub(super) struct TypingNote {
 pub(super) struct PacketChains {
     pub(super) send: BTreeMap<Actor, SendChain>,
     pub(super) recv: BTreeMap<Actor, SendChain>,
+    /// Ephemeral receive cursor. Live packets do not move durable `recv`.
+    pub(super) eph_recv: BTreeMap<Actor, SendChain>,
     pub(super) skipped_mks: BTreeMap<Actor, Vec<CachedMk>>,
     pub(super) last_acks: BTreeMap<Actor, BTreeSet<Tag>>,
     /// Set-XOR search for this row's packet log.

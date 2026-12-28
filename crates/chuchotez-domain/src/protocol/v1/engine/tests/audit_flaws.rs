@@ -510,3 +510,47 @@ fn live_only_delivery_leaves_fold_wrong_phase() {
         .fold(pair.ada)
         .expect("after a live ack the host still needs a Persistent ack before fold");
 }
+
+#[test]
+fn in_order_ephemeral_packets_past_skip_ahead_open() {
+    let mut pair = super::support::established_pair_with_ephemeral();
+    for n in 0..52 {
+        pair.ada = pair
+            .engine
+            .send_text(pair.ada, &pair.rng, pair.ada_ids, &format!("m{n}"), None)
+            .expect("send")
+            .state;
+        let writes = pair.ada.eph_writes.clone();
+        pair.ada.eph_writes.clear();
+        for write in writes {
+            pair.bob = pair
+                .engine
+                .ingest_ephemeral_packet(pair.bob, &pair.rng, write.channel, write.tag, &write.body)
+                .unwrap_or_else(|err| {
+                    panic!("in-order ephemeral packet {n} failed to open: {err:?}")
+                })
+                .state;
+        }
+        pair.bob.eph_writes.clear();
+    }
+    match pair
+        .engine
+        .get_conversation(
+            &pair.bob,
+            pair.ie_uid,
+            pair.ie_iid,
+            pair.bob_ids.conversation_id,
+        )
+        .expect("dm")
+    {
+        crate::protocol::v1::Conversation::DirectMessage(dm) => {
+            assert!(
+                dm.messages.iter().any(|item| {
+                    matches!(&item.item, crate::protocol::v1::ChatItem::Text(text) if text.body == "m51")
+                }),
+                "the 52nd in-order live message is stored"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}

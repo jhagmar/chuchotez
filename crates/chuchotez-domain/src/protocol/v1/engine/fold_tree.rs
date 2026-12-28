@@ -628,6 +628,11 @@ fn chains_json(
         .iter()
         .map(|(actor, chain)| chain_to_json(b64u, cid, actor, chain))
         .collect();
+    let eph_recv: Vec<_> = chains
+        .eph_recv
+        .iter()
+        .map(|(actor, chain)| chain_to_json(b64u, cid, actor, chain))
+        .collect();
     let mut skipped = Vec::new();
     for (actor, entries) in &chains.skipped_mks {
         let mks: Vec<_> = entries
@@ -665,6 +670,7 @@ fn chains_json(
     let mut fields = vec![
         ("chains".into(), Json::Array(send)),
         ("recv_chains".into(), Json::Array(recv)),
+        ("eph_recv_chains".into(), Json::Array(eph_recv)),
         ("skipped_mks".into(), Json::Array(skipped)),
         ("last_acks".into(), Json::Array(last_acks)),
     ];
@@ -1024,6 +1030,14 @@ fn parse_chains(
             chains.recv.insert(actor, chain);
         }
     } else if optional(m, "recv_chains").is_some() {
+        return Err(EngineError::MalformedPersist);
+    }
+    if let Some(Json::Array(items)) = optional(m, "eph_recv_chains") {
+        for item in items {
+            let (_, actor, chain) = chain_from_json(b64u, item)?;
+            chains.eph_recv.insert(actor, chain);
+        }
+    } else if optional(m, "eph_recv_chains").is_some() {
         return Err(EngineError::MalformedPersist);
     }
     if let Some(Json::Array(items)) = optional(m, "skipped_mks") {
