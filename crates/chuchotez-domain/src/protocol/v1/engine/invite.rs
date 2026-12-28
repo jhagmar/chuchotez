@@ -30,7 +30,8 @@ impl Engine {
         if expires <= now {
             return Err(EngineError::ExpiresNotAfterNow);
         }
-        let persistents = persistents.unwrap_or_else(|| self.defaults.persistents().to_vec());
+        let defaults = self.get_defaults(&state)?;
+        let persistents = persistents.unwrap_or_else(|| defaults.persistents().to_vec());
         super::super::defaults::check_channel_bounds(&persistents, &[])
             .map_err(|_| EngineError::ChannelBounds)?;
         let identity_policy = self.identity_policy(&state, &user_id, &identity_id)?;
@@ -55,7 +56,7 @@ impl Engine {
                 intake.public_bytes().to_vec(),
             ),
             persistents: persistents.clone(),
-            ephemerals: self.defaults.ephemerals().to_vec(),
+            ephemerals: defaults.ephemerals().to_vec(),
             expires,
         });
         let tx_id = self.tx_id(&secret, &payload);
@@ -221,7 +222,8 @@ impl Engine {
         }
         let name =
             DisplayName::try_from(device_name).map_err(|_| EngineError::MalformedDisplayName)?;
-        let persistents = persistents.unwrap_or_else(|| self.defaults.persistents().to_vec());
+        let defaults = self.get_defaults(&state)?;
+        let persistents = persistents.unwrap_or_else(|| defaults.persistents().to_vec());
         super::super::defaults::check_channel_bounds(&persistents, &[])
             .map_err(|_| EngineError::ChannelBounds)?;
         let conversation_id = ConversationId::from(rng.random32());
