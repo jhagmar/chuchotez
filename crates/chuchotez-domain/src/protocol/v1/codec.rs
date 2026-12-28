@@ -858,6 +858,38 @@ fn take_sign(
     Ok(pk)
 }
 
+fn any_kem_pk(len: usize) -> bool {
+    [Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+        .into_iter()
+        .any(|policy| len == super::kem::kem_pk_len(policy))
+}
+
+fn any_kem_ct(len: usize) -> bool {
+    [Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+        .into_iter()
+        .any(|policy| len == super::kem::kem_ct_len(policy))
+}
+
+fn any_sign_pk(len: usize) -> bool {
+    [Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+        .into_iter()
+        .any(|policy| len == super::sign::sign_pk_len(policy))
+}
+
+fn any_sign_sig(len: usize) -> bool {
+    [Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+        .into_iter()
+        .any(|policy| len == super::sign::sign_sig_len(policy))
+}
+
+fn group_secret_ct_ok(len: usize) -> bool {
+    [Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+        .into_iter()
+        .any(|policy| {
+            len == super::kem::kem_ct_len(policy) + super::payload::PACKET_NONCE_LEN + 32 + 16
+        })
+}
+
 fn parse_intro(
     b64u: &dyn Base64Url,
     m: &[(String, Json)],
@@ -878,7 +910,7 @@ fn parse_intro(
         keys.push("device_id");
     }
     extra_ok(m, &keys)?;
-    Ok(TxInviterIntro {
+    let intro = TxInviterIntro {
         name: parse_name(get_str(m, "name")?)?,
         profile_pic: parse_pic(b64u, get(m, "profile_pic")?)?,
         send_tag_key: id32(get_bstr(b64u, m, "send_tag_key")?, TagKey::from_bytes)?,
@@ -887,7 +919,14 @@ fn parse_intro(
         signing_pk: take_sign(b64u, m, "signing_pk")?,
         seed_ct: get_bstr(b64u, m, "seed_ct")?,
         prefs: parse_prefs(b64u, get(m, "prefs")?)?,
-    })
+    };
+    if !any_kem_pk(intro.encryption_pk.as_bytes().len())
+        || !any_sign_pk(intro.signing_pk.as_bytes().len())
+        || !any_kem_ct(intro.seed_ct.len())
+    {
+        return Err(());
+    }
+    Ok(intro)
 }
 
 fn parse_invitee(
@@ -911,7 +950,7 @@ fn parse_invitee(
         keys.push("device_id");
     }
     extra_ok(m, &keys)?;
-    Ok(TxInviteeIntro {
+    let intro = TxInviteeIntro {
         name: parse_name(get_str(m, "name")?)?,
         profile_pic: parse_pic(b64u, get(m, "profile_pic")?)?,
         send_tag_key: id32(get_bstr(b64u, m, "send_tag_key")?, TagKey::from_bytes)?,
@@ -921,7 +960,15 @@ fn parse_invitee(
         intake_pk: take_enc(b64u, m, "intake_pk")?,
         seed_ct: get_bstr(b64u, m, "seed_ct")?,
         prefs: parse_prefs(b64u, get(m, "prefs")?)?,
-    })
+    };
+    if !any_kem_pk(intro.encryption_pk.as_bytes().len())
+        || !any_sign_pk(intro.signing_pk.as_bytes().len())
+        || !any_kem_pk(intro.intake_pk.as_bytes().len())
+        || !any_kem_ct(intro.seed_ct.len())
+    {
+        return Err(());
+    }
+    Ok(intro)
 }
 
 fn parse_media(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxMedia, ()> {
@@ -976,7 +1023,7 @@ fn parse_group_invite(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGr
             "group_secret_ct",
         ],
     )?;
-    Ok(TxGroupInvite {
+    let invite = TxGroupInvite {
         group_id: id32(get_bstr(b64u, m, "group_id")?, ConversationId::from_bytes)?,
         owner_signing_pk: take_sign(b64u, m, "owner_signing_pk")?,
         persistents: parse_durable_list(get(m, "persistents")?)?,
@@ -985,7 +1032,14 @@ fn parse_group_invite(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGr
         photo: parse_pic(b64u, get(m, "photo")?)?,
         invitee_signing_pk: take_sign(b64u, m, "invitee_signing_pk")?,
         group_secret_ct: get_bstr(b64u, m, "group_secret_ct")?,
-    })
+    };
+    if !any_sign_pk(invite.owner_signing_pk.as_bytes().len())
+        || !any_sign_pk(invite.invitee_signing_pk.as_bytes().len())
+        || !group_secret_ct_ok(invite.group_secret_ct.len())
+    {
+        return Err(());
+    }
+    Ok(invite)
 }
 
 fn parse_roster(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGroupRoster, ()> {
@@ -1005,21 +1059,31 @@ fn parse_roster(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGroupRos
                 "eph_send_tag_key",
             ],
         )?;
-        members.push(GroupMember {
+        let member = GroupMember {
             signing_pk: take_sign(b64u, im, "signing_pk")?,
             encryption_pk: take_enc(b64u, im, "encryption_pk")?,
             send_tag_key: id32(get_bstr(b64u, im, "send_tag_key")?, TagKey::from_bytes)?,
             eph_send_tag_key: id32(get_bstr(b64u, im, "eph_send_tag_key")?, TagKey::from_bytes)?,
-        });
+        };
+        if !any_sign_pk(member.signing_pk.as_bytes().len())
+            || !any_kem_pk(member.encryption_pk.as_bytes().len())
+        {
+            return Err(());
+        }
+        members.push(member);
     }
     if members.is_empty() || members.len() > super::limits::GROUP_MEMBER_CAP {
+        return Err(());
+    }
+    let sig = get_bstr(b64u, m, "sig")?;
+    if !any_sign_sig(sig.len()) {
         return Err(());
     }
     Ok(TxGroupRoster {
         group_id: id32(get_bstr(b64u, m, "group_id")?, ConversationId::from_bytes)?,
         epoch: get_u64(m, "epoch")?,
         members,
-        sig: get_bstr(b64u, m, "sig")?,
+        sig,
     })
 }
 
@@ -1135,9 +1199,13 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         }
         "v1-wrap" => {
             extra_ok(m, &["type", "advertise_tx", "kem_ct"])?;
+            let kem_ct = get_bstr(b64u, m, "kem_ct")?;
+            if !any_kem_ct(kem_ct.len()) {
+                return Err(());
+            }
             Ok(TxPayload::Wrap {
                 advertise_tx: get_tag(b64u, m, "advertise_tx")?,
-                kem_ct: get_bstr(b64u, m, "kem_ct")?,
+                kem_ct,
             })
         }
         "v1-ack" => {
@@ -1180,12 +1248,19 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         "v1-group-roster" => Ok(TxPayload::GroupRoster(parse_roster(b64u, m)?)),
         "v1-group-wrap" => {
             extra_ok(m, &["type", "to", "from", "kem_ct", "advertise_tx"])?;
-            Ok(TxPayload::GroupWrap(TxGroupWrap {
+            let wrap = TxGroupWrap {
                 to: crate::protocol::v1::SigningPublicKey::from_bytes(get_bstr(b64u, m, "to")?),
                 from: crate::protocol::v1::SigningPublicKey::from_bytes(get_bstr(b64u, m, "from")?),
                 kem_ct: get_bstr(b64u, m, "kem_ct")?,
                 advertise_tx: get_tag(b64u, m, "advertise_tx")?,
-            }))
+            };
+            if !any_sign_pk(wrap.to.as_bytes().len())
+                || !any_sign_pk(wrap.from.as_bytes().len())
+                || !any_kem_ct(wrap.kem_ct.len())
+            {
+                return Err(());
+            }
+            Ok(TxPayload::GroupWrap(wrap))
         }
         "v1-group-leave" => {
             extra_ok(m, &["type"])?;
@@ -1193,9 +1268,11 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         }
         "v1-group-kick" => {
             extra_ok(m, &["type", "signing_pk"])?;
-            Ok(TxPayload::GroupKick {
-                signing_pk: take_sign(b64u, m, "signing_pk")?,
-            })
+            let signing_pk = take_sign(b64u, m, "signing_pk")?;
+            if !any_sign_pk(signing_pk.as_bytes().len()) {
+                return Err(());
+            }
+            Ok(TxPayload::GroupKick { signing_pk })
         }
         "v1-engine-init" => {
             extra_ok(m, &["type"])?;

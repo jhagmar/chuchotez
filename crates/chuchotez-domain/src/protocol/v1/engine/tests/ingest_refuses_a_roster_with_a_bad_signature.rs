@@ -1,7 +1,6 @@
 //! Ingest refuses a roster whose signature does not check.
 
 use super::support::{group_live_pair, signing_secret};
-use crate::protocol::Rng;
 use crate::protocol::v1::EngineError;
 use crate::protocol::v1::chain::{join, mk, next_fragment, packed_tx, seal_packet, set_xor_for};
 use crate::protocol::v1::payload::{ConversationSort, DurableBody, Hlc, TxGroupRoster, TxPayload};

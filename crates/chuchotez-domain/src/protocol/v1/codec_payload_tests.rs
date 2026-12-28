@@ -115,9 +115,9 @@ fn payload_roundtrips() {
         profile_pic: Some(webp()),
         send_tag_key: tk,
         eph_send_tag_key: tk,
-        encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![9]),
-        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![8]),
-        seed_ct: vec![7],
+        encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![9; 32]),
+        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![8; 32]),
+        seed_ct: vec![7; 32],
         prefs: prefs(),
     }));
     roundtrip(TxPayload::InviteeIntro(TxInviteeIntro {
@@ -125,10 +125,10 @@ fn payload_roundtrips() {
         profile_pic: None,
         send_tag_key: tk,
         eph_send_tag_key: tk,
-        encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![9]),
-        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![8]),
-        intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![6]),
-        seed_ct: vec![7],
+        encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![9; 32]),
+        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![8; 32]),
+        intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![6; 32]),
+        seed_ct: vec![7; 32],
         prefs: prefs(),
     }));
     roundtrip(TxPayload::Text(TxText {
@@ -169,7 +169,7 @@ fn payload_roundtrips() {
     });
     roundtrip(TxPayload::Wrap {
         advertise_tx: Tag::from_bytes([0; 32]),
-        kem_ct: vec![2],
+        kem_ct: vec![2; 32],
     });
     roundtrip(TxPayload::Ack { ratchet_ack: tag });
     roundtrip(TxPayload::Name { name: name() });
@@ -180,13 +180,13 @@ fn payload_roundtrips() {
     roundtrip(TxPayload::Prefs(prefs()));
     roundtrip(TxPayload::GroupInvite(TxGroupInvite {
         group_id: ConversationId::from_bytes([5; 32]),
-        owner_signing_pk: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![1]),
+        owner_signing_pk: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![1; 32]),
         persistents: vec![ch()],
         ephemerals: Vec::new(),
         name: name(),
         photo: None,
-        invitee_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2]),
-        group_secret_ct: vec![3],
+        invitee_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2; 32]),
+        group_secret_ct: vec![3; 92],
     }));
     roundtrip(TxPayload::GroupAccept {
         group_id: ConversationId::from_bytes([5; 32]),
@@ -200,21 +200,21 @@ fn payload_roundtrips() {
         group_id: ConversationId::from_bytes([5; 32]),
         epoch: 1,
         members: vec![GroupMember {
-            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
-            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2]),
+            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2; 32]),
             send_tag_key: tk,
             eph_send_tag_key: tk,
         }],
-        sig: vec![9],
+        sig: vec![9; 64],
     }));
     roundtrip(TxPayload::GroupWrap(TxGroupWrap {
-        to: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![1]),
-        from: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![2]),
-        kem_ct: vec![3],
+        to: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![1; 32]),
+        from: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![2; 32]),
+        kem_ct: vec![3; 32],
         advertise_tx: tag,
     }));
     roundtrip(TxPayload::GroupKick {
-        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
+        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
     });
     roundtrip(TxPayload::EngineCreateUser {
         user_id: UserId::from_bytes([1; 32]),
@@ -385,9 +385,9 @@ fn payload_roundtrips() {
             profile_pic: None,
             send_tag_key: tk,
             eph_send_tag_key: tk,
-            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1]),
-            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2]),
-            seed_ct: vec![3],
+            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 32]),
+            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2; 32]),
+            seed_ct: vec![3; 32],
             prefs: prefs(),
         }),
         TxPayload::InviteeIntro(TxInviteeIntro {
@@ -395,10 +395,10 @@ fn payload_roundtrips() {
             profile_pic: None,
             send_tag_key: tk,
             eph_send_tag_key: tk,
-            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1]),
-            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2]),
-            intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![3]),
-            seed_ct: vec![4],
+            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 32]),
+            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2; 32]),
+            intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![3; 32]),
+            seed_ct: vec![4; 32],
             prefs: prefs(),
         }),
         TxPayload::Media(TxMedia {
@@ -414,13 +414,13 @@ fn payload_roundtrips() {
         }),
         TxPayload::GroupInvite(TxGroupInvite {
             group_id: ConversationId::from_bytes([5; 32]),
-            owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
+            owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
             persistents: vec![ch()],
             ephemerals: Vec::new(),
             name: name(),
             photo: None,
-            invitee_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2]),
-            group_secret_ct: vec![3],
+            invitee_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2; 32]),
+            group_secret_ct: vec![3; 92],
         }),
         TxPayload::EngineCreateIdentity {
             user_id: UserId::from_bytes([1; 32]),
@@ -451,12 +451,12 @@ fn payload_roundtrips() {
             group_id: ConversationId::from_bytes([5; 32]),
             epoch: 1,
             members: vec![GroupMember {
-                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
-                encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2]),
+                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+                encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2; 32]),
                 send_tag_key: tk,
                 eph_send_tag_key: tk,
             }],
-            sig: vec![9],
+            sig: vec![9; 64],
         }),
     );
     map_obj(&mut roster, members_to_number);
@@ -467,12 +467,12 @@ fn payload_roundtrips() {
             group_id: ConversationId::from_bytes([5; 32]),
             epoch: 1,
             members: vec![GroupMember {
-                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
-                encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2]),
+                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+                encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2; 32]),
                 send_tag_key: tk,
                 eph_send_tag_key: tk,
             }],
-            sig: vec![9],
+            sig: vec![9; 64],
         }),
     );
     map_obj(&mut member_extra, |m| {

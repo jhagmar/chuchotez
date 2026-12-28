@@ -165,6 +165,39 @@ fn reaction_parse_accepts_nfc_keycap_emoji() {
 }
 
 #[test]
+fn intro_parse_refuses_wrong_policy_key_length() {
+    use super::payload_to_json;
+    use crate::protocol::v1::payload::{TxInviterIntro, TxPayload};
+    use crate::protocol::v1::{DisplayName, OnWirePrefs, TagKey};
+    let intro = TxPayload::InviterIntro(TxInviterIntro {
+        name: DisplayName::try_from("Ada").expect("n"),
+        profile_pic: None,
+        send_tag_key: TagKey::from_bytes([1; 32]),
+        eph_send_tag_key: TagKey::from_bytes([2; 32]),
+        encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![3; 32]),
+        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![4; 32]),
+        seed_ct: vec![5; 32],
+        prefs: OnWirePrefs {
+            read_receipts: true,
+            online_visible: true,
+            send_typing: true,
+            disappear_after: None,
+            wake: None,
+        },
+    });
+    let Json::Object(mut members) = payload_to_json(&Hex, &intro) else {
+        panic!("intro");
+    };
+    if let Some((_, slot)) = members.iter_mut().find(|(k, _)| k == "encryption_pk") {
+        *slot = Json::String("01".into());
+    }
+    assert!(
+        payload_from_json(&Hex, &Json::Object(members)).is_err(),
+        "TxInviterIntro.encryption_pk length follows Policy"
+    );
+}
+
+#[test]
 fn advertise_parse_refuses_wrong_policy_key_length() {
     let json = Json::Object(vec![
         ("type".into(), Json::String("v1-advertise".into())),
