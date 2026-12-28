@@ -377,7 +377,31 @@ impl Engine {
         for cid in cids {
             if !self.invite_writes_pending(state, cid) {
                 state.ack_posted(cid);
+                self.confirm_invitee_if_intro_acked(state, cid);
             }
+        }
+    }
+
+    fn confirm_invitee_if_intro_acked(&self, state: &mut EngineState, cid: ConversationId) {
+        if state.is_inviter(cid)
+            || state.party(cid).map(|p| p.kind()) != Some(PhaseKind::IntroductionSent)
+        {
+            return;
+        }
+        let Some(intro) = inviter_intro_for(state, cid) else {
+            return;
+        };
+        let Some(notice) = notice_for(state, cid) else {
+            return;
+        };
+        let Some(sk) = state.intake_secret(cid) else {
+            return;
+        };
+        if let Ok(shared) = self.unwrap_shared(notice.policy, &sk, &intro.seed_ct)
+            && let Some(mut party) = state.party_mut(cid)
+            && let Some(invitee) = party.invitee_mut()
+        {
+            let _ = invitee.confirm_peer(shared);
         }
     }
 
@@ -1356,15 +1380,19 @@ impl Engine {
                 };
                 match self.unwrap_shared(policy, &sk, &i.seed_ct) {
                     Ok(s) => {
-                        let accepted = state
-                            .party_mut(cid)
-                            .and_then(|mut party| {
-                                party.invitee_mut().map(|inv| inv.confirm_peer(s))
-                            })
-                            .unwrap_or(false);
-                        if !accepted {
-                            state.fail(cid, HandshakeFailure::IntroVerifyFailed);
-                            return Ok(Some(Vec::new()));
+                        let minted = state.party(cid).map(|p| p.kind())
+                            == Some(PhaseKind::InviteeIntroMinted);
+                        if !minted {
+                            let accepted = state
+                                .party_mut(cid)
+                                .and_then(|mut party| {
+                                    party.invitee_mut().map(|inv| inv.confirm_peer(s))
+                                })
+                                .unwrap_or(false);
+                            if !accepted {
+                                state.fail(cid, HandshakeFailure::IntroVerifyFailed);
+                                return Ok(Some(Vec::new()));
+                            }
                         }
                     }
                     Err(()) => {

@@ -494,7 +494,7 @@ fn fold_tree_phases_and_parse_errors() {
             .party_mut(ConversationId::from_bytes([15; 32]))
             .expect("minted");
         let invitee = party.invitee_mut().expect("invitee");
-        assert!(invitee.confirm_peer(shared_b));
+        assert!(!invitee.confirm_peer(shared_b));
     }
     edges.put_dm_invitee(
         uid0,

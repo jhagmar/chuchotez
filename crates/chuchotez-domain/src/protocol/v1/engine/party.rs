@@ -355,17 +355,10 @@ impl InviteePhase {
         }
     }
 
-    /// Inviter intro accepted from `IntroductionMinted` or `IntroductionSent`.
+    /// Inviter intro accepted from `IntroductionSent`.
     pub(super) fn confirm_peer(&mut self, shared_invitee: Secret) -> bool {
         match self {
-            Self::IntroductionMinted {
-                ticket,
-                list_from,
-                policy,
-                intake,
-                shared_inviter,
-            }
-            | Self::IntroductionSent {
+            Self::IntroductionSent {
                 ticket,
                 list_from,
                 policy,
