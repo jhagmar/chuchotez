@@ -1120,10 +1120,13 @@ impl Engine {
                             )
                         })
                 };
-                let presence = live
-                    .chains
-                    .presence_at
-                    .map(|at| super::query::PresenceView { last_active: at });
+                let presence_of = |signing: &[u8]| {
+                    live.chains
+                        .presence
+                        .get(&crate::protocol::v1::Actor::signing(signing.to_vec()))
+                        .copied()
+                        .map(|at| super::query::PresenceView { last_active: at })
+                };
                 GroupQuery::GroupEstablished(GroupEstablishedView {
                     name: live.name.clone(),
                     photo: live.photo.clone(),
@@ -1137,7 +1140,7 @@ impl Engine {
                             name: self.member_name(state, cid, &m.signing_pk, &live.name),
                             photo: live.photo.clone(),
                             typing: typing_of(m.signing_pk.as_bytes()),
-                            presence: presence.clone(),
+                            presence: presence_of(m.signing_pk.as_bytes()),
                         })
                         .collect(),
                     pending: live

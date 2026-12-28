@@ -137,7 +137,29 @@ impl Engine {
         cid: ConversationId,
         at: UnixSeconds,
     ) {
-        state.established_mut(cid).expect("row").presence_at = Some(at);
+        let actor = super::live::local_material(self, state, cid).map(|(actor, _)| actor);
+        if let Some(chains) = state.established_mut(cid) {
+            if let Some(actor) = actor {
+                chains.presence.insert(actor, at);
+            }
+            chains.presence_at = Some(at);
+        }
+    }
+
+    pub(super) fn note_presence_from(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        actor_id: &[u8],
+        at: UnixSeconds,
+    ) {
+        let actor = typing_actor(state, cid, actor_id);
+        if let Some(chains) = state.established_mut(cid) {
+            if let Some(actor) = actor {
+                chains.presence.insert(actor, at);
+            }
+            chains.presence_at = Some(at);
+        }
     }
 
     pub(super) fn note_packet_signal(
@@ -164,11 +186,16 @@ impl Engine {
                     );
                 }
             }
-            super::super::payload::PacketPlain::Presence(_) => {
-                self.note_presence(state, cid, now);
+            super::super::payload::PacketPlain::Presence(packet) => {
+                self.note_presence_from(state, cid, &packet.actor_id, now);
             }
             super::super::payload::PacketPlain::PresenceActive(packet) => {
-                self.note_presence(state, cid, UnixSeconds::from_u64(packet.last_active));
+                self.note_presence_from(
+                    state,
+                    cid,
+                    &packet.actor_id,
+                    UnixSeconds::from_u64(packet.last_active),
+                );
             }
             _ => {}
         }
