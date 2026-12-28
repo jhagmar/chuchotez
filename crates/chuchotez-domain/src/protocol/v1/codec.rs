@@ -28,7 +28,11 @@ fn chat_body_ok(value: &str) -> Result<(), ()> {
 }
 
 fn emoji_ok(emoji: &str) -> Result<(), ()> {
-    if emoji.is_empty() || emoji.len() > EMOJI_MAX_LEN || emoji.chars().any(is_combining) {
+    if emoji.is_empty()
+        || emoji.len() > EMOJI_MAX_LEN
+        || emoji.chars().any(is_combining)
+        || !is_nfc(emoji)
+    {
         return Err(());
     }
     Ok(())
@@ -1644,6 +1648,9 @@ pub(crate) fn durable_body_from_json(
     })
 }
 
+#[cfg(test)]
+#[path = "codec_audit_flaws.rs"]
+mod codec_audit_flaws;
 #[cfg(test)]
 #[path = "codec_packet_tests.rs"]
 mod packet_tests;

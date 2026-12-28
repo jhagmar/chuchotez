@@ -813,3 +813,20 @@ fn established_ingest_keeps_the_chain_actor_when_packet_actor_id_is_forged() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn send_reaction_refuses_non_nfc_emoji() {
+    let pair = established_pair();
+    let err = pair
+        .engine
+        .send_reaction(
+            pair.ada,
+            &pair.rng,
+            pair.ada_ids,
+            crate::protocol::v1::Tag::from_bytes([1; 32]),
+            "\u{212B}",
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(err, EngineError::MalformedPayload);
+}

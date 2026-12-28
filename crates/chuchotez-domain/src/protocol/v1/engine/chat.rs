@@ -64,6 +64,7 @@ impl Engine {
         if emoji.is_empty()
             || emoji.len() > super::super::limits::EMOJI_MAX_LEN
             || emoji.chars().any(is_combining)
+            || !super::super::unicode::is_nfc(emoji)
         {
             return Err(EngineError::MalformedPayload);
         }
