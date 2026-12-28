@@ -53,6 +53,7 @@ mod query_defaults_wake_and_watermark;
 mod query_ownership_lists_and_prefs;
 mod ratchet_advertise_wrap_and_mix;
 mod ratchet_mix_stride_and_peer_wrap;
+mod set_display_name_refuses_unknown_identity;
 mod support;
 mod support_setup;
 mod sync_dek_hold_and_pre_sync_users;

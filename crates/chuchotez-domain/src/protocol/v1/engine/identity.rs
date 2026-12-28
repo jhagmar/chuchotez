@@ -192,6 +192,9 @@ impl Engine {
         name: &str,
     ) -> Result<MutateOk, EngineError> {
         let name = DisplayName::try_from(name).map_err(|_| EngineError::MalformedDisplayName)?;
+        if state.identity(user_id, identity_id).is_none() {
+            return Err(EngineError::UnknownIds);
+        }
         let secret = self.engine_secret()?;
         let mut ok = self.mutate(
             state,
