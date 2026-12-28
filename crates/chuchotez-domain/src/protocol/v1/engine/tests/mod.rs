@@ -75,5 +75,6 @@ mod ticket_receive_and_notice_bounds;
 mod unlock_refuses_a_header_missing_prf_members;
 mod vault_header_fold_lock_and_rewrap;
 mod vault_persist_records_and_apply;
+mod wake_endpoint_refuses_non_printable_ascii;
 mod watermark_expire_live_ack_and_fold_fields;
 mod wrap_dek_mints_device_keys_for_the_requested_policy;

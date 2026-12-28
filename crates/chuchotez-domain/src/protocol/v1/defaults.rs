@@ -218,10 +218,10 @@ impl Wake {
         if !endpoint.starts_with("https:") {
             return Err(WakeError::Endpoint);
         }
-        if endpoint
-            .chars()
-            .any(|c| c == ' ' || c == '\0' || !c.is_ascii() || is_combining(c))
-        {
+        if endpoint.chars().any(|c| {
+            let u = u32::from(c);
+            !(0x21..=0x7E).contains(&u)
+        }) {
             return Err(WakeError::Endpoint);
         }
         let p256dh: [u8; 65] = p256dh.try_into().map_err(|_| WakeError::P256dh)?;
