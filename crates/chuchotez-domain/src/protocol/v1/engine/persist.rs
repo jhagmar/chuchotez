@@ -235,7 +235,12 @@ impl Engine {
             | TxPayload::EngineUnsetDisplayName { .. }
             | TxPayload::EngineSetProfilePic { .. }
             | TxPayload::EngineSetDeviceName { .. }
-            | TxPayload::EngineKickDevice { .. } => self.engine_secret()?,
+            | TxPayload::EngineKickDevice { .. } => {
+                if body.conversation_id != self.engine_conversation_id()? {
+                    return Err(EngineError::MalformedPersist);
+                }
+                self.engine_secret()?
+            }
             _ => match self.conv_secret(&state, &body.conversation_id) {
                 Ok(secret) => secret,
                 Err(EngineError::UnknownIds) => {

@@ -2,7 +2,7 @@
 
 use super::support::{established_pair, invitee_ready, unlock_tick};
 use crate::protocol::v1::{
-    Conversation, ConversationRef, EngineError, Handshake, HandshakeInvitee, Policy,
+    Conversation, ConversationRef, EngineError, Handshake, HandshakeInvitee, Policy, UserId,
 };
 
 #[test]
@@ -233,5 +233,25 @@ fn apply_of_ticket_b_notice_leaves_ticket_a_invitee_row() {
             .get_conversation(&replayed, uid, iid, local_a)
             .is_ok(),
         "apply leaves the ticket A invitee row in place"
+    );
+}
+
+#[test]
+fn apply_refuses_an_engine_tx_with_a_foreign_conversation_id() {
+    let (mut engine, rng, state) = unlock_tick();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let body = crate::protocol::v1::payload::DurableBody {
+        conversation_id: crate::protocol::v1::ConversationId::from_bytes([9; 32]),
+        hlc: created.state.bodies()[0].hlc,
+        payload: crate::protocol::v1::payload::TxPayload::EngineCreateUser {
+            user_id: UserId::from_bytes([3; 32]),
+        },
+    };
+    let rec = engine
+        .persist_record(&created.state, created.state.next_seq, &body)
+        .expect("seal");
+    assert!(
+        engine.apply(created.state, &rec).is_err(),
+        "apply refuses an engine tx whose conversation_id is not the engine conversation"
     );
 }
