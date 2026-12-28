@@ -541,7 +541,7 @@ impl Engine {
         if self.dek.is_some() {
             return Err(EngineError::WrongPhase);
         }
-        self.hold_opened_dek(state, ct)
+        self.hold_sync_dek(state, ct)
     }
 
     fn hold_opened_dek(&mut self, state: &EngineState, ct: &[u8]) -> Result<(), EngineError> {

@@ -1142,15 +1142,6 @@ fn chain_ahead(left: &SendChain, right: &SendChain) -> bool {
         || (left.epoch == right.epoch && left.packet_seq.as_u64() > right.packet_seq.as_u64())
 }
 
-/// Actor bytes carried on a fragment. Other packet kinds have none.
-fn packet_actor(packet: &PacketPlain) -> Vec<u8> {
-    match packet {
-        PacketPlain::TxFragMore(packet) => packet.actor_id.clone(),
-        PacketPlain::TxFragLast(packet) => packet.actor_id.clone(),
-        _ => Vec::new(),
-    }
-}
-
 pub(super) fn local_material(
     engine: &Engine,
     state: &EngineState,
@@ -1293,7 +1284,7 @@ mod tests {
             frag_i: 0,
             frag: vec![2],
         });
-        assert_eq!(super::packet_actor(&more), vec![1]);
+        assert_eq!(more_actor(&more), vec![1]);
         let last = PacketPlain::TxFragLast(super::super::super::payload::PacketTxFragLast {
             actor_id: vec![3],
             packet_seq: 1,
@@ -1302,12 +1293,20 @@ mod tests {
             frag: vec![4],
             set_xor: Tag::from_bytes([2; 32]),
         });
-        assert_eq!(super::packet_actor(&last), vec![3]);
+        assert_eq!(more_actor(&last), vec![3]);
         let ack = PacketPlain::XorAck(super::super::super::payload::PacketXorAck {
             actor_id: vec![5],
             packet_seq: 0,
             set_xor: Tag::from_bytes([2; 32]),
         });
-        assert!(super::packet_actor(&ack).is_empty());
+        assert!(more_actor(&ack).is_empty());
+    }
+
+    fn more_actor(packet: &PacketPlain) -> Vec<u8> {
+        match packet {
+            PacketPlain::TxFragMore(packet) => packet.actor_id.clone(),
+            PacketPlain::TxFragLast(packet) => packet.actor_id.clone(),
+            _ => Vec::new(),
+        }
     }
 }
