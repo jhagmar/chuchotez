@@ -13,6 +13,7 @@ mod coverage_audit_round3;
 mod coverage_audit_round4;
 mod coverage_edges;
 mod coverage_remaining_branches;
+mod delete_conversation_on_group_offer_posts_reject;
 mod delete_identity_drops_direct_messages;
 mod delete_user_leaves_groups_and_stays_deleted;
 mod dm_roster_routes_to_the_named_group;

@@ -25,15 +25,7 @@ impl Engine {
             super::group::group_phase(&state, cid),
             Some(super::party::GroupPhase::Offer(_))
         ) {
-            self.require_ids(&state, &ids)?;
-            if let Some(phase) = super::group::group_phase_mut(&mut state, cid) {
-                *phase = super::party::GroupPhase::Failed(super::query::GroupEnd::OfferRejected);
-            }
-            return Ok(MutateOk {
-                state,
-                persist: Vec::new(),
-                pings: Vec::new(),
-            });
+            return self.reject_group(state, rng, ids);
         }
         if let Some(ok) = self.delete_group(state.clone(), rng, &ids) {
             return Ok(ok);
