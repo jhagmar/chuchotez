@@ -746,3 +746,70 @@ fn kick_group_offer_refuses_ids_that_do_not_own_the_row() {
         EngineError::UnknownIds
     );
 }
+
+#[test]
+fn established_ingest_keeps_the_chain_actor_when_packet_actor_id_is_forged() {
+    let mut pair = established_pair();
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "hi", None)
+        .expect("send")
+        .state;
+    let writes = pair.engine.poll(&pair.ada).expect("p").write_durable;
+    let secret = pair
+        .ada
+        .established_secret(pair.ada_ids.conversation_id)
+        .expect("sec");
+    let (_, ada_pk, _) = super::support::signing_secret(&pair.ada, pair.uid, pair.iid);
+    let start = crate::protocol::v1::chain::join(
+        pair.engine.suite.hmac(),
+        &secret,
+        crate::protocol::v1::payload::ConversationSort::DirectMessage,
+        &ada_pk,
+    )
+    .expect("join");
+    for write in writes {
+        let opened = crate::protocol::v1::chain::open_skip_ahead(
+            &pair.engine.suite,
+            &start,
+            &[],
+            1_700_000_000,
+            &write.body,
+        )
+        .expect("open");
+        let mut plain = opened.packet;
+        match &mut plain {
+            crate::protocol::v1::payload::PacketPlain::TxFragMore(p) => p.actor_id = vec![0xAB; 32],
+            crate::protocol::v1::payload::PacketPlain::TxFragLast(p) => p.actor_id = vec![0xAB; 32],
+            other => panic!("{other:?}"),
+        }
+        let forged = crate::protocol::v1::chain::seal_packet(
+            &pair.engine.suite,
+            &pair.rng,
+            &opened.mk,
+            &plain,
+        )
+        .expect("seal");
+        pair.bob = pair
+            .engine
+            .ingest_packet(pair.bob, &pair.rng, write.channel, write.tag, &forged)
+            .expect("in")
+            .state;
+    }
+    match pair
+        .engine
+        .get_conversation(
+            &pair.bob,
+            pair.ie_uid,
+            pair.ie_iid,
+            pair.bob_ids.conversation_id,
+        )
+        .expect("dm")
+    {
+        Conversation::DirectMessage(dm) => {
+            assert_eq!(dm.messages.len(), 1);
+            assert_eq!(dm.messages[0].sender.as_bytes(), ada_pk.as_slice());
+        }
+        other => panic!("{other:?}"),
+    }
+}

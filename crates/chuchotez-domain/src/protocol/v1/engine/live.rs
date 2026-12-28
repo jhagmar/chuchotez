@@ -835,8 +835,15 @@ impl Engine {
                     if let Some(mixed) = self.mixed_chain(state, cid, sort, &start, false) {
                         let key = eph_mk(self.suite.hmac(), &mixed);
                         if let Ok(packet) = open_plain(&self.suite, &key, body) {
-                            let persist =
-                                self.on_established(state, rng, cid, now, &packet, false)?;
+                            let persist = self.on_established(
+                                state,
+                                rng,
+                                cid,
+                                now,
+                                &packet,
+                                false,
+                                actor.as_bytes(),
+                            )?;
                             self.drop_mixed_shared(state, cid, false, start.epoch.as_u64());
                             if matches!(
                                 packet,
@@ -853,8 +860,15 @@ impl Engine {
                     for _ in 0..=super::super::chain::SKIP_AHEAD {
                         let key = eph_mk(self.suite.hmac(), &cursor);
                         if let Ok(packet) = open_plain(&self.suite, &key, body) {
-                            let persist =
-                                self.on_established(state, rng, cid, now, &packet, false)?;
+                            let persist = self.on_established(
+                                state,
+                                rng,
+                                cid,
+                                now,
+                                &packet,
+                                false,
+                                actor.as_bytes(),
+                            )?;
                             if let PacketPlain::TxFragLast(last) = &packet {
                                 let mut next = cursor.clone();
                                 while next.packet_seq.as_u64() <= last.packet_seq {
@@ -903,10 +917,17 @@ impl Engine {
                         chains.skipped_mks.insert(actor.clone(), cached);
                     }
                     if !opened.from_cache {
-                        chains.recv.insert(actor, opened.chain);
+                        chains.recv.insert(actor.clone(), opened.chain);
                     }
-                    let persist =
-                        self.on_established(state, rng, cid, now, &opened.packet, true)?;
+                    let persist = self.on_established(
+                        state,
+                        rng,
+                        cid,
+                        now,
+                        &opened.packet,
+                        true,
+                        actor.as_bytes(),
+                    )?;
                     return Ok(Some(persist));
                 }
             }
@@ -923,11 +944,12 @@ impl Engine {
         now: UnixSeconds,
         packet: &PacketPlain,
         persistent: bool,
+        actor: &[u8],
     ) -> Result<Vec<Vec<u8>>, EngineError> {
         if !persistent {
             self.observe_ephemeral(state, rng, cid, now, packet)?;
         } else if let PacketPlain::XorAck(ack) = packet {
-            store_durable_last_ack(state, cid, &ack.actor_id, ack.set_xor);
+            store_durable_last_ack(state, cid, actor, ack.set_xor);
             self.note_set_xor(state, rng, cid, ack.set_xor)?;
             return Ok(Vec::new());
         } else if matches!(
@@ -938,7 +960,7 @@ impl Engine {
             return Ok(Vec::new());
         }
         self.note_packet_signal(state, cid, now, packet);
-        self.accept_fragment(state, rng, cid, packet, persistent)
+        self.accept_fragment(state, rng, cid, packet, persistent, actor)
     }
 
     /// Store one fragment. When the last fragment arrives, reassemble the transaction and apply it.
@@ -949,6 +971,7 @@ impl Engine {
         cid: ConversationId,
         packet: &PacketPlain,
         persistent: bool,
+        actor: &[u8],
     ) -> Result<Vec<Vec<u8>>, EngineError> {
         let Some(part) = frag_parts(packet) else {
             return Ok(Vec::new());
@@ -1045,7 +1068,7 @@ impl Engine {
             if let Some(existing) = state.body(&part.tx_id) {
                 if existing.payload == durable.payload {
                     if persistent && let PacketPlain::TxFragLast(last) = packet {
-                        store_durable_last_ack(state, cid, &last.actor_id, last.set_xor);
+                        store_durable_last_ack(state, cid, actor, last.set_xor);
                         self.note_set_xor(state, rng, cid, last.set_xor)?;
                     }
                     return Ok(Vec::new());
@@ -1068,14 +1091,14 @@ impl Engine {
             self.absorb_peer_wraps(state, cid);
             let sender = state
                 .sort_of(cid)
-                .and_then(|sort| super::helpers::actor_for(sort, &packet_actor(packet)))
+                .and_then(|sort| super::helpers::actor_for(sort, actor))
                 .unwrap_or_else(Actor::handshake);
             self.on_group_payload(state, rng, cid, &durable.payload, Some(sender.as_bytes()))?;
             if let Some(chains) = state.established_mut(cid) {
                 chains.chat_senders.insert(part.tx_id, sender);
             }
             if persistent && let PacketPlain::TxFragLast(last) = packet {
-                store_durable_last_ack(state, cid, &last.actor_id, last.set_xor);
+                store_durable_last_ack(state, cid, actor, last.set_xor);
                 self.note_set_xor(state, rng, cid, last.set_xor)?;
             }
             if matches!(packet, PacketPlain::TxFragLast(_))
@@ -1102,7 +1125,7 @@ impl Engine {
                     self.push_durable(state, &route, state.ticked.expect("ticked"), sealed);
                 }
             }
-            self.note_sync_peer(state, cid, &packet_actor(packet));
+            self.note_sync_peer(state, cid, actor);
             if let TxPayload::EngineKickDevice { device_id } = &durable.payload {
                 #[rustfmt::skip]
                 self.note_device_kick(state, *device_id)?;
