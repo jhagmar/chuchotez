@@ -1217,7 +1217,12 @@ impl Engine {
                 #[rustfmt::skip]
                 let () = self.ack_completed_last(state, rng, persistent, &opened.packet, durable.conversation_id)?;
                 prune_cached_mks(state);
-                return Ok(Vec::new());
+                let existing = existing.clone();
+                let persist = self.persist_record_from(state, state.next_seq, &existing, &[])?;
+                let seq = state.next_seq;
+                state.persist_log.insert(seq, part.tx_id);
+                state.next_seq = state.next_seq.saturating_add(1);
+                return Ok(vec![persist]);
             }
             return Err(EngineError::Equivocation);
         }

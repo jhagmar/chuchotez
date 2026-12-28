@@ -115,7 +115,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
             &bodies,
         )
         .expect("dup");
-    assert!(again.persist().is_empty());
+    assert!(!again.persist().is_empty());
     let snap = engine.fold(ingested.state.clone()).expect("fold");
     let restored = engine.apply_folded(&snap.snapshot).expect("af");
     assert_eq!(
