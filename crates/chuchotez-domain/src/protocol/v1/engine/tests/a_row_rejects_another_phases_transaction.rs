@@ -113,6 +113,7 @@ fn a_row_rejects_another_phases_transaction() {
         IdentityNode {
             kind: IdentityConversation::Group(GroupPhase::Live(Box::new(GroupLive {
                 secret: Secret::from_bytes([4; 32]),
+                prior_secrets: Vec::new(),
                 name: DisplayName::try_from("G").expect("n"),
                 photo: None,
                 owner_signing_pk: SigningPublicKey::from_bytes(vec![1; 32]),

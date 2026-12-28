@@ -7,6 +7,7 @@ use super::super::{
     AEAD_NONCE_LEN, AeadNonce, ConversationId, EngineError, FragIndex, Json, PersistSeq, Secret,
     Tag, TagKey, TimeBin, UnixSeconds,
 };
+use super::group::group_live;
 use super::helpers::*;
 use super::query::*;
 use super::state::*;
@@ -644,7 +645,13 @@ impl Engine {
                 | TxPayload::EngineKickDevice { .. } => self.engine_secret()?,
                 _ => self.conv_secret(&state, &body.conversation_id)?,
             };
-            if self.tx_id(&secret, &body.payload) != tx_id {
+            if self.tx_id(&secret, &body.payload) != tx_id
+                && !group_live(&state, body.conversation_id).is_some_and(|live| {
+                    live.prior_secrets
+                        .iter()
+                        .any(|prior| self.tx_id(prior, &body.payload) == tx_id)
+                })
+            {
                 return Err(EngineError::MalformedPersist);
             }
             state

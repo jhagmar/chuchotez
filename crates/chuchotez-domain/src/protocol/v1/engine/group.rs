@@ -107,6 +107,7 @@ impl Engine {
             IdentityNode {
                 kind: IdentityConversation::Group(GroupPhase::Live(Box::new(GroupLive {
                     secret,
+                    prior_secrets: Vec::new(),
                     name,
                     photo,
                     owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
@@ -239,6 +240,7 @@ impl Engine {
         let phase = group_phase_mut(&mut ok.state, ids.conversation_id).expect("offer");
         *phase = GroupPhase::Live(Box::new(GroupLive {
             secret: offer.secret,
+            prior_secrets: Vec::new(),
             name: offer.name,
             photo: offer.photo,
             owner_signing_pk: offer.owner_signing_pk,
@@ -331,6 +333,7 @@ impl Engine {
         live.epoch = live.epoch.saturating_add(1);
         let mut info = super::super::limits::GROUP_REKEY_INFO.to_vec();
         info.extend_from_slice(signing_pk);
+        live.prior_secrets.push(live.secret);
         live.secret = Secret::from_bytes(
             expand(
                 self.suite.hmac(),
@@ -639,6 +642,7 @@ impl Engine {
         let phase = group_phase_mut(state, group_id).expect("offer");
         *phase = GroupPhase::Live(Box::new(GroupLive {
             secret: offer.secret,
+            prior_secrets: Vec::new(),
             name: offer.name,
             photo: offer.photo,
             owner_signing_pk: offer.owner_signing_pk,
@@ -831,6 +835,7 @@ impl Engine {
                 .retain(|member| member.signing_pk != *signing_pk);
             let mut info = super::super::limits::GROUP_REKEY_INFO.to_vec();
             info.extend_from_slice(signing_pk.as_bytes());
+            live.prior_secrets.push(live.secret);
             live.secret = Secret::from_bytes(
                 expand(
                     self.suite.hmac(),
@@ -1346,25 +1351,29 @@ impl Engine {
             }
             return Ok(());
         }
-        let (persistents, ephemerals, pending, chains, list_from) = match group_phase(state, cid) {
-            Some(GroupPhase::Live(live)) => (
-                live.persistents.clone(),
-                live.ephemerals.clone(),
-                live.pending.clone(),
-                live.chains.clone(),
-                live.list_from,
-            ),
-            _ => (
-                self.defaults.persistents().to_vec(),
-                self.defaults.ephemerals().to_vec(),
-                Vec::new(),
-                super::chains::EstablishedChains::default(),
-                super::super::payload::time_bin(state.ticked.expect("ticked")),
-            ),
-        };
+        let (persistents, ephemerals, pending, chains, list_from, prior_secrets) =
+            match group_phase(state, cid) {
+                Some(GroupPhase::Live(live)) => (
+                    live.persistents.clone(),
+                    live.ephemerals.clone(),
+                    live.pending.clone(),
+                    live.chains.clone(),
+                    live.list_from,
+                    live.prior_secrets.clone(),
+                ),
+                _ => (
+                    self.defaults.persistents().to_vec(),
+                    self.defaults.ephemerals().to_vec(),
+                    Vec::new(),
+                    super::chains::EstablishedChains::default(),
+                    super::super::payload::time_bin(state.ticked.expect("ticked")),
+                    Vec::new(),
+                ),
+            };
         if let Some(phase) = group_phase_mut(state, cid) {
             *phase = GroupPhase::Live(Box::new(GroupLive {
                 secret,
+                prior_secrets,
                 name,
                 photo,
                 owner_signing_pk,
@@ -1761,6 +1770,15 @@ pub(super) fn group_json(
         ]),
         GroupPhase::Live(live) => Json::Object(vec![
             ("secret".into(), bstr(live.secret.as_bytes())),
+            (
+                "prior_secrets".into(),
+                Json::Array(
+                    live.prior_secrets
+                        .iter()
+                        .map(|secret| bstr(secret.as_bytes()))
+                        .collect(),
+                ),
+            ),
             ("name".into(), Json::String(live.name.as_str().into())),
             ("owner".into(), bstr(&live.owner_signing_pk)),
             ("epoch".into(), Json::Number(live.epoch)),
@@ -1878,6 +1896,21 @@ pub(super) fn parse_group(
     };
     Ok(GroupPhase::Live(Box::new(GroupLive {
         secret,
+        prior_secrets: match optional_field(m, "prior_secrets") {
+            Some(Json::Array(items)) => {
+                let mut out = Vec::new();
+                for item in items {
+                    let bytes = decode_vec(b64u, item)?;
+                    let arr: [u8; 32] = bytes
+                        .try_into()
+                        .map_err(|_| EngineError::MalformedPersist)?;
+                    out.push(Secret::from_bytes(arr));
+                }
+                out
+            }
+            Some(_) => return Err(EngineError::MalformedPersist),
+            None => Vec::new(),
+        },
         name,
         photo: match optional_field(m, "photo") {
             Some(Json::Null) | None => None,
@@ -2220,6 +2253,27 @@ mod tests {
             .is_err()
         );
         assert!(parse_group(b64, &row(vec![("pending".into(), Json::Null)])).is_err());
+        assert!(parse_group(b64, &row(vec![("prior_secrets".into(), Json::Null)])).is_err());
+        assert!(
+            parse_group(
+                b64,
+                &row(vec![(
+                    "prior_secrets".into(),
+                    Json::Array(vec![Json::String(b64.encode(&[1; 8]))])
+                )])
+            )
+            .is_err()
+        );
+        assert!(
+            parse_group(
+                b64,
+                &row(vec![(
+                    "prior_secrets".into(),
+                    Json::Array(vec![Json::String(b64.encode(&[7; 32]))])
+                )])
+            )
+            .is_ok()
+        );
         assert!(
             parse_group(
                 b64,

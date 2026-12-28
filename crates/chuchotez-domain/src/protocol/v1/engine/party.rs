@@ -666,6 +666,8 @@ pub(super) enum GroupPhase {
 #[derive(Clone, Debug)]
 pub(super) struct GroupLive {
     pub(super) secret: Secret,
+    /// Secrets from earlier epochs, kept so fold can restore pre-kick txs.
+    pub(super) prior_secrets: Vec<Secret>,
     pub(super) name: super::super::DisplayName,
     pub(super) photo: Option<super::super::ProfilePic>,
     pub(super) owner_signing_pk: super::super::SigningPublicKey,
