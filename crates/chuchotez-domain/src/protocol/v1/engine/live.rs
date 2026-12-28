@@ -972,6 +972,10 @@ impl Engine {
             };
             if let Some(existing) = state.body(&part.tx_id) {
                 if existing.payload == durable.payload {
+                    if persistent && let PacketPlain::TxFragLast(last) = packet {
+                        store_durable_last_ack(state, cid, &last.actor_id, last.set_xor);
+                        self.note_set_xor(state, rng, cid, last.set_xor)?;
+                    }
                     return Ok(Vec::new());
                 }
                 return Err(EngineError::Equivocation);
