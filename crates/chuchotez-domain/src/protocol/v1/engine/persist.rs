@@ -150,6 +150,36 @@ impl Engine {
             ("frags".into(), Json::Array(frags)),
             ("bins".into(), Json::Array(bins)),
             ("persist_log".into(), Json::Array(persist_log)),
+            (
+                "writes".into(),
+                Json::Array(
+                    state
+                        .writes
+                        .iter()
+                        .map(|write| durable_write_json(self.suite.b64u(), write))
+                        .collect(),
+                ),
+            ),
+            (
+                "pending_intro_writes".into(),
+                Json::Array(
+                    state
+                        .pending_intro_writes
+                        .iter()
+                        .map(|write| durable_write_json(self.suite.b64u(), write))
+                        .collect(),
+                ),
+            ),
+            (
+                "eph_writes".into(),
+                Json::Array(
+                    state
+                        .eph_writes
+                        .iter()
+                        .map(|write| eph_write_json(self.suite.b64u(), write))
+                        .collect(),
+                ),
+            ),
         ]);
         let canonical = self.suite.canonical_json().encode(&json);
         (canonical.len() <= PERSIST_MAX_UNCOMPRESSED)
@@ -365,6 +395,9 @@ impl Engine {
             "frags",
             "bins",
             "persist_log",
+            "writes",
+            "pending_intro_writes",
+            "eph_writes",
         ];
         if members
             .iter()
@@ -536,6 +569,10 @@ impl Engine {
         } else if get("persist_log").is_some() {
             return Err(EngineError::MalformedPersist);
         }
+        state.writes = parse_durable_writes(self.suite.b64u(), get("writes"))?;
+        state.pending_intro_writes =
+            parse_durable_writes(self.suite.b64u(), get("pending_intro_writes"))?;
+        state.eph_writes = parse_eph_writes(self.suite.b64u(), get("eph_writes"))?;
         if let Some(users) = get("users") {
             super::fold_tree::install_users(self.suite.b64u(), &mut state, users)?;
         }
@@ -582,6 +619,112 @@ fn cap_frags(state: &mut EngineState) {
             state.frags.remove(tx_id);
         }
     }
+}
+
+fn durable_write_json(b64u: &dyn super::super::Base64Url, write: &DurableWrite) -> Json {
+    Json::Object(vec![
+        (
+            "channel".into(),
+            super::super::codec::durable_json(&write.channel),
+        ),
+        (
+            "tag".into(),
+            super::super::codec::bstr(b64u, write.tag.as_bytes()),
+        ),
+        ("body".into(), super::super::codec::bstr(b64u, &write.body)),
+    ])
+}
+
+fn eph_write_json(b64u: &dyn super::super::Base64Url, write: &EphemeralWrite) -> Json {
+    Json::Object(vec![
+        (
+            "channel".into(),
+            super::super::codec::ephemeral_json(&write.channel),
+        ),
+        (
+            "tag".into(),
+            super::super::codec::bstr(b64u, write.tag.as_bytes()),
+        ),
+        ("body".into(), super::super::codec::bstr(b64u, &write.body)),
+    ])
+}
+
+fn parse_durable_writes(
+    b64u: &dyn super::super::Base64Url,
+    value: Option<&Json>,
+) -> Result<Vec<DurableWrite>, EngineError> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Json::Array(items) = value else {
+        return Err(EngineError::MalformedPersist);
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Json::Object(m) = item else {
+            return Err(EngineError::MalformedPersist);
+        };
+        let get = |k: &str| m.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+        let channel = parse_fold_channel(get("channel").ok_or(EngineError::MalformedPersist)?)?;
+        let tag = Tag::from_bytes(decode_fold32(
+            b64u,
+            get("tag").ok_or(EngineError::MalformedPersist)?,
+        )?);
+        let body = decode_fold_bstr(b64u, get("body").ok_or(EngineError::MalformedPersist)?)?;
+        if body.len() != super::super::payload::PACKET_LEN {
+            return Err(EngineError::MalformedPersist);
+        }
+        out.push(DurableWrite { channel, tag, body });
+    }
+    Ok(out)
+}
+
+fn parse_eph_writes(
+    b64u: &dyn super::super::Base64Url,
+    value: Option<&Json>,
+) -> Result<Vec<EphemeralWrite>, EngineError> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Json::Array(items) = value else {
+        return Err(EngineError::MalformedPersist);
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Json::Object(m) = item else {
+            return Err(EngineError::MalformedPersist);
+        };
+        let get = |k: &str| m.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+        let channel = parse_fold_eph_channel(get("channel").ok_or(EngineError::MalformedPersist)?)?;
+        let tag = Tag::from_bytes(decode_fold32(
+            b64u,
+            get("tag").ok_or(EngineError::MalformedPersist)?,
+        )?);
+        let body = decode_fold_bstr(b64u, get("body").ok_or(EngineError::MalformedPersist)?)?;
+        if body.len() != super::super::payload::PACKET_LEN {
+            return Err(EngineError::MalformedPersist);
+        }
+        out.push(EphemeralWrite { channel, tag, body });
+    }
+    Ok(out)
+}
+
+fn parse_fold_eph_channel(value: &Json) -> Result<super::super::EphemeralChannel, EngineError> {
+    let Json::Object(m) = value else {
+        return Err(EngineError::MalformedPersist);
+    };
+    let get = |k: &str| m.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+    let Json::String(kind) = get("kind").ok_or(EngineError::MalformedPersist)? else {
+        return Err(EngineError::MalformedPersist);
+    };
+    let Json::String(address) = get("address").ok_or(EngineError::MalformedPersist)? else {
+        return Err(EngineError::MalformedPersist);
+    };
+    let kind =
+        super::super::Kind::try_from(kind.as_str()).map_err(|_| EngineError::MalformedPersist)?;
+    let address = super::super::Address::try_from(address.as_str())
+        .map_err(|_| EngineError::MalformedPersist)?;
+    Ok(super::super::EphemeralChannel::new(kind, address))
 }
 
 enum LocalHandshake {

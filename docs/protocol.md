@@ -2390,7 +2390,8 @@ snapshot     = sealer_id || fold_nonce || seal(fold_key, fold_nonce, folded_byte
 ```
 
 `folded_bytes` is the Engine snapshot of watermark txs through `seq`. Fold MAY
-omit txs with `expire_at` ≤ ticked now. `applyFolded` opens a snapshot only
+omit txs with `expire_at` ≤ ticked now. The snapshot stores unacked
+`poll.write_durable` and `poll.write_ephemeral` packets. `applyFolded` opens a snapshot only
 when the nonce starts with `FD01`. Reload is `unlock`, `applyFolded` of the
 snapshot, then `apply` of remaining log records.
 
