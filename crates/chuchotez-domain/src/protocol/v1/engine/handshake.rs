@@ -1198,9 +1198,6 @@ impl Engine {
         {
             self.ensure_device_keys(state, rng, notice.policy)?;
         }
-        if let TxPayload::SyncDek { ct } = &durable.payload {
-            self.hold_sync_dek(state, ct)?;
-        }
         if state.device.keys.is_none() {
             self.ensure_device_keys(state, rng, Policy::Classic)?;
         }

@@ -255,3 +255,59 @@ fn apply_refuses_an_engine_tx_with_a_foreign_conversation_id() {
         "apply refuses an engine tx whose conversation_id is not the engine conversation"
     );
 }
+
+#[test]
+fn sync_invitee_refuses_tx_sync_dek_when_a_dek_is_already_held() {
+    let mut inviter = crate::protocol::v1::fixtures::test_engine();
+    let mut invitee = crate::protocol::v1::fixtures::test_engine();
+    let rng = crate::protocol::v1::fixtures::CounterRng::new();
+    let wrapped = inviter
+        .wrap_dek(
+            crate::protocol::v1::EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &crate::protocol::v1::UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("wrap");
+    let ticked = inviter.tick(wrapped.state, 1_700_000_000).expect("tick");
+    let (invited, sid) = inviter
+        .create_sync_invite(
+            ticked.state,
+            &rng,
+            Policy::Classic,
+            1_800_000_000,
+            "phone",
+            None,
+        )
+        .expect("sinv");
+    let ticket = inviter
+        .ticket_host_string(
+            &invited.state,
+            &ConversationRef {
+                user_id: crate::protocol::v1::UserId::from_bytes([0; 32]),
+                identity_id: crate::protocol::v1::IdentityId::from_bytes([0; 32]),
+                conversation_id: sid,
+            },
+        )
+        .expect("ticket");
+    let ie_wrapped = invitee
+        .wrap_dek(
+            crate::protocol::v1::EngineState::new(),
+            &rng,
+            Policy::Classic,
+            &crate::protocol::v1::UnlockSecret::Passphrase("tablet-pass".into()),
+        )
+        .expect("ie wrap");
+    let ie_tick = invitee
+        .tick(ie_wrapped.state, 1_700_000_000)
+        .expect("ie tick");
+    let (received, _) = invitee
+        .receive_sync_ticket(ie_tick.state, &rng, &ticket)
+        .expect("recv");
+    let hold_err = invitee.hold_sync_dek(&received.state, &[0; 32]).err();
+    assert_eq!(
+        hold_err,
+        Some(EngineError::WrongPhase),
+        "holding TxSyncDek is WrongPhase when this Engine already holds a DEK"
+    );
+}

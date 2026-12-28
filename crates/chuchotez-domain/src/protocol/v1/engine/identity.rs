@@ -574,7 +574,7 @@ impl Engine {
         if !state.has_sync_handshake() {
             return Err(EngineError::WrongPhase);
         }
-        if self.dek.is_some() && !sync_invitee(state) {
+        if self.dek.is_some() {
             return Err(EngineError::WrongPhase);
         }
         self.hold_opened_dek(state, ct)
@@ -643,15 +643,6 @@ fn seal_sync_dek(
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&sealed);
     Ok(out)
-}
-
-fn sync_invitee(state: &EngineState) -> bool {
-    state.device.conversations.values().any(|node| {
-        matches!(
-            &node.kind,
-            super::party::DeviceConversation::SyncHandshake { party, .. } if !party.is_inviter()
-        )
-    })
 }
 
 fn open_sync_dek(

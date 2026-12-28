@@ -146,9 +146,21 @@ fn invitee_engine_holds_the_synced_dek_on_its_own_handle() {
     for write in dek_writes {
         tablet = invitee
             .ingest_packet(tablet, &rng, write.channel, write.tag, &write.body)
-            .expect("invitee ingest of TxSyncDek holds the inviter DEK")
+            .expect("invitee ingest of TxSyncDek stores the wrap")
             .state;
     }
+    let ct = tablet
+        .bodies()
+        .into_iter()
+        .find_map(|body| match body.payload {
+            crate::protocol::v1::payload::TxPayload::SyncDek { ct } => Some(ct),
+            _ => None,
+        })
+        .expect("sync dek wrap");
+    invitee.lock();
+    invitee
+        .open_sync_dek(&tablet, &ct)
+        .expect("openSyncDek holds the inviter DEK after lock");
     invitee
         .list_users(&tablet)
         .expect("invitee holds the synced DEK after ingest");
@@ -275,17 +287,37 @@ fn apply_of_tx_sync_dek_holds_the_synced_key() {
     let confirmed = inviter.confirm_established(phone, &rng, ids).expect("conf");
     let dek_writes = confirmed.state.writes.clone();
     let mut persist = Vec::new();
-    for write in dek_writes {
+    for write in &dek_writes {
         let ok = invitee
-            .ingest_packet(tablet, &rng, write.channel, write.tag, &write.body)
-            .expect("ingest dek");
+            .ingest_packet(tablet, &rng, write.channel.clone(), write.tag, &write.body)
+            .expect("ingest dek wrap");
         persist.extend(ok.persist().iter().cloned());
         tablet = ok.state;
+        if tablet.bodies().iter().any(|body| {
+            matches!(
+                body.payload,
+                crate::protocol::v1::payload::TxPayload::SyncDek { .. }
+            )
+        }) {
+            break;
+        }
     }
     let mut applied = tablet.clone();
     for rec in persist {
         applied = invitee.apply(applied, &rec).expect("apply SyncDek");
     }
+    let ct = applied
+        .bodies()
+        .into_iter()
+        .find_map(|body| match body.payload {
+            crate::protocol::v1::payload::TxPayload::SyncDek { ct } => Some(ct),
+            _ => None,
+        })
+        .expect("sync dek wrap");
+    invitee.lock();
+    invitee
+        .open_sync_dek(&applied, &ct)
+        .expect("openSyncDek holds the synced key");
     invitee
         .list_users(&applied)
         .expect("apply of TxSyncDek holds the synced DEK");
