@@ -68,6 +68,7 @@ mod live_path_sync_uses_device_actor;
 mod live_path_waits_then_falls_back;
 mod nfc_refuses_precomposed_starter_plus_mark;
 mod non_owner_cannot_clear_group_disappear_after;
+mod open_sync_dek_uses_the_sync_handshake_policy;
 mod packet_pad_and_open;
 mod peer_ingest_applies_group_name_and_photo;
 mod poll_blocked_omits_a_deleted_identity;

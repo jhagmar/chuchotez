@@ -550,14 +550,17 @@ impl Engine {
     }
 
     fn hold_opened_dek(&mut self, state: &EngineState, ct: &[u8]) -> Result<(), EngineError> {
-        let policy = state
-            .bodies()
+        let handshake = state
+            .device
+            .conversations
             .iter()
-            .find_map(|tx| match &tx.payload {
-                TxPayload::Notice(notice) => Some(notice.policy),
-                _ => None,
+            .find_map(|(cid, node)| {
+                matches!(node.kind, DeviceConversation::SyncHandshake { .. }).then_some(*cid)
             })
             .ok_or(EngineError::WrongPhase)?;
+        let policy = notice_for(state, handshake)
+            .ok_or(EngineError::WrongPhase)?
+            .policy;
         let sk = state
             .device
             .keys
