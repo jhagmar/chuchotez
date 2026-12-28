@@ -536,6 +536,8 @@ fn live_path_group_offer_roster_and_leave() {
             gid,
             &TxPayload::GroupAccept {
                 group_id: crate::protocol::v1::ConversationId::from_bytes([9; 32]),
+                send_tag_key: crate::protocol::v1::TagKey::from_bytes([1; 32]),
+                eph_send_tag_key: crate::protocol::v1::TagKey::from_bytes([2; 32]),
             },
             None,
         )
@@ -545,7 +547,11 @@ fn live_path_group_offer_roster_and_leave() {
             &mut owner.clone(),
             &pair.rng,
             gid,
-            &TxPayload::GroupAccept { group_id: gid },
+            &TxPayload::GroupAccept {
+                group_id: gid,
+                send_tag_key: crate::protocol::v1::TagKey::from_bytes([1; 32]),
+                eph_send_tag_key: crate::protocol::v1::TagKey::from_bytes([2; 32]),
+            },
             None,
         )
         .expect("empty-pending");

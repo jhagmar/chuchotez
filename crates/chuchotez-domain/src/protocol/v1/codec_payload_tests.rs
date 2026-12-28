@@ -190,6 +190,8 @@ fn payload_roundtrips() {
     }));
     roundtrip(TxPayload::GroupAccept {
         group_id: ConversationId::from_bytes([5; 32]),
+        send_tag_key: tk,
+        eph_send_tag_key: tk,
     });
     roundtrip(TxPayload::GroupReject {
         group_id: ConversationId::from_bytes([5; 32]),

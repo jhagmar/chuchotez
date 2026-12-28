@@ -406,6 +406,10 @@ pub enum TxPayload {
     GroupAccept {
         /// Group id.
         group_id: ConversationId,
+        /// Invitee durable send tag key.
+        send_tag_key: super::TagKey,
+        /// Invitee ephemeral send tag key.
+        eph_send_tag_key: super::TagKey,
     },
     /// Group reject.
     GroupReject {

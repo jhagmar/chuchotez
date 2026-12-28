@@ -146,7 +146,11 @@ fn group_payload_edges_cover_kick_wrap_reject_and_accept() {
     let _ = pair.engine.apply_group_payload(
         &mut pair.ada,
         gid,
-        &TxPayload::GroupAccept { group_id: gid },
+        &TxPayload::GroupAccept {
+            group_id: gid,
+            send_tag_key: crate::protocol::v1::TagKey::from_bytes([1; 32]),
+            eph_send_tag_key: crate::protocol::v1::TagKey::from_bytes([2; 32]),
+        },
     );
     if let Some(chains) = pair.ada.established_mut(gid) {
         chains.chat_senders.clear();
@@ -702,7 +706,12 @@ fn group_helpers_cover_wrap_reject_kick_and_names() {
         .note_reject(&mut pair.ada, gid, None)
         .expect("reject none");
     pair.engine
-        .note_accept_applied(&mut pair.ada, pair.ada_ids.conversation_id)
+        .note_accept_applied(
+            &mut pair.ada,
+            pair.ada_ids.conversation_id,
+            crate::protocol::v1::TagKey::from_bytes([1; 32]),
+            crate::protocol::v1::TagKey::from_bytes([2; 32]),
+        )
         .expect("accept missing");
     if let Some(live) = super::super::group::live_mut(&mut pair.ada, gid) {
         live.pending.push(super::super::party::GroupPending {
@@ -714,7 +723,12 @@ fn group_helpers_cover_wrap_reject_kick_and_names() {
         });
     }
     pair.engine
-        .note_accept_applied(&mut pair.ada, gid)
+        .note_accept_applied(
+            &mut pair.ada,
+            gid,
+            crate::protocol::v1::TagKey::from_bytes([1; 32]),
+            crate::protocol::v1::TagKey::from_bytes([2; 32]),
+        )
         .expect("already member");
     pair.engine
         .note_kick(

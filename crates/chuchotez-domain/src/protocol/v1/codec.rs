@@ -413,7 +413,19 @@ pub(crate) fn payload_to_json(b64u: &dyn Base64Url, payload: &TxPayload) -> Json
         TxPayload::Ack { ratchet_ack } => {
             members.push(("ratchet_ack".into(), bstr(b64u, ratchet_ack.as_bytes())));
         }
-        TxPayload::GroupAccept { group_id } | TxPayload::GroupReject { group_id } => {
+        TxPayload::GroupAccept {
+            group_id,
+            send_tag_key,
+            eph_send_tag_key,
+        } => {
+            members.push(("group_id".into(), bstr(b64u, group_id.as_bytes())));
+            members.push(("send_tag_key".into(), bstr(b64u, send_tag_key.as_bytes())));
+            members.push((
+                "eph_send_tag_key".into(),
+                bstr(b64u, eph_send_tag_key.as_bytes()),
+            ));
+        }
+        TxPayload::GroupReject { group_id } => {
             members.push(("group_id".into(), bstr(b64u, group_id.as_bytes())));
         }
         TxPayload::GroupKick { signing_pk } => {
@@ -1150,9 +1162,11 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         )?)),
         "v1-group-invite" => Ok(TxPayload::GroupInvite(parse_group_invite(b64u, m)?)),
         "v1-group-accept" => {
-            extra_ok(m, &["type", "group_id"])?;
+            extra_ok(m, &["type", "group_id", "send_tag_key", "eph_send_tag_key"])?;
             Ok(TxPayload::GroupAccept {
                 group_id: id32(get_bstr(b64u, m, "group_id")?, ConversationId::from_bytes)?,
+                send_tag_key: id32(get_bstr(b64u, m, "send_tag_key")?, TagKey::from_bytes)?,
+                eph_send_tag_key: id32(get_bstr(b64u, m, "eph_send_tag_key")?, TagKey::from_bytes)?,
             })
         }
         "v1-group-reject" => {

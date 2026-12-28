@@ -350,6 +350,8 @@ fn coverage_remaining_branches() {
         pending_gid,
         &TxPayload::GroupAccept {
             group_id: pending_gid,
+            send_tag_key: crate::protocol::v1::TagKey::from_bytes([1; 32]),
+            eph_send_tag_key: crate::protocol::v1::TagKey::from_bytes([2; 32]),
         },
     );
     let _ = pending_pair.engine.apply_group_payload(
@@ -357,6 +359,8 @@ fn coverage_remaining_branches() {
         pending_gid,
         &TxPayload::GroupAccept {
             group_id: pending_gid,
+            send_tag_key: crate::protocol::v1::TagKey::from_bytes([1; 32]),
+            eph_send_tag_key: crate::protocol::v1::TagKey::from_bytes([2; 32]),
         },
     );
     let _ = pending_pair.engine.apply_group_payload(
@@ -383,7 +387,11 @@ fn coverage_remaining_branches() {
     let _ = pair.engine.apply_group_payload(
         &mut pair.ada,
         gid,
-        &TxPayload::GroupAccept { group_id: gid },
+        &TxPayload::GroupAccept {
+            group_id: gid,
+            send_tag_key: crate::protocol::v1::TagKey::from_bytes([1; 32]),
+            eph_send_tag_key: crate::protocol::v1::TagKey::from_bytes([2; 32]),
+        },
     );
     let _ = pair.engine.apply_group_payload(&mut pair.ada, gid, &roster);
     let _ = pair

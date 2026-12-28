@@ -1,6 +1,7 @@
 //! Engine tests, split by scenario.
 
 mod a_row_rejects_another_phases_transaction;
+mod accept_group_send_before_roster_opens_on_the_owner;
 mod actor_sort_and_watermark_edges;
 mod advertise_kem_failures_and_fold_ratchet;
 mod advertise_wrap_ack_and_mix;

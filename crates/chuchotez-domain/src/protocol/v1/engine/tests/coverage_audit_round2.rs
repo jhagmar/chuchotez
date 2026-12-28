@@ -296,7 +296,11 @@ fn group_wrap_and_roster_error_edges() {
     let _ = pair.engine.apply_group_payload(
         &mut pair.ada,
         gid,
-        &TxPayload::GroupAccept { group_id: gid },
+        &TxPayload::GroupAccept {
+            group_id: gid,
+            send_tag_key: crate::protocol::v1::TagKey::from_bytes([1; 32]),
+            eph_send_tag_key: crate::protocol::v1::TagKey::from_bytes([2; 32]),
+        },
     );
     let _ = pair.engine.on_group_payload(
         &mut pair.ada,

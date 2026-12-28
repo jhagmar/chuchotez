@@ -208,16 +208,20 @@ impl Engine {
         }
         let (_, enc_pk, sign_pk, _, _) =
             self.identity_secret(&state, &ids.user_id, &ids.identity_id)?;
+        let send_tag_key = TagKey::from(rng.random32());
+        let eph_send_tag_key = TagKey::from(rng.random32());
         let payload = TxPayload::GroupAccept {
             group_id: ids.conversation_id,
+            send_tag_key,
+            eph_send_tag_key,
         };
         #[rustfmt::skip]
         let mut ok = self.mint_on(state, rng, &ConversationRef { conversation_id: offer.from_conversation_id, ..ids }, payload)?;
         let member = GroupMember {
             signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk.clone()),
             encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(enc_pk),
-            send_tag_key: TagKey::from(rng.random32()),
-            eph_send_tag_key: TagKey::from(rng.random32()),
+            send_tag_key,
+            eph_send_tag_key,
         };
         let list_from = super::super::payload::time_bin(ok.state.ticked.expect("ticked"));
         let phase = group_phase_mut(&mut ok.state, ids.conversation_id).expect("offer");
@@ -412,7 +416,18 @@ impl Engine {
         let group_cid = self.group_cid_for(state, cid, payload);
         match payload {
             TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
-            TxPayload::GroupAccept { group_id } => self.note_accept(state, rng, *group_id, sender),
+            TxPayload::GroupAccept {
+                group_id,
+                send_tag_key,
+                eph_send_tag_key,
+            } => self.note_accept(
+                state,
+                rng,
+                *group_id,
+                sender,
+                *send_tag_key,
+                *eph_send_tag_key,
+            ),
             TxPayload::GroupRoster(roster) => {
                 self.note_roster(state, group_cid, roster)?;
                 let unused = state
@@ -453,7 +468,11 @@ impl Engine {
         let group_cid = self.group_cid_for(state, cid, payload);
         match payload {
             TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
-            TxPayload::GroupAccept { group_id } => self.note_accept_applied(state, *group_id),
+            TxPayload::GroupAccept {
+                group_id,
+                send_tag_key,
+                eph_send_tag_key,
+            } => self.note_accept_applied(state, *group_id, *send_tag_key, *eph_send_tag_key),
             TxPayload::GroupRoster(roster) => self.note_roster(state, group_cid, roster),
             TxPayload::GroupLeave => Ok(()),
             TxPayload::GroupKick { signing_pk } => self.note_kick(state, cid, signing_pk, None),
@@ -821,6 +840,8 @@ impl Engine {
         &self,
         state: &mut EngineState,
         group_id: ConversationId,
+        send_tag_key: TagKey,
+        eph_send_tag_key: TagKey,
     ) -> Result<(), EngineError> {
         let Some(live) = group_live(state, group_id) else {
             return Ok(());
@@ -838,8 +859,8 @@ impl Engine {
         let member = GroupMember {
             signing_pk: pending.signing_pk.clone(),
             encryption_pk: pending.encryption_pk.clone(),
-            send_tag_key: TagKey::from_bytes([0; 32]),
-            eph_send_tag_key: TagKey::from_bytes([0; 32]),
+            send_tag_key,
+            eph_send_tag_key,
         };
         let live = live_mut(state, group_id).expect("live");
         live.pending.retain(|p| p.signing_pk != pending.signing_pk);
@@ -993,6 +1014,8 @@ impl Engine {
         rng: &dyn Rng,
         group_id: ConversationId,
         sender: Option<&[u8]>,
+        send_tag_key: TagKey,
+        eph_send_tag_key: TagKey,
     ) -> Result<(), EngineError> {
         let Some(live) = group_live(state, group_id) else {
             return Ok(());
@@ -1016,8 +1039,8 @@ impl Engine {
         let member = GroupMember {
             signing_pk: pending.signing_pk.clone(),
             encryption_pk: pending.encryption_pk.clone(),
-            send_tag_key: TagKey::from(rng.random32()),
-            eph_send_tag_key: TagKey::from(rng.random32()),
+            send_tag_key,
+            eph_send_tag_key,
         };
         let live = live_mut(state, group_id).expect("live");
         live.pending.retain(|p| p.signing_pk != pending.signing_pk);
