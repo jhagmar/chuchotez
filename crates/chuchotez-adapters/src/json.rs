@@ -39,7 +39,7 @@ fn write_json(value: &Json, out: &mut String) {
         Json::Null => out.push_str("null"),
         Json::Bool(true) => out.push_str("true"),
         Json::Bool(false) => out.push_str("false"),
-        Json::Number(n) => out.push_str(&n.to_string()),
+        Json::Number(n) => out.push_str(&es_number(*n)),
         Json::String(s) => write_string(s, out),
         Json::Array(items) => {
             out.push('[');
@@ -66,6 +66,10 @@ fn write_json(value: &Json, out: &mut String) {
             out.push('}');
         }
     }
+}
+
+fn es_number(n: u64) -> String {
+    format!("{:.0}", n as f64)
 }
 
 fn utf16_cmp(a: &str, b: &str) -> core::cmp::Ordering {
@@ -438,6 +442,16 @@ mod tests {
         let port = Rfc8785;
         let huge = vec![b'0'; 1_048_577];
         assert_eq!(port.decode(&huge).unwrap_err(), CanonicalJsonError::Invalid);
+    }
+
+    #[test]
+    fn rfc8785_numbers_use_ecmascript_tostring() {
+        let port = Rfc8785;
+        assert_eq!(
+            port.encode(&Json::Number(9_007_199_254_740_993)),
+            b"9007199254740992",
+            "RFC 8785 serializes numbers with ECMAScript NumberToString"
+        );
     }
 
     #[test]
