@@ -258,7 +258,7 @@ impl Engine {
         }
         for att in attachments {
             self.media_name(&att.mime, super::super::limits::MIME_MAX_LEN)?;
-            self.media_name(&att.filename, super::super::limits::FILENAME_MAX_LEN)?;
+            self.media_filename(&att.filename)?;
         }
         self.gate_chat(&state, &ids)?;
         let secret = self.conv_secret(&state, &ids.conversation_id)?;
@@ -332,6 +332,16 @@ impl Engine {
         if value.is_empty()
             || value.len() > max
             || value.chars().any(is_combining)
+            || !super::super::unicode::is_nfc(value)
+        {
+            return Err(EngineError::MalformedPayload);
+        }
+        Ok(())
+    }
+
+    fn media_filename(&self, value: &str) -> Result<(), EngineError> {
+        if value.is_empty()
+            || value.len() > super::super::limits::FILENAME_MAX_LEN
             || !super::super::unicode::is_nfc(value)
         {
             return Err(EngineError::MalformedPayload);
