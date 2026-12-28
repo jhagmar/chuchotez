@@ -75,13 +75,17 @@ impl Engine {
         state: &EngineState,
         cid: ConversationId,
     ) -> Option<UnixSeconds> {
-        let secs = local_wire(self, state, cid)
-            .map(|prefs| prefs.disappear_after)
-            .unwrap_or_else(|| {
-                self.get_defaults(state)
-                    .ok()
-                    .and_then(|defaults| defaults.disappear_after())
-            });
+        let secs = if super::group::group_live(state, cid).is_some() {
+            latest_disappear(state, cid).unwrap_or(None)
+        } else {
+            local_wire(self, state, cid)
+                .map(|prefs| prefs.disappear_after)
+                .unwrap_or_else(|| {
+                    self.get_defaults(state)
+                        .ok()
+                        .and_then(|defaults| defaults.disappear_after())
+                })
+        };
         let now = state.ticked?;
         secs.map(|secs| now.saturating_add(secs))
     }
@@ -252,7 +256,14 @@ impl Engine {
     }
 
     pub(super) fn shows_online(&self, state: &EngineState, cid: ConversationId) -> bool {
-        latest_online(state, cid).unwrap_or_else(|| self.defaults.online_visible())
+        local_wire(self, state, cid)
+            .map(|prefs| prefs.online_visible)
+            .unwrap_or_else(|| {
+                self.get_defaults(state)
+                    .ok()
+                    .map(|defaults| defaults.online_visible())
+                    .unwrap_or_else(|| self.defaults.online_visible())
+            })
     }
 }
 
