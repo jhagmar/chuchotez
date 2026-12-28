@@ -149,3 +149,17 @@ fn roster_refuses_empty_or_oversize_members() {
         "TxGroupRoster.members is [1*32]"
     );
 }
+
+#[test]
+fn reaction_parse_accepts_nfc_keycap_emoji() {
+    let json = Json::Object(vec![
+        ("type".into(), Json::String("v1-reaction".into())),
+        ("target".into(), Json::String("01".repeat(32))),
+        ("emoji".into(), Json::String("1\u{FE0F}\u{20E3}".into())),
+        ("add".into(), Json::Bool(true)),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &json).is_ok(),
+        "TxReaction.emoji is NFC"
+    );
+}

@@ -2832,11 +2832,6 @@ pub(crate) fn is_combining(c: char) -> bool {
     COMBINING_RANGES.iter().any(|&(lo, hi)| u >= lo && u <= hi)
 }
 
-pub(crate) fn is_variation_selector(c: char) -> bool {
-    let u = u32::from(c);
-    (0xFE00..=0xFE0F).contains(&u) || (0xE0100..=0xE01EF).contains(&u)
-}
-
 fn combining_class(c: char) -> u8 {
     let u = u32::from(c);
     CCC.binary_search_by_key(&u, |&(cp, _)| cp)

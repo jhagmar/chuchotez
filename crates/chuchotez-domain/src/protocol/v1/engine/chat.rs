@@ -1,7 +1,7 @@
 //! Established chat bounds, history, typing, presence, and wake pings.
 
 use super::super::payload::{TxPayload, TxText};
-use super::super::unicode::{is_combining, is_nfc};
+use super::super::unicode::is_nfc;
 use super::super::{Actor, ConversationId, EngineError, Tag, UnixSeconds, Wake};
 use super::Engine;
 use super::helpers::{invitee_intro_for, inviter_intro_for};
@@ -63,9 +63,6 @@ impl Engine {
     pub(super) fn chat_emoji(&self, emoji: &str) -> Result<(), EngineError> {
         if emoji.is_empty()
             || emoji.len() > super::super::limits::EMOJI_MAX_LEN
-            || emoji
-                .chars()
-                .any(|c| is_combining(c) && !super::super::unicode::is_variation_selector(c))
             || !super::super::unicode::is_nfc(emoji)
         {
             return Err(EngineError::MalformedPayload);
