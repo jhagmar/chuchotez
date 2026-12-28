@@ -46,6 +46,7 @@ mod group_query_presence_is_per_member;
 mod group_query_typing_is_per_member;
 mod group_roster_kick_leave_and_channels;
 mod handshake_ingest_confirm_and_reject;
+mod handshake_intro_copies_current_defaults_prefs;
 mod handshake_intros_confirming_and_failures;
 mod handshake_peer_reject_and_failed_ingest;
 mod handshake_policy_gates_and_intro_failures;

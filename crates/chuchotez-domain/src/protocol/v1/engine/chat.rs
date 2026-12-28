@@ -269,7 +269,7 @@ pub(super) fn local_prefs(
     state: &EngineState,
     cid: ConversationId,
 ) -> QueryLocalPrefs {
-    let wire = local_wire(engine, state, cid).unwrap_or_else(|| engine.on_wire_prefs());
+    let wire = local_wire(engine, state, cid).unwrap_or_else(|| engine.on_wire_prefs(state));
     let peer = peer_prefs(&wire);
     QueryLocalPrefs {
         read_receipts: peer.read_receipts,
@@ -299,7 +299,7 @@ fn peer_card(engine: &Engine, state: &EngineState, cid: ConversationId) -> PeerC
         profile_pic: None,
         encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()),
         signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(Vec::new()),
-        prefs: engine.on_wire_prefs(),
+        prefs: engine.on_wire_prefs(state),
     };
     let Some(parent) = state.established_parent(cid) else {
         return fallback();

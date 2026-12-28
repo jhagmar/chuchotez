@@ -515,12 +515,15 @@ impl Engine {
         }
     }
 
-    pub(super) fn on_wire_prefs(&self) -> OnWirePrefs {
+    pub(super) fn on_wire_prefs(&self, state: &EngineState) -> OnWirePrefs {
+        let defaults = self
+            .get_defaults(state)
+            .unwrap_or_else(|_| self.defaults.clone());
         OnWirePrefs {
-            read_receipts: self.defaults.read_receipts(),
-            online_visible: self.defaults.online_visible(),
-            send_typing: self.defaults.send_typing(),
-            disappear_after: self.defaults.disappear_after(),
+            read_receipts: defaults.read_receipts(),
+            online_visible: defaults.online_visible(),
+            send_typing: defaults.send_typing(),
+            disappear_after: defaults.disappear_after(),
             wake: None,
         }
     }
@@ -671,7 +674,7 @@ impl Engine {
                 intake.public_bytes().to_vec(),
             ),
             seed_ct,
-            prefs: self.on_wire_prefs(),
+            prefs: self.on_wire_prefs(state),
         };
         let payload = if state.is_sync(conversation_id) {
             let device_id = state
@@ -757,7 +760,7 @@ impl Engine {
             encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(enc),
             signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign),
             seed_ct,
-            prefs: self.on_wire_prefs(),
+            prefs: self.on_wire_prefs(state),
         };
         let payload = if state.is_sync(conversation_id) {
             let device_id = state
