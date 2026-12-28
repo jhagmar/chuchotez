@@ -689,6 +689,8 @@ pub(super) struct GroupOffer {
     pub(super) name: super::super::DisplayName,
     pub(super) photo: Option<super::super::ProfilePic>,
     pub(super) owner_signing_pk: super::super::SigningPublicKey,
+    pub(super) owner_send_tag_key: super::super::TagKey,
+    pub(super) owner_eph_send_tag_key: super::super::TagKey,
     pub(super) from_conversation_id: super::super::ConversationId,
     pub(super) persistents: Vec<super::super::DurableChannel>,
     pub(super) ephemerals: Vec<super::super::EphemeralChannel>,

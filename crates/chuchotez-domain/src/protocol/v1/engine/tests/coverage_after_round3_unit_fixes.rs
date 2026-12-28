@@ -1093,6 +1093,8 @@ fn put_group_offer(state: &mut EngineState, cid: ConversationId) {
                         1;
                         32
                     ]),
+                    owner_send_tag_key: TagKey::from_bytes([4; 32]),
+                    owner_eph_send_tag_key: TagKey::from_bytes([5; 32]),
                     from_conversation_id: cid,
                     persistents: Vec::new(),
                     ephemerals: Vec::new(),

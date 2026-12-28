@@ -91,6 +91,8 @@ impl Engine {
                 TxPayload::GroupInvite(TxGroupInvite {
                     group_id,
                     owner_signing_pk: super::super::SigningPublicKey::from_bytes(sign_pk.clone()),
+                    owner_send_tag_key: owner.send_tag_key,
+                    owner_eph_send_tag_key: owner.eph_send_tag_key,
                     persistents: defaults.persistents().to_vec(),
                     ephemerals: defaults.ephemerals().to_vec(),
                     name: name.clone(),
@@ -177,9 +179,16 @@ impl Engine {
         }
         #[rustfmt::skip]
         let group_secret_ct = seal_group_secret(self, rng, policy, &peer.1, live.secret.as_bytes())?;
+        let owner = live
+            .members
+            .iter()
+            .find(|member| member.signing_pk == live.owner_signing_pk)
+            .expect("owner member");
         let payload = TxPayload::GroupInvite(TxGroupInvite {
             group_id: ids.conversation_id,
             owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
+            owner_send_tag_key: owner.send_tag_key,
+            owner_eph_send_tag_key: owner.eph_send_tag_key,
             persistents: live.persistents.clone(),
             ephemerals: live.ephemerals.clone(),
             name: live.name.clone(),
@@ -236,6 +245,9 @@ impl Engine {
             send_tag_key,
             eph_send_tag_key,
         };
+        let owner_encryption_pk = dm_peer(&ok.state, offer.from_conversation_id, &sign_pk)
+            .map(|(_, encryption_pk)| encryption_pk)
+            .unwrap_or_else(|| crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()));
         let list_from = super::super::payload::time_bin(ok.state.ticked.expect("ticked"));
         let phase = group_phase_mut(&mut ok.state, ids.conversation_id).expect("offer");
         *phase = GroupPhase::Live(Box::new(GroupLive {
@@ -243,21 +255,28 @@ impl Engine {
             prior_secrets: Vec::new(),
             name: offer.name,
             photo: offer.photo,
-            owner_signing_pk: offer.owner_signing_pk,
+            owner_signing_pk: offer.owner_signing_pk.clone(),
             persistents: if offer.persistents.is_empty() {
                 self.defaults.persistents().to_vec()
             } else {
                 offer.persistents
             },
             ephemerals: offer.ephemerals,
-            members: vec![member],
+            members: vec![
+                GroupMember {
+                    signing_pk: offer.owner_signing_pk,
+                    encryption_pk: owner_encryption_pk,
+                    send_tag_key: offer.owner_send_tag_key,
+                    eph_send_tag_key: offer.owner_eph_send_tag_key,
+                },
+                member,
+            ],
             pending: Vec::new(),
             epoch: 0,
             log: std::collections::BTreeMap::new(),
             chains: super::chains::EstablishedChains::default(),
             list_from,
         }));
-        let _ = sign_pk;
         Ok(ok)
     }
 
@@ -641,11 +660,14 @@ impl Engine {
         if let Some((user, identity)) = self.owner_ids(state, group_id) {
             let (_, enc_pk, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
             let member = GroupMember {
-                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
+                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk.clone()),
                 encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(enc_pk),
                 send_tag_key,
                 eph_send_tag_key,
             };
+            let owner_encryption_pk = dm_peer(state, offer.from_conversation_id, &sign_pk)
+                .map(|(_, encryption_pk)| encryption_pk)
+                .unwrap_or_else(|| crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()));
             let list_from = super::super::payload::time_bin(state.ticked.expect("ticked"));
             let phase = group_phase_mut(state, group_id).expect("offer");
             *phase = GroupPhase::Live(Box::new(GroupLive {
@@ -653,14 +675,22 @@ impl Engine {
                 prior_secrets: Vec::new(),
                 name: offer.name,
                 photo: offer.photo,
-                owner_signing_pk: offer.owner_signing_pk,
+                owner_signing_pk: offer.owner_signing_pk.clone(),
                 persistents: if offer.persistents.is_empty() {
                     self.defaults.persistents().to_vec()
                 } else {
                     offer.persistents
                 },
                 ephemerals: offer.ephemerals,
-                members: vec![member],
+                members: vec![
+                    GroupMember {
+                        signing_pk: offer.owner_signing_pk,
+                        encryption_pk: owner_encryption_pk,
+                        send_tag_key: offer.owner_send_tag_key,
+                        eph_send_tag_key: offer.owner_eph_send_tag_key,
+                    },
+                    member,
+                ],
                 pending: Vec::new(),
                 epoch: 0,
                 log: std::collections::BTreeMap::new(),
@@ -1241,6 +1271,8 @@ impl Engine {
                     name: invite.name.clone(),
                     photo: invite.photo.clone(),
                     owner_signing_pk: invite.owner_signing_pk.clone(),
+                    owner_send_tag_key: invite.owner_send_tag_key,
+                    owner_eph_send_tag_key: invite.owner_eph_send_tag_key,
                     from_conversation_id: self
                         .dm_with_peer(state, user, identity, &invite.owner_signing_pk)
                         .unwrap_or(invite.group_id),
@@ -1800,6 +1832,14 @@ pub(super) fn group_json(
             ("secret".into(), bstr(offer.secret.as_bytes())),
             ("name".into(), Json::String(offer.name.as_str().into())),
             ("owner".into(), bstr(&offer.owner_signing_pk)),
+            (
+                "owner_send_tag_key".into(),
+                bstr(offer.owner_send_tag_key.as_bytes()),
+            ),
+            (
+                "owner_eph_send_tag_key".into(),
+                bstr(offer.owner_eph_send_tag_key.as_bytes()),
+            ),
             ("from".into(), bstr(offer.from_conversation_id.as_bytes())),
             (
                 "photo".into(),
@@ -1938,6 +1978,14 @@ pub(super) fn parse_group(
                 ),
             },
             owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(owner),
+            owner_send_tag_key: super::super::TagKey::from_bytes(decode32(
+                b64u,
+                field("owner_send_tag_key")?,
+            )?),
+            owner_eph_send_tag_key: super::super::TagKey::from_bytes(decode32(
+                b64u,
+                field("owner_eph_send_tag_key")?,
+            )?),
             from_conversation_id: from,
             persistents: match optional_field(m, "persistents") {
                 Some(value) => super::super::codec::parse_durable_list(value)
@@ -2208,6 +2256,14 @@ mod tests {
                     ("secret".into(), Json::String(b64.encode(&[1; 32]))),
                     ("name".into(), Json::String("G".into())),
                     ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    (
+                        "owner_send_tag_key".into(),
+                        Json::String(b64.encode(&[4; 32])),
+                    ),
+                    (
+                        "owner_eph_send_tag_key".into(),
+                        Json::String(b64.encode(&[5; 32])),
+                    ),
                     ("from".into(), Json::String(b64.encode(&[3; 32]))),
                 ])
             )
@@ -2221,6 +2277,14 @@ mod tests {
                     ("secret".into(), Json::String(b64.encode(&[1; 32]))),
                     ("name".into(), Json::String("G".into())),
                     ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    (
+                        "owner_send_tag_key".into(),
+                        Json::String(b64.encode(&[4; 32])),
+                    ),
+                    (
+                        "owner_eph_send_tag_key".into(),
+                        Json::String(b64.encode(&[5; 32])),
+                    ),
                     ("from".into(), Json::String(b64.encode(&[3; 32]))),
                     ("photo".into(), Json::String(b64.encode(&[1]))),
                 ])
@@ -2235,6 +2299,14 @@ mod tests {
                     ("secret".into(), Json::String(b64.encode(&[1; 32]))),
                     ("name".into(), Json::String("G".into())),
                     ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    (
+                        "owner_send_tag_key".into(),
+                        Json::String(b64.encode(&[4; 32])),
+                    ),
+                    (
+                        "owner_eph_send_tag_key".into(),
+                        Json::String(b64.encode(&[5; 32])),
+                    ),
                     ("from".into(), Json::String(b64.encode(&[3; 32]))),
                     ("photo".into(), Json::Null),
                 ])

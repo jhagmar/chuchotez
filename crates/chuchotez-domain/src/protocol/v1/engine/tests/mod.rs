@@ -67,6 +67,7 @@ mod ingest_refuses_a_roster_with_a_bad_signature;
 mod ingest_tx_id_conversation_and_rekey;
 mod invite_packets_open_from_ticket_secret;
 mod invite_tag_hour_rollover_still_delivers_the_notice;
+mod invitee_lists_the_owner_group_tag_after_accept;
 mod invitee_stays_pre_confirming_until_intro_writes_are_acked;
 mod library_edges;
 mod live_path_ack_presence_and_skip;

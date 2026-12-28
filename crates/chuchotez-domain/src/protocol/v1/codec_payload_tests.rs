@@ -181,6 +181,8 @@ fn payload_roundtrips() {
     roundtrip(TxPayload::GroupInvite(TxGroupInvite {
         group_id: ConversationId::from_bytes([5; 32]),
         owner_signing_pk: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![1; 32]),
+        owner_send_tag_key: tk,
+        owner_eph_send_tag_key: tk,
         persistents: vec![ch()],
         ephemerals: Vec::new(),
         name: name(),
@@ -415,6 +417,8 @@ fn payload_roundtrips() {
         TxPayload::GroupInvite(TxGroupInvite {
             group_id: ConversationId::from_bytes([5; 32]),
             owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+            owner_send_tag_key: tk,
+            owner_eph_send_tag_key: tk,
             persistents: vec![ch()],
             ephemerals: Vec::new(),
             name: name(),

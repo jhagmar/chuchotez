@@ -644,6 +644,10 @@ pub struct TxGroupInvite {
     pub group_id: ConversationId,
     /// Owner signing pk.
     pub owner_signing_pk: super::sign::SigningPublicKey,
+    /// Owner persist tag key.
+    pub owner_send_tag_key: TagKey,
+    /// Owner ephemeral tag key.
+    pub owner_eph_send_tag_key: TagKey,
     /// Persistents.
     pub persistents: Vec<DurableChannel>,
     /// Ephemerals.

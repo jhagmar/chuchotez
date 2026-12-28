@@ -587,6 +587,14 @@ fn group_invite_fields(b64u: &dyn Base64Url, g: &TxGroupInvite) -> Vec<(String, 
         ("group_id".into(), bstr(b64u, g.group_id.as_bytes())),
         ("owner_signing_pk".into(), bstr(b64u, &g.owner_signing_pk)),
         (
+            "owner_send_tag_key".into(),
+            bstr(b64u, g.owner_send_tag_key.as_bytes()),
+        ),
+        (
+            "owner_eph_send_tag_key".into(),
+            bstr(b64u, g.owner_eph_send_tag_key.as_bytes()),
+        ),
+        (
             "persistents".into(),
             Json::Array(g.persistents.iter().map(durable_json).collect()),
         ),
@@ -1015,6 +1023,8 @@ fn parse_group_invite(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGr
             "type",
             "group_id",
             "owner_signing_pk",
+            "owner_send_tag_key",
+            "owner_eph_send_tag_key",
             "persistents",
             "ephemerals",
             "name",
@@ -1026,6 +1036,11 @@ fn parse_group_invite(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGr
     let invite = TxGroupInvite {
         group_id: id32(get_bstr(b64u, m, "group_id")?, ConversationId::from_bytes)?,
         owner_signing_pk: take_sign(b64u, m, "owner_signing_pk")?,
+        owner_send_tag_key: id32(get_bstr(b64u, m, "owner_send_tag_key")?, TagKey::from_bytes)?,
+        owner_eph_send_tag_key: id32(
+            get_bstr(b64u, m, "owner_eph_send_tag_key")?,
+            TagKey::from_bytes,
+        )?,
         persistents: parse_durable_list(get(m, "persistents")?)?,
         ephemerals: parse_ephemeral_list(get(m, "ephemerals")?)?,
         name: parse_name(get_str(m, "name")?)?,

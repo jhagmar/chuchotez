@@ -1187,6 +1187,8 @@ TxPrefs = OnWirePrefs
 TxGroupInvite = {
   group_id: ConversationId,
   owner_signing_pk: SigningPublicKey,
+  owner_send_tag_key: TagKey,
+  owner_eph_send_tag_key: TagKey,
   persistents: [1*4 DurableChannel],
   ephemerals: [*4 EphemeralChannel],
   name: DisplayName,
@@ -1241,9 +1243,10 @@ GroupMember = {
 where `roster_body` is `TxGroupRoster` with `sig` empty bytes of the Policy
 `sig` length. Creator mints `group_secret` and `group_id` with `random32()`, genesis
 Persistent/Ephemeral lists (omitted copies `Defaults`), and the creator
-`send_tag_key` / `eph_send_tag_key`. On `acceptGroup` the invitee mints their
-tag keys. `TxGroupAccept` carries those tag keys. `TxGroupRoster.members`
-carries every accepted member’s keys.
+`send_tag_key` / `eph_send_tag_key`. `TxGroupInvite` carries those owner tag
+keys. On `acceptGroup` the invitee mints their tag keys. `TxGroupAccept`
+carries those tag keys. `TxGroupRoster.members` carries every accepted
+member’s keys.
 `TxGroupRoster.group_id` is the group that roster updates.
 
 `TxGroupInvite` is small: no wrap list. After `TxGroupAccept` on that DM, the
