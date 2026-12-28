@@ -457,8 +457,37 @@ impl Engine {
         seq: PersistSeq,
         body: &DurableBody,
     ) -> Result<Vec<u8>, EngineError> {
-        let json = durable_body_to_json(self.suite.b64u(), body);
-        self.seal_persist_json(state, seq, &json)
+        self.persist_record_from(state, seq, body, &self.persist_actor(state, body))
+    }
+
+    pub(super) fn persist_record_from(
+        &self,
+        state: &EngineState,
+        seq: PersistSeq,
+        body: &DurableBody,
+        actor: &[u8],
+    ) -> Result<Vec<u8>, EngineError> {
+        let Json::Object(mut members) = durable_body_to_json(self.suite.b64u(), body) else {
+            return Err(EngineError::MalformedPersist);
+        };
+        members.push((
+            "actor".into(),
+            super::super::codec::bstr(self.suite.b64u(), actor),
+        ));
+        self.seal_persist_json(state, seq, &Json::Object(members))
+    }
+
+    fn persist_actor(&self, state: &EngineState, body: &DurableBody) -> Vec<u8> {
+        match state.sort_of(body.conversation_id) {
+            Some(
+                ConversationSort::DirectMessage
+                | ConversationSort::Group
+                | ConversationSort::Synchronization,
+            ) => super::live::local_material(self, state, body.conversation_id)
+                .map(|(actor, _)| actor.as_bytes().to_vec())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
     }
 
     pub(super) fn persist_local_invitee_intro(

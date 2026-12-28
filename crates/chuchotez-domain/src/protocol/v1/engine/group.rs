@@ -482,6 +482,16 @@ impl Engine {
         cid: ConversationId,
         payload: &TxPayload,
     ) -> Result<(), EngineError> {
+        self.apply_group_payload_from(state, cid, payload, None)
+    }
+
+    pub(super) fn apply_group_payload_from(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        payload: &TxPayload,
+        sender: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
         let group_cid = self.group_cid_for(state, cid, payload);
         match payload {
             TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
@@ -489,14 +499,149 @@ impl Engine {
                 group_id,
                 send_tag_key,
                 eph_send_tag_key,
-            } => self.note_accept_applied(state, *group_id, *send_tag_key, *eph_send_tag_key),
+            } => self.apply_accept(
+                state,
+                cid,
+                *group_id,
+                sender,
+                *send_tag_key,
+                *eph_send_tag_key,
+            ),
             TxPayload::GroupRoster(roster) => self.note_roster(state, group_cid, roster),
-            TxPayload::GroupLeave => Ok(()),
-            TxPayload::GroupKick { signing_pk } => self.note_kick(state, cid, signing_pk, None),
-            TxPayload::GroupReject { group_id } => self.note_reject(state, *group_id, None),
+            TxPayload::GroupLeave => {
+                self.note_leave(state, group_cid, sender)?;
+                if let Some(pk) = sender
+                    && let Some((user, identity)) = self.owner_ids(state, group_cid)
+                    && let Ok((_, _, local, _, _)) = self.identity_secret(state, &user, &identity)
+                    && local == pk
+                    && let Some(phase) = group_phase_mut(state, group_cid)
+                {
+                    *phase = GroupPhase::Failed(super::query::GroupEnd::Left);
+                }
+                Ok(())
+            }
+            TxPayload::GroupKick { signing_pk } => {
+                self.note_kick(state, group_cid, signing_pk, sender)
+            }
+            TxPayload::GroupReject { group_id } => {
+                if matches!(group_phase(state, *group_id), Some(GroupPhase::Offer(_)))
+                    && let Some(phase) = group_phase_mut(state, *group_id)
+                {
+                    *phase = GroupPhase::Failed(super::query::GroupEnd::OfferRejected);
+                    return Ok(());
+                }
+                self.note_reject(state, *group_id, sender)
+            }
             TxPayload::GroupWrap(wrap) => self.note_wrap(state, group_cid, wrap),
             _ => Ok(()),
         }
+    }
+
+    fn apply_accept(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        group_id: ConversationId,
+        sender: Option<&[u8]>,
+        send_tag_key: TagKey,
+        eph_send_tag_key: TagKey,
+    ) -> Result<(), EngineError> {
+        if matches!(group_phase(state, group_id), Some(GroupPhase::Offer(_))) {
+            return self.apply_local_accept(state, group_id, send_tag_key, eph_send_tag_key);
+        }
+        if let Some(pk) = sender {
+            return self.note_accept_applied_from(
+                state,
+                group_id,
+                pk,
+                send_tag_key,
+                eph_send_tag_key,
+            );
+        }
+        let _ = cid;
+        self.note_accept_applied(state, group_id, send_tag_key, eph_send_tag_key)
+    }
+
+    fn apply_local_accept(
+        &self,
+        state: &mut EngineState,
+        group_id: ConversationId,
+        send_tag_key: TagKey,
+        eph_send_tag_key: TagKey,
+    ) -> Result<(), EngineError> {
+        let Some(GroupPhase::Offer(offer)) = group_phase(state, group_id).cloned() else {
+            return Ok(());
+        };
+        let Some((user, identity)) = self.owner_ids(state, group_id) else {
+            return Ok(());
+        };
+        let (_, enc_pk, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
+        let member = GroupMember {
+            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
+            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(enc_pk),
+            send_tag_key,
+            eph_send_tag_key,
+        };
+        let list_from = super::super::payload::time_bin(state.ticked.expect("ticked"));
+        let phase = group_phase_mut(state, group_id).expect("offer");
+        *phase = GroupPhase::Live(Box::new(GroupLive {
+            secret: offer.secret,
+            name: offer.name,
+            photo: offer.photo,
+            owner_signing_pk: offer.owner_signing_pk,
+            persistents: if offer.persistents.is_empty() {
+                self.defaults.persistents().to_vec()
+            } else {
+                offer.persistents
+            },
+            ephemerals: offer.ephemerals,
+            members: vec![member],
+            pending: Vec::new(),
+            epoch: 0,
+            log: std::collections::BTreeMap::new(),
+            chains: super::chains::EstablishedChains::default(),
+            list_from,
+        }));
+        Ok(())
+    }
+
+    fn note_accept_applied_from(
+        &self,
+        state: &mut EngineState,
+        group_id: ConversationId,
+        sender: &[u8],
+        send_tag_key: TagKey,
+        eph_send_tag_key: TagKey,
+    ) -> Result<(), EngineError> {
+        let Some(live) = group_live(state, group_id) else {
+            return Ok(());
+        };
+        let Some(pending) = live
+            .pending
+            .iter()
+            .find(|p| p.signing_pk.as_bytes() == sender)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        if live
+            .members
+            .iter()
+            .any(|member| member.signing_pk == pending.signing_pk)
+        {
+            return Ok(());
+        }
+        let member = GroupMember {
+            signing_pk: pending.signing_pk.clone(),
+            encryption_pk: pending.encryption_pk.clone(),
+            send_tag_key,
+            eph_send_tag_key,
+        };
+        let live = live_mut(state, group_id).expect("live");
+        live.pending.retain(|p| p.signing_pk != pending.signing_pk);
+        live.members.push(member);
+        live.epoch = live.epoch.saturating_add(1);
+        Ok(())
     }
 
     fn group_cid_for(

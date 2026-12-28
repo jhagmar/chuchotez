@@ -1072,7 +1072,7 @@ impl Engine {
         let _gate = self.handshake_ingest_gate(state, cid, &durable.payload)?;
             let seq = state.next_seq;
             #[rustfmt::skip]
-        let rec = self.persist_record(state, seq, &durable)?;
+        let rec = self.persist_record_from(state, seq, &durable, actor)?;
             state.persist_log.insert(seq, part.tx_id);
             state.next_seq = state.next_seq.saturating_add(1);
             state.insert_body(part.tx_id, durable.clone())?;

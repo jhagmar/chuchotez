@@ -243,7 +243,7 @@ impl Engine {
             .canonical_json()
             .decode(&canonical)
             .map_err(|_| EngineError::MalformedPersist)?;
-        let (body, local) = self.persist_plain(&json)?;
+        let (body, local, actor) = self.persist_plain(&json)?;
         let seq = PersistSeq::from_u64(u64::from_be_bytes(
             nonce_bytes[4..]
                 .try_into()
@@ -323,7 +323,20 @@ impl Engine {
         self.restore_local_handshake(&mut state, conversation_id, local)?;
         state.observe_hlc(peer_hlc);
         self.apply_engine_payload(&mut state, &engine_payload);
-        self.apply_group_payload(&mut state, conversation_id, &engine_payload)?;
+        if let Some(actor) = actor.as_deref()
+            && let Some(sender) = state
+                .sort_of(conversation_id)
+                .and_then(|sort| actor_for(sort, actor))
+            && let Some(chains) = state.established_mut(conversation_id)
+        {
+            chains.chat_senders.insert(tx_id, sender);
+        }
+        self.apply_group_payload_from(
+            &mut state,
+            conversation_id,
+            &engine_payload,
+            actor.as_deref(),
+        )?;
         self.absorb_peer_wraps(&mut state, conversation_id);
         if let Some(device_id) = kick {
             self.note_device_kick(&mut state, device_id)?;
@@ -598,6 +611,27 @@ impl Engine {
     }
 }
 
+fn persist_body_with_actor(
+    b64u: &dyn super::super::Base64Url,
+    json: &Json,
+) -> Option<(DurableBody, Vec<u8>)> {
+    let Json::Object(members) = json else {
+        return None;
+    };
+    let actor = members.iter().find(|(k, _)| k == "actor").map(|(_, v)| v)?;
+    let body_members: Vec<_> = members
+        .iter()
+        .filter(|(k, _)| k != "actor")
+        .cloned()
+        .collect();
+    let body = durable_body_from_json(b64u, &Json::Object(body_members)).ok()?;
+    let Json::String(actor) = actor else {
+        return None;
+    };
+    let bytes = b64u.decode(actor).ok()?;
+    Some((body, bytes))
+}
+
 fn cap_frags(state: &mut EngineState) {
     let mut by_cid: BTreeMap<ConversationId, Vec<Tag>> = BTreeMap::new();
     for (tx_id, set) in &state.frags {
@@ -734,9 +768,12 @@ impl Engine {
     fn persist_plain(
         &self,
         json: &Json,
-    ) -> Result<(DurableBody, Option<LocalHandshake>), EngineError> {
+    ) -> Result<(DurableBody, Option<LocalHandshake>, Option<Vec<u8>>), EngineError> {
         if let Ok(body) = durable_body_from_json(self.suite.b64u(), json) {
-            return Ok((body, None));
+            return Ok((body, None, None));
+        }
+        if let Some((body, actor)) = persist_body_with_actor(self.suite.b64u(), json) {
+            return Ok((body, None, Some(actor)));
         }
         let Json::Object(members) = json else {
             return Err(EngineError::MalformedPersist);
@@ -766,6 +803,7 @@ impl Engine {
                         intake: KeyPair::from_parts(pk, sk),
                         shared_inviter: Secret::from_bytes(shared),
                     }),
+                    None,
                 ))
             }
             "v1-persist-local-inviter-intro" => {
@@ -783,6 +821,7 @@ impl Engine {
                         shared_inviter: Secret::from_bytes(shared_inviter),
                         shared_invitee: Secret::from_bytes(shared_invitee),
                     }),
+                    None,
                 ))
             }
             _ => Err(EngineError::MalformedPersist),

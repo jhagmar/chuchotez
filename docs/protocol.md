@@ -1583,7 +1583,8 @@ seq        integer    0 ≤ seq < 2^64 − 1
 sealer_id  byte[32]
 nonce      byte[12]   "PS01" || be<64>u(seq)
 record     = sealer_id || nonce || lock(persist_key, nonce, PersistPlain)
-PersistPlain = DurableBody / LocalInviteeIntro / LocalInviterIntro
+PersistPlain = DurableBody / PersistBody / LocalInviteeIntro / LocalInviterIntro
+PersistBody = DurableBody fields plus `actor` (packet `actor_id`; empty on a handshake)
 ```
 
 ```
