@@ -1,10 +1,11 @@
 //! Fold and apply persist records.
 
 use super::super::codec::{durable_body_from_json, durable_body_to_json, durable_json};
-use super::super::payload::{PACKET_NONCE_LEN, PERSIST_MAX_UNCOMPRESSED, TxPayload};
+use super::super::kem::KeyPair;
+use super::super::payload::{DurableBody, PACKET_NONCE_LEN, PERSIST_MAX_UNCOMPRESSED, TxPayload};
 use super::super::{
-    AEAD_NONCE_LEN, AeadNonce, ConversationId, EngineError, FragIndex, Json, PersistSeq, Tag,
-    TagKey, TimeBin, UnixSeconds,
+    AEAD_NONCE_LEN, AeadNonce, ConversationId, EngineError, FragIndex, Json, PersistSeq, Secret,
+    Tag, TagKey, TimeBin, UnixSeconds,
 };
 use super::helpers::*;
 use super::query::*;
@@ -217,8 +218,7 @@ impl Engine {
             .canonical_json()
             .decode(&canonical)
             .map_err(|_| EngineError::MalformedPersist)?;
-        let body = durable_body_from_json(self.suite.b64u(), &json)
-            .map_err(|_| EngineError::MalformedPersist)?;
+        let (body, local) = self.persist_plain(&json)?;
         let seq = PersistSeq::from_u64(u64::from_be_bytes(
             nonce_bytes[4..]
                 .try_into()
@@ -292,6 +292,7 @@ impl Engine {
         let peer_hlc = body.hlc;
         self.apply_handshake_payload(&mut state, conversation_id, &engine_payload)?;
         state.insert_body(tx_id, body)?;
+        self.restore_local_handshake(&mut state, conversation_id, local)?;
         state.observe_hlc(peer_hlc);
         self.apply_engine_payload(&mut state, &engine_payload);
         self.apply_group_payload(&mut state, conversation_id, &engine_payload)?;
@@ -580,5 +581,113 @@ fn cap_frags(state: &mut EngineState) {
         for tx_id in ids.iter().skip(32) {
             state.frags.remove(tx_id);
         }
+    }
+}
+
+enum LocalHandshake {
+    Invitee {
+        intake: KeyPair,
+        shared_inviter: Secret,
+    },
+    Inviter {
+        shared_inviter: Secret,
+        shared_invitee: Secret,
+    },
+}
+
+impl Engine {
+    fn persist_plain(
+        &self,
+        json: &Json,
+    ) -> Result<(DurableBody, Option<LocalHandshake>), EngineError> {
+        if let Ok(body) = durable_body_from_json(self.suite.b64u(), json) {
+            return Ok((body, None));
+        }
+        let Json::Object(members) = json else {
+            return Err(EngineError::MalformedPersist);
+        };
+        let get = |k: &str| members.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+        let Some(Json::String(kind)) = get("type") else {
+            return Err(EngineError::MalformedPersist);
+        };
+        let body = durable_body_from_json(
+            self.suite.b64u(),
+            get("body").ok_or(EngineError::MalformedPersist)?,
+        )
+        .map_err(|_| EngineError::MalformedPersist)?;
+        match kind.as_str() {
+            "v1-persist-local-invitee-intro" => {
+                let (pk, sk) = parse_fold_keypair(
+                    self.suite.b64u(),
+                    get("intake").ok_or(EngineError::MalformedPersist)?,
+                )?;
+                let shared = decode_fold32(
+                    self.suite.b64u(),
+                    get("shared_inviter").ok_or(EngineError::MalformedPersist)?,
+                )?;
+                Ok((
+                    body,
+                    Some(LocalHandshake::Invitee {
+                        intake: KeyPair::from_parts(pk, sk),
+                        shared_inviter: Secret::from_bytes(shared),
+                    }),
+                ))
+            }
+            "v1-persist-local-inviter-intro" => {
+                let shared_inviter = decode_fold32(
+                    self.suite.b64u(),
+                    get("shared_inviter").ok_or(EngineError::MalformedPersist)?,
+                )?;
+                let shared_invitee = decode_fold32(
+                    self.suite.b64u(),
+                    get("shared_invitee").ok_or(EngineError::MalformedPersist)?,
+                )?;
+                Ok((
+                    body,
+                    Some(LocalHandshake::Inviter {
+                        shared_inviter: Secret::from_bytes(shared_inviter),
+                        shared_invitee: Secret::from_bytes(shared_invitee),
+                    }),
+                ))
+            }
+            _ => Err(EngineError::MalformedPersist),
+        }
+    }
+
+    fn restore_local_handshake(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        local: Option<LocalHandshake>,
+    ) -> Result<(), EngineError> {
+        let Some(local) = local else {
+            return Ok(());
+        };
+        match local {
+            LocalHandshake::Invitee {
+                intake,
+                shared_inviter,
+            } => {
+                if state.party(cid).map(|p| p.kind())
+                    == Some(super::party::PhaseKind::InviteReceived)
+                    && let Some(mut party) = state.party_mut(cid)
+                    && let Some(invitee) = party.invitee_mut()
+                {
+                    let _ = invitee.mint_intro(intake, shared_inviter);
+                }
+            }
+            LocalHandshake::Inviter {
+                shared_inviter,
+                shared_invitee,
+            } => {
+                if state.party(cid).map(|p| p.kind()) == Some(super::party::PhaseKind::NoticePinned)
+                    && let Some(mut party) = state.party_mut(cid)
+                    && let Some(inviter) = party.inviter_mut()
+                {
+                    let _ = inviter.mint_intro(shared_inviter, shared_invitee);
+                }
+            }
+        }
+        Ok(())
     }
 }

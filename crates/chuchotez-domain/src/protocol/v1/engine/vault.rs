@@ -444,13 +444,78 @@ impl Engine {
         seq: PersistSeq,
         body: &DurableBody,
     ) -> Result<Vec<u8>, EngineError> {
+        let json = durable_body_to_json(self.suite.b64u(), body);
+        self.seal_persist_json(state, seq, &json)
+    }
+
+    pub(super) fn persist_local_invitee_intro(
+        &self,
+        state: &EngineState,
+        seq: PersistSeq,
+        body: &DurableBody,
+        intake: &crate::protocol::v1::KeyPair,
+        shared_inviter: &Secret,
+    ) -> Result<Vec<u8>, EngineError> {
+        let json = Json::Object(vec![
+            (
+                "type".into(),
+                Json::String("v1-persist-local-invitee-intro".into()),
+            ),
+            ("body".into(), durable_body_to_json(self.suite.b64u(), body)),
+            (
+                "intake".into(),
+                super::helpers::keypair_json(
+                    self.suite.b64u(),
+                    intake.public_bytes(),
+                    intake.secret_bytes(),
+                ),
+            ),
+            (
+                "shared_inviter".into(),
+                super::super::codec::bstr(self.suite.b64u(), shared_inviter.as_bytes()),
+            ),
+        ]);
+        self.seal_persist_json(state, seq, &json)
+    }
+
+    pub(super) fn persist_local_inviter_intro(
+        &self,
+        state: &EngineState,
+        seq: PersistSeq,
+        body: &DurableBody,
+        shared_inviter: &Secret,
+        shared_invitee: &Secret,
+    ) -> Result<Vec<u8>, EngineError> {
+        let json = Json::Object(vec![
+            (
+                "type".into(),
+                Json::String("v1-persist-local-inviter-intro".into()),
+            ),
+            ("body".into(), durable_body_to_json(self.suite.b64u(), body)),
+            (
+                "shared_inviter".into(),
+                super::super::codec::bstr(self.suite.b64u(), shared_inviter.as_bytes()),
+            ),
+            (
+                "shared_invitee".into(),
+                super::super::codec::bstr(self.suite.b64u(), shared_invitee.as_bytes()),
+            ),
+        ]);
+        self.seal_persist_json(state, seq, &json)
+    }
+
+    fn seal_persist_json(
+        &self,
+        state: &EngineState,
+        seq: PersistSeq,
+        json: &Json,
+    ) -> Result<Vec<u8>, EngineError> {
         let sealer = Self::sealer_id(state)?;
         let key = self.vault_key(super::super::limits::PERSIST_INFO, sealer)?;
         if seq.as_u64() == u64::MAX {
             return Err(EngineError::MalformedPersist);
         }
-        let json = durable_body_to_json(self.suite.b64u(), body);
-        let canonical = self.suite.canonical_json().encode(&json);
+        let canonical = self.suite.canonical_json().encode(json);
         (canonical.len() <= PERSIST_MAX_UNCOMPRESSED)
             .then_some(())
             .ok_or(EngineError::BodyTooLarge)?;

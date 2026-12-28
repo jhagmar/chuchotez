@@ -4,6 +4,7 @@ mod a_row_rejects_another_phases_transaction;
 mod actor_sort_and_watermark_edges;
 mod advertise_kem_failures_and_fold_ratchet;
 mod advertise_wrap_ack_and_mix;
+mod apply_invitee_intro_restores_introduction_minted;
 mod audit_flaws;
 mod coverage_audit_fixes;
 mod coverage_audit_round2;

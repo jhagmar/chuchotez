@@ -665,10 +665,12 @@ impl Engine {
         if let Some(mut party) = state.party_mut(cid)
             && let Some(invitee) = party.invitee_mut()
         {
-            let _ = invitee.mint_intro(intake, shared_inviter);
+            let _ = invitee.mint_intro(intake.clone(), shared_inviter);
         }
         let secret = self.conv_secret(state, &conversation_id)?;
-        let (tx_id, _, rec) = self.merge_tx(state, &secret, conversation_id, payload)?;
+        let (tx_id, body, _) = self.merge_tx(state, &secret, conversation_id, payload)?;
+        let seq = super::super::PersistSeq::from_u64(state.next_seq.as_u64().saturating_sub(1));
+        let rec = self.persist_local_invitee_intro(state, seq, &body, &intake, &shared_inviter)?;
         self.post_handshake_packets(state, rng, conversation_id, &secret, tx_id)?;
         Ok(vec![rec])
     }
@@ -747,7 +749,10 @@ impl Engine {
             TxPayload::InviterIntro(intro)
         };
         let secret = self.conv_secret(state, &conversation_id)?;
-        let (tx_id, _, rec) = self.merge_tx(state, &secret, conversation_id, payload)?;
+        let (tx_id, body, _) = self.merge_tx(state, &secret, conversation_id, payload)?;
+        let seq = super::super::PersistSeq::from_u64(state.next_seq.as_u64().saturating_sub(1));
+        let rec =
+            self.persist_local_inviter_intro(state, seq, &body, &shared_inviter, &shared_invitee)?;
         let notice_pending = state.writes.iter().any(|w| {
             state.ticket(cid).is_some_and(|ticket| {
                 ticket.persistents.iter().any(|ch| ch == &w.channel)

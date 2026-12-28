@@ -229,9 +229,9 @@ fn apply_of_notice_moves_the_invitee_to_invite_received() {
         )
         .expect("ingest");
     let mut applied = invitee;
-    for rec in ingested.persist() {
-        applied = engine.apply(applied, rec).expect("apply");
-    }
+    applied = engine
+        .apply(applied, ingested.persist().first().expect("notice"))
+        .expect("apply");
     let rows = engine
         .list_conversations(
             &applied,

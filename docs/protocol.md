@@ -1579,9 +1579,28 @@ sealer_id)`.
 seq        integer    0 ≤ seq < 2^64 − 1
 sealer_id  byte[32]
 nonce      byte[12]   "PS01" || be<64>u(seq)
-record     = sealer_id || nonce || lock(persist_key, nonce, DurableBody)
+record     = sealer_id || nonce || lock(persist_key, nonce, PersistPlain)
+PersistPlain = DurableBody / LocalInviteeIntro / LocalInviterIntro
 ```
 
+```
+LocalInviteeIntro = {
+  type: "v1-persist-local-invitee-intro",
+  body: DurableBody,
+  intake: KeyPair,
+  shared_inviter: Secret,
+}
+LocalInviterIntro = {
+  type: "v1-persist-local-inviter-intro",
+  body: DurableBody,
+  shared_inviter: Secret,
+  shared_invitee: Secret,
+}
+```
+
+A local intro record carries the handshake secrets minted with that intro.
+`apply` of a local invitee intro restores Invitee `IntroductionMinted`.
+`apply` of a local inviter intro restores Inviter `IntroductionMinted`.
 `seq` is unique for that sealer. `apply` opens a record only when the nonce
 starts with `PS01`. A duplicate merge reseals the existing body at
 `next_seq` and records that seq. Fold includes only watermark txs. The
