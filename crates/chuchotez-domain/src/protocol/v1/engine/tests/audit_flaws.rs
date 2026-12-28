@@ -474,3 +474,39 @@ fn live_ack_advances_the_send_chain() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn live_only_delivery_leaves_fold_wrong_phase() {
+    let mut pair = super::support::established_pair_with_ephemeral();
+    pair.ada = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "live", None)
+        .expect("send")
+        .state;
+    for write in pair.ada.eph_writes.clone() {
+        pair.bob = pair
+            .engine
+            .ingest_ephemeral_packet(pair.bob, &pair.rng, write.channel, write.tag, &write.body)
+            .expect("eph")
+            .state;
+    }
+    for write in pair.bob.eph_writes.clone() {
+        pair.ada = pair
+            .engine
+            .ingest_ephemeral_packet(pair.ada, &pair.rng, write.channel, write.tag, &write.body)
+            .expect("ack")
+            .state;
+    }
+    let durable_acks = pair.engine.poll(&pair.bob).expect("acks").write_durable;
+    for write in durable_acks {
+        pair.ada = pair
+            .engine
+            .ingest_packet(pair.ada, &pair.rng, write.channel, write.tag, &write.body)
+            .expect("persistent ack")
+            .state;
+    }
+    pair.ada = super::support::ack_all(&pair.engine, pair.ada);
+    pair.engine
+        .fold(pair.ada)
+        .expect("after a live ack the host still needs a Persistent ack before fold");
+}

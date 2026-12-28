@@ -1037,6 +1037,15 @@ impl Engine {
                 let sealed =
                     seal_packet(&self.suite, rng, &eph_mk(self.suite.hmac(), &chain), &ack)?;
                 self.push_eph(state, &route, state.ticked.expect("ticked"), sealed);
+                if !persistent {
+                    let sealed = seal_packet(
+                        &self.suite,
+                        rng,
+                        &super::super::chain::mk(self.suite.hmac(), &chain),
+                        &ack,
+                    )?;
+                    self.push_durable(state, &route, state.ticked.expect("ticked"), sealed);
+                }
             }
             self.note_sync_peer(state, cid, &packet_actor(packet));
             if let TxPayload::EngineKickDevice { device_id } = &durable.payload {
