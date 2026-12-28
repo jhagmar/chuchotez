@@ -23,6 +23,13 @@ pub(super) struct BinKey {
     pub(super) tag_key: TagKey,
 }
 
+/// Handshake packet kept so an hour roll can post it at the new tag.
+#[derive(Clone, Debug)]
+pub(super) struct HandshakeHold {
+    pub(super) conversation_id: ConversationId,
+    pub(super) write: DurableWrite,
+}
+
 /// Watermark and completed TimeBins for one invite-tag list.
 #[derive(Clone, Debug)]
 pub(super) struct BinProgress {
@@ -214,6 +221,8 @@ pub struct EngineState {
     pub(super) writes: Vec<DurableWrite>,
     /// Inviter intro writes held until the notice packet set is acked.
     pub(super) pending_intro_writes: Vec<DurableWrite>,
+    /// Last handshake packets, kept so an hour roll can post them again.
+    pub(super) handshake_holds: Vec<HandshakeHold>,
     /// Outstanding ephemeral 512-byte writes.
     pub(super) eph_writes: Vec<EphemeralWrite>,
     /// Outstanding blob puts.

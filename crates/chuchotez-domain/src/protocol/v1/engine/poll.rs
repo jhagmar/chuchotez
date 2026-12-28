@@ -1,7 +1,7 @@
 //! Tick and mapper poll.
 
 use super::super::payload::{TxPayload, time_bin};
-use super::super::{ConversationId, EngineError, IdentityId, TimeBin, UnixSeconds, UserId};
+use super::super::{ConversationId, EngineError, IdentityId, Tag, TimeBin, UnixSeconds, UserId};
 use super::helpers::*;
 use super::party::HandshakeFailure;
 use super::query::*;
@@ -46,6 +46,7 @@ impl Engine {
         }
         self.flush_heal(&mut state);
         self.flush_live(&mut state);
+        self.retarget_handshake_writes(&mut state, now);
         Ok(MutateOk {
             state,
             persist: Vec::new(),
@@ -169,6 +170,88 @@ impl Engine {
             blob_get: blob_gets(self, state),
             blocked,
         })
+    }
+
+    fn retarget_handshake_writes(&self, state: &mut EngineState, now: UnixSeconds) {
+        let bin = time_bin(now);
+        let rows = handshake_rows(state);
+        for (cid, ticket, sort) in rows {
+            if state.failed(cid).is_some() {
+                state
+                    .handshake_holds
+                    .retain(|hold| hold.conversation_id != cid);
+                continue;
+            }
+            let invite = invite_tag(self.suite.hmac(), ticket.secret.as_bytes(), bin);
+            let persist_key = super::vault::local_handshake_send_tag_key(state, cid);
+            let persist = persist_key.and_then(|key| {
+                sort.persist_label()
+                    .map(|label| super::live::bin_tag(self.suite.hmac(), key, label, bin))
+            });
+            let both_intros =
+                inviter_intro_for(state, cid).is_some() && invitee_intro_for(state, cid).is_some();
+            let tag = if both_intros {
+                persist.unwrap_or(invite)
+            } else {
+                invite
+            };
+            let start = state.list_from(cid).unwrap_or(bin);
+            let handshake_tag = |write_tag: Tag| {
+                write_tag == invite
+                    || persist == Some(write_tag)
+                    || (start.as_u64()..=bin.as_u64()).any(|n| {
+                        let hour = TimeBin::from_u64(n);
+                        invite_tag(self.suite.hmac(), ticket.secret.as_bytes(), hour) == write_tag
+                            || persist_key.is_some_and(|key| {
+                                sort.persist_label().is_some_and(|label| {
+                                    super::live::bin_tag(self.suite.hmac(), key, label, hour)
+                                        == write_tag
+                                })
+                            })
+                    })
+            };
+            for write in state
+                .writes
+                .iter_mut()
+                .chain(state.pending_intro_writes.iter_mut())
+            {
+                if ticket.persistents.iter().any(|ch| ch == &write.channel)
+                    && handshake_tag(write.tag)
+                {
+                    write.tag = tag;
+                }
+            }
+            if state.child_of(cid).is_some() {
+                state
+                    .handshake_holds
+                    .retain(|hold| hold.conversation_id != cid);
+                continue;
+            }
+            for hold in &mut state.handshake_holds {
+                if hold.conversation_id == cid {
+                    hold.write.tag = tag;
+                }
+            }
+            let held: Vec<_> = state
+                .handshake_holds
+                .iter()
+                .filter(|hold| hold.conversation_id == cid)
+                .map(|hold| hold.write.clone())
+                .collect();
+            for hold in held {
+                if !state.writes.iter().any(|write| {
+                    write.channel == hold.channel
+                        && write.tag == hold.tag
+                        && write.body == hold.body
+                }) && !state.pending_intro_writes.iter().any(|write| {
+                    write.channel == hold.channel
+                        && write.tag == hold.tag
+                        && write.body == hold.body
+                }) {
+                    state.writes.push(hold);
+                }
+            }
+        }
     }
 
     fn append_group_listen(

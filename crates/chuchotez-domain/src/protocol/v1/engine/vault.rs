@@ -18,7 +18,7 @@ use super::state::DeviceKeys;
 use super::{Engine, EngineState, PERSIST_TAG};
 use crate::protocol::Rng;
 
-fn local_handshake_send_tag_key(
+pub(super) fn local_handshake_send_tag_key(
     state: &EngineState,
     cid: ConversationId,
 ) -> Option<super::super::TagKey> {
@@ -692,11 +692,25 @@ impl Engine {
             let mk_bytes = mk(self.suite.hmac(), &chain);
             let sealed = seal_packet(&self.suite, rng, &mk_bytes, &packet)?;
             for ch in persistents {
-                state.writes.push(DurableWrite {
+                let write = DurableWrite {
                     channel: ch.clone(),
                     tag,
                     body: sealed.clone(),
-                });
+                };
+                if matches!(
+                    sort,
+                    ConversationSort::HandshakeDm | ConversationSort::HandshakeSync
+                ) && !state.handshake_holds.iter().any(|hold| {
+                    hold.conversation_id == conversation_id
+                        && hold.write.channel == write.channel
+                        && hold.write.body == write.body
+                }) {
+                    state.handshake_holds.push(super::state::HandshakeHold {
+                        conversation_id,
+                        write: write.clone(),
+                    });
+                }
+                state.writes.push(write);
             }
             chain = step(self.suite.hmac(), &chain);
             if count_since {

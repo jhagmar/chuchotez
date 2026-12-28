@@ -168,6 +168,16 @@ impl Engine {
                 ),
             ),
             (
+                "handshake_holds".into(),
+                Json::Array(
+                    state
+                        .handshake_holds
+                        .iter()
+                        .map(|hold| handshake_hold_json(self.suite.b64u(), hold))
+                        .collect(),
+                ),
+            ),
+            (
                 "eph_writes".into(),
                 Json::Array(
                     state
@@ -411,6 +421,7 @@ impl Engine {
             "persist_log",
             "writes",
             "pending_intro_writes",
+            "handshake_holds",
             "eph_writes",
         ];
         if members
@@ -580,6 +591,7 @@ impl Engine {
         state.writes = parse_durable_writes(self.suite.b64u(), get("writes"))?;
         state.pending_intro_writes =
             parse_durable_writes(self.suite.b64u(), get("pending_intro_writes"))?;
+        state.handshake_holds = parse_handshake_holds(self.suite.b64u(), get("handshake_holds"))?;
         state.eph_writes = parse_eph_writes(self.suite.b64u(), get("eph_writes"))?;
         if let Some(users) = get("users") {
             super::fold_tree::install_users(self.suite.b64u(), &mut state, users)?;
@@ -650,6 +662,27 @@ fn cap_frags(state: &mut EngineState) {
     }
 }
 
+fn handshake_hold_json(b64u: &dyn super::super::Base64Url, hold: &HandshakeHold) -> Json {
+    Json::Object(vec![
+        (
+            "conversation_id".into(),
+            super::super::codec::bstr(b64u, hold.conversation_id.as_bytes()),
+        ),
+        (
+            "channel".into(),
+            super::super::codec::durable_json(&hold.write.channel),
+        ),
+        (
+            "tag".into(),
+            super::super::codec::bstr(b64u, hold.write.tag.as_bytes()),
+        ),
+        (
+            "body".into(),
+            super::super::codec::bstr(b64u, &hold.write.body),
+        ),
+    ])
+}
+
 fn durable_write_json(b64u: &dyn super::super::Base64Url, write: &DurableWrite) -> Json {
     Json::Object(vec![
         (
@@ -676,6 +709,43 @@ fn eph_write_json(b64u: &dyn super::super::Base64Url, write: &EphemeralWrite) ->
         ),
         ("body".into(), super::super::codec::bstr(b64u, &write.body)),
     ])
+}
+
+fn parse_handshake_holds(
+    b64u: &dyn super::super::Base64Url,
+    value: Option<&Json>,
+) -> Result<Vec<HandshakeHold>, EngineError> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Json::Array(items) = value else {
+        return Err(EngineError::MalformedPersist);
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Json::Object(m) = item else {
+            return Err(EngineError::MalformedPersist);
+        };
+        let get = |k: &str| m.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+        let conversation_id = ConversationId::from_bytes(decode_fold32(
+            b64u,
+            get("conversation_id").ok_or(EngineError::MalformedPersist)?,
+        )?);
+        let channel = parse_fold_channel(get("channel").ok_or(EngineError::MalformedPersist)?)?;
+        let tag = Tag::from_bytes(decode_fold32(
+            b64u,
+            get("tag").ok_or(EngineError::MalformedPersist)?,
+        )?);
+        let body = decode_fold_bstr(b64u, get("body").ok_or(EngineError::MalformedPersist)?)?;
+        if body.len() != super::super::payload::PACKET_LEN {
+            return Err(EngineError::MalformedPersist);
+        }
+        out.push(HandshakeHold {
+            conversation_id,
+            write: DurableWrite { channel, tag, body },
+        });
+    }
+    Ok(out)
 }
 
 fn parse_durable_writes(

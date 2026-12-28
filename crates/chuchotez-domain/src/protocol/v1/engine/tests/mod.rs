@@ -50,6 +50,7 @@ mod ingest_list_merges_notice_and_completes_bin;
 mod ingest_list_sync_fragments_and_helpers;
 mod ingest_tx_id_conversation_and_rekey;
 mod invite_packets_open_from_ticket_secret;
+mod invite_tag_hour_rollover_still_delivers_the_notice;
 mod library_edges;
 mod live_path_ack_presence_and_skip;
 mod live_path_group_offer_roster_and_leave;
