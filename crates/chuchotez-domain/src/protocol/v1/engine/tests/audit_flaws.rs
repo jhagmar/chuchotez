@@ -721,3 +721,28 @@ fn delete_group_offer_refuses_ids_that_do_not_own_the_row() {
         EngineError::UnknownIds
     );
 }
+
+#[test]
+fn kick_group_offer_refuses_ids_that_do_not_own_the_row() {
+    let pair = bob_with_offer();
+    let offer = offer_on_bob(&pair);
+    let (created, iid_b) = pair
+        .engine
+        .create_identity(pair.bob.clone(), &pair.rng, pair.ie_uid, Policy::Classic)
+        .expect("idb");
+    let named = pair
+        .engine
+        .set_display_name(created.state, &pair.rng, pair.ie_uid, iid_b, "Other")
+        .expect("name");
+    let wrong = ConversationRef {
+        user_id: pair.ie_uid,
+        identity_id: iid_b,
+        conversation_id: offer.conversation_id,
+    };
+    assert_eq!(
+        pair.engine
+            .kick_group_member(named.state, &pair.rng, wrong, &[0; 32])
+            .unwrap_err(),
+        EngineError::UnknownIds
+    );
+}

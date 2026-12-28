@@ -276,6 +276,7 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         match group_phase(&state, ids.conversation_id) {
             Some(GroupPhase::Offer(_)) => {
+                self.require_ids(&state, &ids)?;
                 let _ = state.drop_conversation(ids.conversation_id);
                 return Ok(MutateOk {
                     state,
