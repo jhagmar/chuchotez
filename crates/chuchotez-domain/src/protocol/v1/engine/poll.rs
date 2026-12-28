@@ -62,58 +62,66 @@ impl Engine {
         let mut listen_durable = Vec::new();
         for row in state.handshake_entries() {
             let cid = row.cid;
-            if row.party.failure().is_none() && intro_watermarked(state, cid) {
-                continue;
-            }
+            let watermarked = row.party.failure().is_none() && intro_watermarked(state, cid);
             let secret = row.party.ticket().secret.as_bytes();
             let tag_key = handshake_tag_key(self.suite.hmac(), secret);
             let list_from = row.party.list_from();
             for ch in &row.party.ticket().persistents {
-                let progress = state.bin_progress.get(&progress_key(ch, &tag_key));
-                let start = catch_up_start(progress, list_from);
-                let mut bins = BTreeSet::new();
-                for n in start.as_u64()..=w.saturating_add(1).as_u64() {
-                    let bin = TimeBin::from_u64(n);
-                    if !bin_complete(progress, bin) {
+                if !watermarked {
+                    let progress = state.bin_progress.get(&progress_key(ch, &tag_key));
+                    let start = catch_up_start(progress, list_from);
+                    let mut bins = BTreeSet::new();
+                    for n in start.as_u64()..=w.saturating_add(1).as_u64() {
+                        let bin = TimeBin::from_u64(n);
+                        if !bin_complete(progress, bin) {
+                            bins.insert(bin);
+                        }
+                    }
+                    for bin in listen_bins(w) {
                         bins.insert(bin);
                     }
-                }
-                for bin in listen_bins(w) {
-                    bins.insert(bin);
-                }
-                for bin in bins {
-                    list.push(DurableLocator {
-                        channel: ch.clone(),
-                        tag: invite_tag(self.suite.hmac(), secret, bin),
-                    });
-                }
-                for bin in listen_bins(w) {
-                    listen_durable.push(DurableLocator {
-                        channel: ch.clone(),
-                        tag: invite_tag(self.suite.hmac(), secret, bin),
-                    });
-                    let label = row.sort.persist_label().expect("handshake persist");
-                    if let Some(intro) = inviter_intro_for(state, cid) {
-                        listen_durable.push(DurableLocator {
+                    for bin in bins {
+                        list.push(DurableLocator {
                             channel: ch.clone(),
-                            tag: super::live::bin_tag(
-                                self.suite.hmac(),
-                                intro.send_tag_key,
-                                label,
-                                bin,
-                            ),
+                            tag: invite_tag(self.suite.hmac(), secret, bin),
                         });
                     }
-                    if let Some(intro) = invitee_intro_for(state, cid) {
+                    for bin in listen_bins(w) {
                         listen_durable.push(DurableLocator {
                             channel: ch.clone(),
-                            tag: super::live::bin_tag(
-                                self.suite.hmac(),
-                                intro.send_tag_key,
-                                label,
-                                bin,
-                            ),
+                            tag: invite_tag(self.suite.hmac(), secret, bin),
                         });
+                    }
+                }
+                let label = row.sort.persist_label().expect("handshake persist");
+                for bin in listen_bins(w) {
+                    if let Some(intro) = inviter_intro_for(state, cid) {
+                        let tag =
+                            super::live::bin_tag(self.suite.hmac(), intro.send_tag_key, label, bin);
+                        listen_durable.push(DurableLocator {
+                            channel: ch.clone(),
+                            tag,
+                        });
+                        if watermarked {
+                            list.push(DurableLocator {
+                                channel: ch.clone(),
+                                tag,
+                            });
+                        }
+                    }
+                    if let Some(intro) = invitee_intro_for(state, cid) {
+                        let tag =
+                            super::live::bin_tag(self.suite.hmac(), intro.send_tag_key, label, bin);
+                        listen_durable.push(DurableLocator {
+                            channel: ch.clone(),
+                            tag,
+                        });
+                        if watermarked {
+                            list.push(DurableLocator {
+                                channel: ch.clone(),
+                                tag,
+                            });
+                        }
                     }
                 }
             }
