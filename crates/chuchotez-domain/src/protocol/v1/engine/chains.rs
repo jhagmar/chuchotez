@@ -117,8 +117,8 @@ pub(super) struct EstablishedChains {
     pub(super) presence_sent: bool,
     /// Sender of a chat tx, for query `messages`.
     pub(super) chat_senders: BTreeMap<Tag, Actor>,
-    /// Latest composing signal. Not folded.
-    pub(super) typing: Option<TypingNote>,
+    /// Latest composing signal per actor. Not folded.
+    pub(super) typing: BTreeMap<Actor, TypingNote>,
     /// Latest presence time. Not folded.
     pub(super) presence_at: Option<UnixSeconds>,
     /// Local notification privacy. `None` uses Defaults.

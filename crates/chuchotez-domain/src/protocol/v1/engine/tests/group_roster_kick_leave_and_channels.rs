@@ -153,7 +153,10 @@ fn group_ephemeral_typing_ingest_opens_on_the_peer() {
 fn group_query_member_typing_is_set_after_a_typing_note() {
     let (mut pair, gid) = group_live_pair();
     let now = pair.ada.ticked.expect("tick");
-    pair.engine.note_typing(&mut pair.ada, gid, true, now);
+    let (actor, _) =
+        super::super::live::local_material(&pair.engine, &pair.ada, gid).expect("actor");
+    pair.engine
+        .note_typing(&mut pair.ada, gid, actor, true, now);
     let view = match pair
         .engine
         .get_conversation(&pair.ada, pair.uid, pair.iid, gid)

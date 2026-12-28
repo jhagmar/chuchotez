@@ -865,14 +865,19 @@ impl Engine {
                 let now = state
                     .ticked
                     .unwrap_or(super::super::UnixSeconds::from_u64(0));
-                let typing = live.chains.typing.as_ref().and_then(|note| {
-                    (now.as_u64() < note.at.as_u64().saturating_add(6)).then_some(
-                        super::query::TypingView {
-                            composing: note.composing,
-                            last_active: note.at,
-                        },
-                    )
-                });
+                let typing_of = |signing: &[u8]| {
+                    live.chains
+                        .typing
+                        .get(&crate::protocol::v1::Actor::signing(signing.to_vec()))
+                        .and_then(|note| {
+                            (now.as_u64() < note.at.as_u64().saturating_add(6)).then_some(
+                                super::query::TypingView {
+                                    composing: note.composing,
+                                    last_active: note.at,
+                                },
+                            )
+                        })
+                };
                 let presence = live
                     .chains
                     .presence_at
@@ -889,7 +894,7 @@ impl Engine {
                             encryption_pk: m.encryption_pk.clone(),
                             name: self.member_name(state, cid, &m.signing_pk, &live.name),
                             photo: live.photo.clone(),
-                            typing: typing.clone(),
+                            typing: typing_of(m.signing_pk.as_bytes()),
                             presence: presence.clone(),
                         })
                         .collect(),

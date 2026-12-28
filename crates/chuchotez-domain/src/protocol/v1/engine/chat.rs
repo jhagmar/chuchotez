@@ -118,10 +118,15 @@ impl Engine {
         &self,
         state: &mut EngineState,
         cid: ConversationId,
+        actor: Actor,
         composing: bool,
         at: UnixSeconds,
     ) {
-        state.established_mut(cid).expect("row").typing = Some(TypingNote { composing, at });
+        state
+            .established_mut(cid)
+            .expect("row")
+            .typing
+            .insert(actor, TypingNote { composing, at });
     }
 
     pub(super) fn note_presence(
@@ -142,15 +147,20 @@ impl Engine {
     ) {
         match packet {
             super::super::payload::PacketPlain::Typing(packet) => {
-                self.note_typing(state, cid, packet.composing, now);
+                if let Some(actor) = typing_actor(state, cid, &packet.actor_id) {
+                    self.note_typing(state, cid, actor, packet.composing, now);
+                }
             }
             super::super::payload::PacketPlain::TypingActive(packet) => {
-                self.note_typing(
-                    state,
-                    cid,
-                    packet.composing,
-                    UnixSeconds::from_u64(packet.last_active),
-                );
+                if let Some(actor) = typing_actor(state, cid, &packet.actor_id) {
+                    self.note_typing(
+                        state,
+                        cid,
+                        actor,
+                        packet.composing,
+                        UnixSeconds::from_u64(packet.last_active),
+                    );
+                }
             }
             super::super::payload::PacketPlain::Presence(_) => {
                 self.note_presence(state, cid, now);
@@ -165,11 +175,19 @@ impl Engine {
     pub(super) fn dm_view(&self, state: &EngineState, cid: ConversationId) -> DmEstablished {
         let now = state.ticked.unwrap_or(UnixSeconds::from_u64(0));
         let chains = state.established(cid).expect("row");
-        let typing = chains.typing.as_ref().and_then(|note| {
-            (now < note.at.saturating_add(TYPING_SECS)).then_some(TypingView {
-                composing: note.composing,
-                last_active: note.at,
-            })
+        let typing = local_material(self, state, cid).and_then(|(local, _)| {
+            chains
+                .typing
+                .iter()
+                .filter(|(actor, _)| *actor != &local)
+                .map(|(_, note)| note)
+                .max_by_key(|note| note.at.as_u64())
+                .and_then(|note| {
+                    (now < note.at.saturating_add(TYPING_SECS)).then_some(TypingView {
+                        composing: note.composing,
+                        last_active: note.at,
+                    })
+                })
         });
         let presence = chains
             .presence_at
@@ -357,6 +375,11 @@ fn latest_wire(state: &EngineState, cid: ConversationId) -> Option<super::super:
         }
     }
     best.map(|(_, _, _, prefs)| prefs)
+}
+
+fn typing_actor(state: &EngineState, cid: ConversationId, actor_id: &[u8]) -> Option<Actor> {
+    let sort = state.sort_of(cid)?;
+    super::helpers::actor_for(sort, actor_id)
 }
 
 fn latest_wire_if(

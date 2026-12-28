@@ -26,6 +26,7 @@ mod fold_tree_identity_and_handshake_json;
 mod fold_tree_install_and_parse_errors;
 mod fold_tree_phases_and_parse_errors;
 mod group_accept_listen_wrap_and_delete;
+mod group_query_typing_is_per_member;
 mod group_roster_kick_leave_and_channels;
 mod handshake_ingest_confirm_and_reject;
 mod handshake_intros_confirming_and_failures;
