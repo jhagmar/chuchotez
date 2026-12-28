@@ -3,7 +3,7 @@
 use super::support::{ack_all, established_pair, established_pair_with_ephemeral};
 use crate::protocol::v1::Tag;
 use crate::protocol::v1::chain::{
-    eph_mk, join, open_plain, open_skip_ahead, seal_packet, set_xor_for,
+    eph_mk, join, open_plain, open_skip_ahead, seal_packet, set_xor_for, step,
 };
 use crate::protocol::v1::payload::{
     ConversationSort, PacketHealHalfXor, PacketHealWant, PacketPlain, TxPayload, time_bin,
@@ -297,13 +297,25 @@ fn heal_ephemeral_probes_use_packet_seq_eph_mk() {
         .established_secret(pair.ada_ids.conversation_id)
         .expect("sec");
     let (_, signing, _) = super::support::signing_secret(&pair.ada, pair.uid, pair.iid);
-    let origin = join(
+    let mut origin = join(
         pair.engine.suite.hmac(),
         &secret,
         ConversationSort::DirectMessage,
         &signing,
     )
     .expect("join");
+    for _ in 0..8 {
+        if open_plain(
+            &pair.engine.suite,
+            &eph_mk(pair.engine.suite.hmac(), &origin),
+            &pair.ada.eph_writes[0].body,
+        )
+        .is_ok()
+        {
+            break;
+        }
+        origin = step(pair.engine.suite.hmac(), &origin);
+    }
     let first = open_plain(
         &pair.engine.suite,
         &eph_mk(pair.engine.suite.hmac(), &origin),
