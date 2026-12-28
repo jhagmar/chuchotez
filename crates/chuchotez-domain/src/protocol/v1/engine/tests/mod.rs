@@ -26,6 +26,7 @@ mod create_sync_invite_copies_current_defaults;
 mod delete_conversation_on_group_offer_posts_reject;
 mod delete_identity_drops_direct_messages;
 mod delete_user_leaves_groups_and_stays_deleted;
+mod dm_expire_at_uses_local_disappear_after;
 mod dm_roster_routes_to_the_named_group;
 mod dm_wrap_routes_to_the_named_group;
 mod duplicate_handshake_ingest_reseals_persist;

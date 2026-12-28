@@ -75,7 +75,13 @@ impl Engine {
         state: &EngineState,
         cid: ConversationId,
     ) -> Option<UnixSeconds> {
-        let secs = latest_disappear(state, cid).unwrap_or_else(|| self.defaults.disappear_after());
+        let secs = local_wire(self, state, cid)
+            .map(|prefs| prefs.disappear_after)
+            .unwrap_or_else(|| {
+                self.get_defaults(state)
+                    .ok()
+                    .and_then(|defaults| defaults.disappear_after())
+            });
         let now = state.ticked?;
         secs.map(|secs| now.saturating_add(secs))
     }
