@@ -342,7 +342,11 @@ impl Engine {
     }
 
     fn media_name(&self, value: &str, max: usize) -> Result<(), EngineError> {
-        if value.is_empty() || value.len() > max || value.chars().any(is_combining) {
+        if value.is_empty()
+            || value.len() > max
+            || value.chars().any(is_combining)
+            || !super::super::unicode::is_nfc(value)
+        {
             return Err(EngineError::MalformedPayload);
         }
         Ok(())

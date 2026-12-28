@@ -830,3 +830,49 @@ fn send_reaction_refuses_non_nfc_emoji() {
         .unwrap_err();
     assert_eq!(err, EngineError::MalformedPayload);
 }
+
+#[test]
+fn send_media_refuses_non_nfc_filename() {
+    let pair = established_pair();
+    let err = pair
+        .engine
+        .send_media(
+            pair.ada,
+            &pair.rng,
+            pair.ada_ids,
+            &[crate::protocol::v1::MediaDraft {
+                media_bytes: vec![1, 2, 3],
+                mime: "image/png".into(),
+                filename: "\u{212B}.png".into(),
+                kind: crate::protocol::v1::Kind::try_from("blossom").expect("k"),
+                address: crate::protocol::v1::Address::try_from("https://blob.example").expect("a"),
+            }],
+            None,
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(err, EngineError::MalformedPayload);
+}
+
+#[test]
+fn send_media_refuses_non_nfc_mime() {
+    let pair = established_pair();
+    let err = pair
+        .engine
+        .send_media(
+            pair.ada,
+            &pair.rng,
+            pair.ada_ids,
+            &[crate::protocol::v1::MediaDraft {
+                media_bytes: vec![1, 2, 3],
+                mime: "\u{212B}".into(),
+                filename: "a.png".into(),
+                kind: crate::protocol::v1::Kind::try_from("blossom").expect("k"),
+                address: crate::protocol::v1::Address::try_from("https://blob.example").expect("a"),
+            }],
+            None,
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(err, EngineError::MalformedPayload);
+}
