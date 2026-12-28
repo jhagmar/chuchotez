@@ -51,6 +51,7 @@ mod live_path_ack_presence_and_skip;
 mod live_path_group_offer_roster_and_leave;
 mod live_path_sync_uses_device_actor;
 mod live_path_waits_then_falls_back;
+mod non_owner_cannot_clear_group_disappear_after;
 mod packet_pad_and_open;
 mod poll_listen_and_host_cycle;
 mod poll_queues_and_advertise_json;

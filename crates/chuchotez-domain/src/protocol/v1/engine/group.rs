@@ -946,12 +946,13 @@ impl Engine {
         ids: &ConversationRef,
         disappear_after: Option<u64>,
     ) -> Result<(), EngineError> {
-        if disappear_after.is_none() {
-            return Ok(());
-        }
         let Some(live) = group_live(state, ids.conversation_id) else {
             return Ok(());
         };
+        let current = super::chat::latest_disappear(state, ids.conversation_id).unwrap_or(None);
+        if disappear_after == current {
+            return Ok(());
+        }
         let (_, _, sign_pk, _, _) = self.identity_secret(state, &ids.user_id, &ids.identity_id)?;
         if live.owner_signing_pk == crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk) {
             Ok(())

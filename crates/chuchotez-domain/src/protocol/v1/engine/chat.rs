@@ -537,7 +537,7 @@ fn group_member_pings(state: &EngineState, cid: ConversationId) -> Vec<PingTarge
         .collect()
 }
 
-fn latest_disappear(state: &EngineState, cid: ConversationId) -> Option<Option<u64>> {
+pub(super) fn latest_disappear(state: &EngineState, cid: ConversationId) -> Option<Option<u64>> {
     let mut best: Option<(u64, u64, [u8; 32], Option<u64>)> = None;
     for (id, tx) in state.body_pairs() {
         if tx.conversation_id != cid {
