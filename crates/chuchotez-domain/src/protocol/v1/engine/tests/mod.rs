@@ -92,6 +92,7 @@ mod ratchet_mix_stride_and_peer_wrap;
 mod send_media_accepts_nfc_filename_with_a_combining_mark;
 mod send_reaction_accepts_nfc_keycap_emoji;
 mod send_reaction_accepts_nfc_variation_selector;
+mod send_typing_uses_local_online_visible;
 mod set_defaults_posts_on_the_sync_live_path;
 mod set_display_name_refuses_unknown_identity;
 mod support;
