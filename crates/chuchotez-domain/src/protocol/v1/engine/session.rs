@@ -25,6 +25,7 @@ impl Engine {
             super::group::group_phase(&state, cid),
             Some(super::party::GroupPhase::Offer(_))
         ) {
+            self.require_ids(&state, &ids)?;
             if let Some(phase) = super::group::group_phase_mut(&mut state, cid) {
                 *phase = super::party::GroupPhase::Failed(super::query::GroupEnd::OfferRejected);
             }

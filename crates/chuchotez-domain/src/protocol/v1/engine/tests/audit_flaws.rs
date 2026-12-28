@@ -655,3 +655,69 @@ fn established_ingest_list_completes_the_bin() {
         "ingest_list of a complete established snapshot marks the bin complete"
     );
 }
+
+fn offer_on_bob(pair: &super::support::Pair) -> ConversationRef {
+    let offer = pair
+        .engine
+        .list_conversations(&pair.bob, pair.ie_uid, pair.ie_iid)
+        .expect("list")
+        .into_iter()
+        .find(|row| {
+            matches!(
+                row.conversation,
+                Conversation::Group(crate::protocol::v1::GroupQuery::GroupOffer(_))
+            )
+        })
+        .expect("offer");
+    ConversationRef {
+        user_id: pair.ie_uid,
+        identity_id: pair.ie_iid,
+        conversation_id: offer.conversation_id,
+    }
+}
+
+fn bob_with_offer() -> super::support::Pair {
+    let mut pair = established_pair();
+    let (grouped, _) = pair
+        .engine
+        .create_group(
+            pair.ada.clone(),
+            &pair.rng,
+            pair.uid,
+            pair.iid,
+            &[pair.ada_ids.conversation_id],
+            "Team",
+            None,
+        )
+        .expect("group");
+    pair.ada = grouped.state;
+    let writes = pair.engine.poll(&pair.ada).expect("w").write_durable;
+    pair.ada = ack_all(&pair.engine, pair.ada);
+    pair.bob = super::support::ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &writes);
+    pair
+}
+
+#[test]
+fn delete_group_offer_refuses_ids_that_do_not_own_the_row() {
+    let pair = bob_with_offer();
+    let offer = offer_on_bob(&pair);
+    let (created, iid_b) = pair
+        .engine
+        .create_identity(pair.bob.clone(), &pair.rng, pair.ie_uid, Policy::Classic)
+        .expect("idb");
+    let named = pair
+        .engine
+        .set_display_name(created.state, &pair.rng, pair.ie_uid, iid_b, "Other")
+        .expect("name");
+    let wrong = ConversationRef {
+        user_id: pair.ie_uid,
+        identity_id: iid_b,
+        conversation_id: offer.conversation_id,
+    };
+    assert_eq!(
+        pair.engine
+            .delete_conversation(named.state, &pair.rng, wrong)
+            .unwrap_err(),
+        EngineError::UnknownIds
+    );
+}
