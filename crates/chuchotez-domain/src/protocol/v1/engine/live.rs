@@ -648,10 +648,11 @@ impl Engine {
             return false;
         };
         let keys: Vec<_> = live.members.iter().map(|m| m.send_tag_key).collect();
+        let list_from = live.list_from;
         let label = ConversationSort::Group.persist_label().expect("label");
         let w = time_bin(now);
         for send_tag_key in keys {
-            for n in w.saturating_sub(1).as_u64()..=w.saturating_add(1).as_u64() {
+            for n in list_from.as_u64()..=w.saturating_add(1).as_u64() {
                 let bin = TimeBin::from_u64(n);
                 if bin_tag(self.suite.hmac(), send_tag_key, label, bin) == *tag {
                     let key = progress_key(channel, &send_tag_key);
@@ -665,6 +666,7 @@ impl Engine {
                             completed: BTreeSet::new(),
                         });
                     progress.completed.insert(bin);
+                    advance_progress(progress, list_from);
                     return true;
                 }
             }
@@ -680,7 +682,6 @@ impl Engine {
         tag: &Tag,
         now: UnixSeconds,
     ) -> Option<(ConversationId, Secret, ConversationSort)> {
-        let bins = listen_bins(time_bin(now));
         for user in state.users.values() {
             for ident in user.identities.values() {
                 for (cid, node) in &ident.conversations {
@@ -710,13 +711,23 @@ impl Engine {
                     if !owner_listed {
                         return Some((*cid, live.secret, ConversationSort::Group));
                     }
+                    let w = time_bin(now);
+                    let mut catch_up = Vec::new();
+                    for n in live.list_from.as_u64()..=w.saturating_add(1).as_u64() {
+                        catch_up.push(TimeBin::from_u64(n));
+                    }
+                    for bin in listen_bins(w) {
+                        if !catch_up.contains(&bin) {
+                            catch_up.push(bin);
+                        }
+                    }
                     for member in &live.members {
                         let key = match channel {
                             LiveChannel::Durable(_) => member.send_tag_key,
                             LiveChannel::Eph(_) => member.eph_send_tag_key,
                         };
-                        for bin in bins {
-                            if bin_tag(self.suite.hmac(), key, label, bin) == *tag {
+                        for bin in &catch_up {
+                            if bin_tag(self.suite.hmac(), key, label, *bin) == *tag {
                                 return Some((*cid, live.secret, ConversationSort::Group));
                             }
                         }

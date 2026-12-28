@@ -116,6 +116,7 @@ impl Engine {
                     epoch: 0,
                     log: std::collections::BTreeMap::new(),
                     chains: super::chains::EstablishedChains::default(),
+                    list_from: super::super::payload::time_bin(state.ticked.expect("ticked")),
                 }))),
             },
         );
@@ -218,6 +219,7 @@ impl Engine {
             send_tag_key: TagKey::from(rng.random32()),
             eph_send_tag_key: TagKey::from(rng.random32()),
         };
+        let list_from = super::super::payload::time_bin(ok.state.ticked.expect("ticked"));
         if let Some(phase) = group_phase_mut(&mut ok.state, ids.conversation_id) {
             *phase = GroupPhase::Live(Box::new(GroupLive {
                 secret: offer.secret,
@@ -235,6 +237,7 @@ impl Engine {
                 epoch: 0,
                 log: std::collections::BTreeMap::new(),
                 chains: super::chains::EstablishedChains::default(),
+                list_from,
             }));
         }
         let _ = sign_pk;
@@ -835,18 +838,20 @@ impl Engine {
             }
             return Ok(());
         }
-        let (persistents, ephemerals, pending, chains) = match group_phase(state, cid) {
+        let (persistents, ephemerals, pending, chains, list_from) = match group_phase(state, cid) {
             Some(GroupPhase::Live(live)) => (
                 live.persistents.clone(),
                 live.ephemerals.clone(),
                 live.pending.clone(),
                 live.chains.clone(),
+                live.list_from,
             ),
             _ => (
                 self.defaults.persistents().to_vec(),
                 self.defaults.ephemerals().to_vec(),
                 Vec::new(),
                 super::chains::EstablishedChains::default(),
+                super::super::payload::time_bin(state.ticked.expect("ticked")),
             ),
         };
         if let Some(phase) = group_phase_mut(state, cid) {
@@ -862,6 +867,7 @@ impl Engine {
                 epoch: roster.epoch,
                 log,
                 chains,
+                list_from,
             }));
         }
         Ok(())
@@ -1301,6 +1307,7 @@ pub(super) fn group_json(
             ("name".into(), Json::String(live.name.as_str().into())),
             ("owner".into(), bstr(&live.owner_signing_pk)),
             ("epoch".into(), Json::Number(live.epoch)),
+            ("list_from".into(), Json::Number(live.list_from.as_u64())),
             (
                 "photo".into(),
                 match &live.photo {
@@ -1444,6 +1451,11 @@ pub(super) fn parse_group(
         epoch,
         log: std::collections::BTreeMap::new(),
         chains: super::chains::EstablishedChains::default(),
+        list_from: match optional_field(m, "list_from") {
+            Some(Json::Number(n)) => super::super::TimeBin::from_u64(*n),
+            Some(_) => return Err(EngineError::MalformedPersist),
+            None => super::super::TimeBin::from_u64(0),
+        },
     })))
 }
 

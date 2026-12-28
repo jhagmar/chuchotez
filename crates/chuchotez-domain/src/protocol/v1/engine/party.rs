@@ -683,6 +683,8 @@ pub(super) struct GroupLive {
     pub(super) epoch: u64,
     pub(super) log: TxLog<LiveGroupTx>,
     pub(super) chains: super::chains::EstablishedChains,
+    /// Hour bin when this group became live. Catch-up lists from here.
+    pub(super) list_from: TimeBin,
 }
 
 /// Incoming group offer.

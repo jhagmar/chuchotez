@@ -230,7 +230,7 @@ impl Engine {
                             let progress = state
                                 .bin_progress
                                 .get(&progress_key(channel, &member.send_tag_key));
-                            let start = catch_up_start(progress, now);
+                            let start = catch_up_start(progress, live.list_from);
                             let mut bins = BTreeSet::new();
                             for n in start.as_u64()..=now.saturating_add(1).as_u64() {
                                 let bin = TimeBin::from_u64(n);

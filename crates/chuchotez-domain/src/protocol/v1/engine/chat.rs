@@ -920,6 +920,7 @@ mod tests {
                     epoch: 0,
                     log: std::collections::BTreeMap::new(),
                     chains: super::super::chains::EstablishedChains::default(),
+                    list_from: crate::protocol::v1::TimeBin::from_u64(0),
                 }))),
             },
         );

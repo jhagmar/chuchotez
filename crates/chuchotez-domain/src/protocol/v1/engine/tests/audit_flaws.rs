@@ -1,6 +1,6 @@
 //! Proofs for protocol and engine flaws found in the audit.
 
-use super::support::{established_pair, invitee_ready, unlock_tick};
+use super::support::{ack_all, established_pair, group_live_pair, invitee_ready, unlock_tick};
 use crate::protocol::v1::payload::VAULT_MAX_UNCOMPRESSED;
 use crate::protocol::v1::{
     Conversation, ConversationRef, EngineError, EngineState, Handshake, HandshakeInvitee, Json,
@@ -553,4 +553,76 @@ fn in_order_ephemeral_packets_past_skip_ahead_open() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn poll_list_keeps_a_group_bin_from_two_hours_ago() {
+    let (mut pair, gid) = group_live_pair();
+    pair.ada = ack_all(&pair.engine, pair.ada);
+    pair.ada = pair
+        .engine
+        .send_text(
+            pair.ada,
+            &pair.rng,
+            ConversationRef {
+                user_id: pair.uid,
+                identity_id: pair.iid,
+                conversation_id: gid,
+            },
+            "old",
+            None,
+        )
+        .expect("send")
+        .state;
+    let writes = pair.engine.poll(&pair.ada).expect("p").write_durable;
+    let old_tag = writes
+        .iter()
+        .find(|w| w.body.len() == 512)
+        .expect("group write")
+        .tag;
+    pair.bob = pair
+        .engine
+        .tick(pair.bob, 1_700_007_200)
+        .expect("later")
+        .state;
+    let list = pair.engine.poll(&pair.bob).expect("poll").list;
+    assert!(
+        list.iter().any(|loc| loc.tag == old_tag),
+        "group poll.list catch-up includes a bin from two hours ago"
+    );
+}
+
+#[test]
+fn group_ingest_opens_a_packet_from_two_hours_ago() {
+    let (mut pair, gid) = group_live_pair();
+    pair.ada = ack_all(&pair.engine, pair.ada);
+    pair.ada = pair
+        .engine
+        .send_text(
+            pair.ada,
+            &pair.rng,
+            ConversationRef {
+                user_id: pair.uid,
+                identity_id: pair.iid,
+                conversation_id: gid,
+            },
+            "old",
+            None,
+        )
+        .expect("send")
+        .state;
+    let writes = pair.engine.poll(&pair.ada).expect("p").write_durable;
+    let old = writes
+        .iter()
+        .find(|w| w.body.len() == 512)
+        .expect("group write")
+        .clone();
+    pair.bob = pair
+        .engine
+        .tick(pair.bob, 1_700_007_200)
+        .expect("later")
+        .state;
+    pair.engine
+        .ingest_packet(pair.bob, &pair.rng, old.channel, old.tag, &old.body)
+        .expect("group packet from two hours ago still opens");
 }
