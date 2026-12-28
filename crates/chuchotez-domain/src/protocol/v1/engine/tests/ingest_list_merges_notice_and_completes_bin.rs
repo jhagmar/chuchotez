@@ -147,7 +147,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
     outside.next_seq = outside.next_seq.saturating_add(1);
     assert_eq!(engine.fold(outside).unwrap_err(), EngineError::WrongPhase);
     let xor_match = PacketPlain::XorAck(PacketXorAck {
-        actor_id: vec![9],
+        actor_id: Vec::new(),
         packet_seq: ingested.state.recv_chain_seq(&cid).expect("rseq"),
         set_xor: super::super::super::chain::set_xor_for(ingested.state.body_pairs(), cid),
     });

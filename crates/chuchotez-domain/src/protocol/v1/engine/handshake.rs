@@ -1101,11 +1101,18 @@ impl Engine {
             }
         }
         let packet_actor = match &opened.packet {
-            PacketPlain::TxFragMore(p) => Some(p.actor_id.as_slice()),
-            PacketPlain::TxFragLast(p) => Some(p.actor_id.as_slice()),
-            _ => None,
+            PacketPlain::TxFragMore(p) => p.actor_id.as_slice(),
+            PacketPlain::TxFragLast(p) => p.actor_id.as_slice(),
+            PacketPlain::XorAck(p) => p.actor_id.as_slice(),
+            PacketPlain::HealHalfXor(p) => p.actor_id.as_slice(),
+            PacketPlain::HealWant(p) => p.actor_id.as_slice(),
+            PacketPlain::HealHave(p) => p.actor_id.as_slice(),
+            PacketPlain::Typing(p) => p.actor_id.as_slice(),
+            PacketPlain::TypingActive(p) => p.actor_id.as_slice(),
+            PacketPlain::Presence(p) => p.actor_id.as_slice(),
+            PacketPlain::PresenceActive(p) => p.actor_id.as_slice(),
         };
-        if packet_actor.is_some_and(|actor_id| !actor_id.is_empty()) {
+        if !packet_actor.is_empty() {
             return Err(EngineError::MalformedPayload);
         }
         let packet_tx = match &opened.packet {
