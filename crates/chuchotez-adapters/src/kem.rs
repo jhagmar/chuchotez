@@ -175,4 +175,23 @@ mod tests {
         assert_eq!(hy_a, hy_b, "Hybrid wrap consumes the first 32 seed bytes");
         assert_ne!(pq_a, pq_b, "PostQuantum wrap consumes all 64 seed bytes");
     }
+
+    #[test]
+    fn post_quantum_wrap_uses_sha256_of_the_seed() {
+        let port = LibcruxKem;
+        let keys = port
+            .generate(Policy::PostQuantum, &KemSeed::from_bytes([3; KEM_SEED_LEN]))
+            .expect("pq");
+        let seed = KemSeed::from_bytes([9; KEM_SEED_LEN]);
+        let (_, ct) = port
+            .wrap(Policy::PostQuantum, keys.public_bytes(), &seed)
+            .expect("wrap");
+        let public =
+            libcrux_kem::PublicKey::decode(libcrux_kem::Algorithm::MlKem768, keys.public_bytes())
+                .expect("pk");
+        let (_, expected) = public
+            .encapsulate_derand(&libcrux_sha2::sha256(seed.as_bytes()))
+            .expect("enc");
+        assert_eq!(ct, expected.encode());
+    }
 }

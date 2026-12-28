@@ -220,7 +220,8 @@ v1 bindings for the functions above.
 
 `keygen` and `wrap` take a 64-byte seed (`random32() || random32()`). Classic
 and Hybrid `keygen` consume the first 32 bytes. PostQuantum `keygen` consumes
-64. `wrap` matches that split. `sign_keygen` takes a 64-byte seed; Classic and
+64. `wrap` matches that split. PostQuantum `wrap` feeds SHA-256 of the
+64-byte seed to ML-KEM-768 encapsulate. `sign_keygen` takes a 64-byte seed; Classic and
 PostQuantum consume the first 32; Hybrid consumes 64. `sign` takes a 32-byte
 seed; Classic ignores it; PostQuantum and Hybrid feed it to ML-DSA-65.
 
