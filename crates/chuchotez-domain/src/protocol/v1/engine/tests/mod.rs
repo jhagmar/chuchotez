@@ -53,6 +53,7 @@ mod poll_listen_and_host_cycle;
 mod poll_queues_and_advertise_json;
 mod query_adt_debug;
 mod query_defaults_wake_and_watermark;
+mod query_local_prefs_are_this_members_prefs;
 mod query_ownership_lists_and_prefs;
 mod ratchet_advertise_wrap_and_mix;
 mod ratchet_mix_stride_and_peer_wrap;

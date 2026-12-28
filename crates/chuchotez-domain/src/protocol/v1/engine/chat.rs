@@ -2,7 +2,7 @@
 
 use super::super::payload::{TxPayload, TxText};
 use super::super::unicode::{is_combining, is_nfc};
-use super::super::{ConversationId, EngineError, Tag, UnixSeconds, Wake};
+use super::super::{Actor, ConversationId, EngineError, Tag, UnixSeconds, Wake};
 use super::Engine;
 use super::helpers::{invitee_intro_for, inviter_intro_for};
 use super::live::local_material;
@@ -193,7 +193,9 @@ impl Engine {
             read_up_to: latest_marker(state, cid, true),
             delivered_up_to: latest_marker(state, cid, false),
             local_prefs: local_prefs(self, state, cid),
-            peer_prefs: peer_prefs(&card.prefs),
+            peer_prefs: peer_prefs(
+                &peer_wire(self, state, cid).unwrap_or_else(|| card.prefs.clone()),
+            ),
             messages: history(state, cid, now),
         }
     }
@@ -222,7 +224,7 @@ pub(super) fn local_prefs(
     state: &EngineState,
     cid: ConversationId,
 ) -> QueryLocalPrefs {
-    let wire = latest_wire(state, cid).unwrap_or_else(|| engine.on_wire_prefs());
+    let wire = local_wire(engine, state, cid).unwrap_or_else(|| engine.on_wire_prefs());
     let peer = peer_prefs(&wire);
     QueryLocalPrefs {
         read_receipts: peer.read_receipts,
@@ -336,6 +338,7 @@ fn apply_peer_profile(state: &EngineState, cid: ConversationId, mut card: PeerCa
     card
 }
 
+#[cfg(test)]
 fn latest_wire(state: &EngineState, cid: ConversationId) -> Option<super::super::OnWirePrefs> {
     let mut best: Option<(u64, u64, [u8; 32], super::super::OnWirePrefs)> = None;
     for (id, tx) in state.body_pairs() {
@@ -354,6 +357,58 @@ fn latest_wire(state: &EngineState, cid: ConversationId) -> Option<super::super:
         }
     }
     best.map(|(_, _, _, prefs)| prefs)
+}
+
+fn latest_wire_if(
+    state: &EngineState,
+    cid: ConversationId,
+    keep: impl Fn(&Actor) -> bool,
+) -> Option<super::super::OnWirePrefs> {
+    let senders = state
+        .established(cid)
+        .map(|chains| chains.chat_senders.clone())
+        .unwrap_or_default();
+    let mut best: Option<(u64, u64, [u8; 32], super::super::OnWirePrefs)> = None;
+    for (id, tx) in state.body_pairs() {
+        if tx.conversation_id != cid {
+            continue;
+        }
+        let TxPayload::Prefs(prefs) = &tx.payload else {
+            continue;
+        };
+        let Some(sender) = senders.get(&id) else {
+            continue;
+        };
+        if !keep(sender) {
+            continue;
+        }
+        let idb = *id.as_bytes();
+        let replace = best.as_ref().is_none_or(|(wall, counter, prev, _)| {
+            (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
+        });
+        if replace {
+            best = Some((tx.hlc.wall_ms, tx.hlc.counter, idb, prefs.clone()));
+        }
+    }
+    best.map(|(_, _, _, prefs)| prefs)
+}
+
+fn local_wire(
+    engine: &Engine,
+    state: &EngineState,
+    cid: ConversationId,
+) -> Option<super::super::OnWirePrefs> {
+    let (actor, _) = local_material(engine, state, cid)?;
+    latest_wire_if(state, cid, |sender| sender == &actor)
+}
+
+fn peer_wire(
+    engine: &Engine,
+    state: &EngineState,
+    cid: ConversationId,
+) -> Option<super::super::OnWirePrefs> {
+    let (actor, _) = local_material(engine, state, cid)?;
+    latest_wire_if(state, cid, |sender| sender != &actor)
 }
 
 fn latest_marker(state: &EngineState, cid: ConversationId, read: bool) -> Option<Tag> {
