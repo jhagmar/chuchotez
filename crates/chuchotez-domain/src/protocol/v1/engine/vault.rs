@@ -201,6 +201,9 @@ impl Engine {
         if members
             .iter()
             .any(|(k, _)| !HEADER_KEYS.contains(&k.as_str()))
+            || HEADER_KEYS
+                .iter()
+                .any(|key| !members.iter().any(|(k, _)| k == key))
         {
             return Err(EngineError::UnlockFailed);
         }

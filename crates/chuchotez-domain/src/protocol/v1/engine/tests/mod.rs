@@ -60,6 +60,7 @@ mod sync_send_kick_and_persist;
 mod sync_set_xor_includes_engine_txs;
 mod tick_user_identity_invite;
 mod ticket_receive_and_notice_bounds;
+mod unlock_refuses_a_header_missing_prf_members;
 mod vault_header_fold_lock_and_rewrap;
 mod vault_persist_records_and_apply;
 mod watermark_expire_live_ack_and_fold_fields;
