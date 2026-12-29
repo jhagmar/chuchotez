@@ -899,6 +899,10 @@ fn group_secret_ct_ok(len: usize) -> bool {
         })
 }
 
+fn sync_dek_ct_ok(len: usize) -> bool {
+    group_secret_ct_ok(len)
+}
+
 fn parse_intro(
     b64u: &dyn Base64Url,
     m: &[(String, Json)],
@@ -1387,9 +1391,11 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         }
         "v1-sync-dek" => {
             extra_ok(m, &["type", "ct"])?;
-            Ok(TxPayload::SyncDek {
-                ct: get_bstr(b64u, m, "ct")?,
-            })
+            let ct = get_bstr(b64u, m, "ct")?;
+            if !sync_dek_ct_ok(ct.len()) {
+                return Err(());
+            }
+            Ok(TxPayload::SyncDek { ct })
         }
         _ => Err(()),
     }

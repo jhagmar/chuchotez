@@ -265,7 +265,15 @@ fn payload_roundtrips() {
     roundtrip(TxPayload::EngineKickDevice {
         device_id: DeviceId::from_bytes([9; 32]),
     });
-    roundtrip(TxPayload::SyncDek { ct: vec![1, 2, 3] });
+    roundtrip(TxPayload::SyncDek {
+        ct: vec![
+            1;
+            crate::protocol::v1::kem_ct_len(crate::protocol::v1::Policy::Classic)
+                + 12
+                + 32
+                + 16
+        ],
+    });
     let wake = Wake::try_new(
         "https://push.example/x",
         &[3u8; 65],

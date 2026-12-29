@@ -327,3 +327,20 @@ fn prefs_parse_refuses_disappear_after_zero() {
         "disappear_after is nil or a positive duration"
     );
 }
+
+#[test]
+fn sync_dek_parse_refuses_a_short_or_oversize_ct() {
+    let short = Json::Object(vec![
+        ("type".into(), Json::String("v1-sync-dek".into())),
+        ("ct".into(), Json::String("01".into())),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &short).is_err(),
+        "TxSyncDek.ct is kem_ct, a 12-byte nonce, and an AEAD of the DEK"
+    );
+    let over = Json::Object(vec![
+        ("type".into(), Json::String("v1-sync-dek".into())),
+        ("ct".into(), Json::String("01".repeat(200))),
+    ]);
+    assert!(payload_from_json(&Hex, &over).is_err());
+}
