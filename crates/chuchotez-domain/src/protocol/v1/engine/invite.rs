@@ -215,6 +215,13 @@ impl Engine {
         persistents: Option<Vec<DurableChannel>>,
     ) -> Result<(MutateOk, ConversationId), EngineError> {
         let now = Self::require_tick(&state)?;
+        if state.users.values().any(|user| {
+            user.identities
+                .iter()
+                .any(|(id, row)| !row.deleted && state.display_name(*id).is_none())
+        }) {
+            return Err(EngineError::WrongPhase);
+        }
         self.ensure_device_keys(&mut state, rng, policy)?;
         if sync_peer_count(&state) >= 4 {
             return Err(EngineError::MemberCap);
