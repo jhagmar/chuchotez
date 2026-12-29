@@ -34,6 +34,9 @@ impl Engine {
         let persistents = persistents.unwrap_or_else(|| defaults.persistents().to_vec());
         super::super::defaults::check_channel_bounds(&persistents, &[])
             .map_err(|_| EngineError::ChannelBounds)?;
+        if state.identity(user_id, identity_id).is_none() {
+            return Err(EngineError::UnknownIds);
+        }
         let identity_policy = self.identity_policy(&state, &user_id, &identity_id)?;
         let conversation_id = ConversationId::from(rng.random32());
         let secret = Secret::from(rng.random32());
@@ -285,11 +288,7 @@ impl Engine {
         rng: &dyn Rng,
         ticket_host_string: &str,
     ) -> Result<(MutateOk, ConversationId), EngineError> {
-        if state
-            .bodies()
-            .iter()
-            .any(|t| matches!(t.payload, TxPayload::EngineCreateUser { .. }))
-        {
+        if !state.users.is_empty() {
             return Err(EngineError::EmptyEngineRequired);
         }
         let now = Self::require_tick(&state)?;
