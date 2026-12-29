@@ -1101,19 +1101,34 @@ impl Engine {
             return Ok(());
         }
         let seed = KemSeed::from_pair(rng.random32(), rng.random32());
-        let (_shared, kem_ct) = self
+        let (shared, kem_ct) = self
             .suite
             .kem()
             .wrap(policy, encaps_pk.as_bytes(), &seed)
             .map_err(|_| EngineError::MalformedPayload)?;
+        if shared.len() != super::super::kem::KEM_SHARED_LEN {
+            return Err(EngineError::MalformedPayload);
+        }
+        let mut bytes = [0u8; 32];
+        bytes.copy_from_slice(&shared);
         let wrap = TxPayload::GroupWrap(TxGroupWrap {
             to: member.signing_pk.clone(),
             from: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
-            kem_ct,
+            kem_ct: kem_ct.clone(),
             advertise_tx,
         });
         let (tx_id, body, _) = self.merge_tx(state, &secret, gid, wrap.clone())?;
         self.remember_sender(state, gid, tx_id);
+        if let Some(chains) = state.established_mut(gid) {
+            chains.ratchet.minted.insert(tx_id);
+            chains.ratchet.known.push(super::chains::KnownShared {
+                wrap_tx: tx_id,
+                shared: Secret::from_bytes(bytes),
+                ct_hash: super::ratchet::digest_tag(self, &kem_ct),
+                from_us: true,
+                encaps_pk: encaps_pk.clone(),
+            });
+        }
         self.post_live(state, rng, gid, &secret, tx_id, &body.payload)?;
         if let Some(dm) = self.dm_with_peer(state, user, identity, member.signing_pk.as_bytes()) {
             let dm_secret = self.conv_secret(state, &dm)?;
