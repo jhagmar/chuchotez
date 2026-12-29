@@ -503,6 +503,18 @@ impl Engine {
         {
             return Ok(persist);
         }
+        if sort == ConversationSort::Group
+            && let Some(live) = super::group::group_live(state, cid)
+        {
+            let priors = live.prior_secrets.clone();
+            for prior in priors {
+                if let Some(persist) =
+                    self.open_established(state, rng, cid, &prior, sort, body, persistent, now)?
+                {
+                    return Ok(persist);
+                }
+            }
+        }
         Err(EngineError::UnknownTag)
     }
 
@@ -719,7 +731,7 @@ impl Engine {
                             catch_up.push(bin);
                         }
                     }
-                    for member in &live.members {
+                    for member in live.members.iter().chain(live.prior_members.iter()) {
                         let key = match channel {
                             LiveChannel::Durable(_) => member.send_tag_key,
                             LiveChannel::Eph(_) => member.eph_send_tag_key,
@@ -1079,7 +1091,13 @@ impl Engine {
                 }
                 return Err(EngineError::Equivocation);
             }
-            if self.tx_id(&secret, &durable.payload) != part.tx_id {
+            if self.tx_id(&secret, &durable.payload) != part.tx_id
+                && !super::group::group_live(state, cid).is_some_and(|live| {
+                    live.prior_secrets
+                        .iter()
+                        .any(|prior| self.tx_id(prior, &durable.payload) == part.tx_id)
+                })
+            {
                 return Err(EngineError::MalformedPayload);
             }
             self.gate_roster_sig(state, cid, &durable.payload)?;
@@ -1200,11 +1218,20 @@ fn group_member_actors(state: &EngineState, cid: ConversationId) -> Vec<Vec<u8>>
             let mut actors: Vec<Vec<u8>> = live
                 .members
                 .iter()
+                .chain(live.prior_members.iter())
                 .map(|member| member.signing_pk.as_bytes().to_vec())
                 .collect();
             let owner = live.owner_signing_pk.as_bytes().to_vec();
             if !actors.iter().any(|actor| actor == &owner) {
                 actors.push(owner);
+            }
+            if let Some(chains) = state.established(cid) {
+                for actor in chains.chat_senders.values() {
+                    let bytes = actor.as_bytes().to_vec();
+                    if !actors.iter().any(|seen| seen == &bytes) {
+                        actors.push(bytes);
+                    }
+                }
             }
             actors
         })

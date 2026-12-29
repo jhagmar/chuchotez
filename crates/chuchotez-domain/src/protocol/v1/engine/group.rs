@@ -110,6 +110,7 @@ impl Engine {
                 kind: IdentityConversation::Group(GroupPhase::Live(Box::new(GroupLive {
                     secret,
                     prior_secrets: Vec::new(),
+                    prior_members: Vec::new(),
                     name,
                     photo,
                     owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
@@ -253,6 +254,7 @@ impl Engine {
         *phase = GroupPhase::Live(Box::new(GroupLive {
             secret: offer.secret,
             prior_secrets: Vec::new(),
+            prior_members: Vec::new(),
             name: offer.name,
             photo: offer.photo,
             owner_signing_pk: offer.owner_signing_pk.clone(),
@@ -346,9 +348,10 @@ impl Engine {
         let (_, _, local_signing, _, _) =
             self.identity_secret(&ok.state, &ids.user_id, &ids.identity_id)?;
         let live = live_mut(&mut ok.state, ids.conversation_id).expect("live");
-        live.members.retain(|m| {
-            m.signing_pk != crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk)
-        });
+        depart_member(
+            live,
+            &crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk),
+        );
         live.epoch = live.epoch.saturating_add(1);
         let mut info = super::super::limits::GROUP_REKEY_INFO.to_vec();
         info.extend_from_slice(signing_pk);
@@ -673,6 +676,7 @@ impl Engine {
             *phase = GroupPhase::Live(Box::new(GroupLive {
                 secret: offer.secret,
                 prior_secrets: Vec::new(),
+                prior_members: Vec::new(),
                 name: offer.name,
                 photo: offer.photo,
                 owner_signing_pk: offer.owner_signing_pk.clone(),
@@ -880,8 +884,7 @@ impl Engine {
             return Ok(());
         }
         if let Some(live) = live_mut(state, cid) {
-            live.members
-                .retain(|member| member.signing_pk != *signing_pk);
+            depart_member(live, signing_pk);
             let mut info = super::super::limits::GROUP_REKEY_INFO.to_vec();
             info.extend_from_slice(signing_pk.as_bytes());
             live.prior_secrets.push(live.secret);
@@ -1411,8 +1414,10 @@ impl Engine {
             return Ok(());
         };
         if let Some(live) = live_mut(state, cid) {
-            live.members
-                .retain(|member| member.signing_pk.as_bytes() != pk);
+            depart_member(
+                live,
+                &crate::protocol::v1::SigningPublicKey::from_bytes(pk.to_vec()),
+            );
         }
         Ok(())
     }
@@ -1441,6 +1446,7 @@ impl Engine {
             chains,
             list_from,
             prior_secrets,
+            prior_members,
             from_offer,
         ) = match group_phase(state, cid) {
             Some(GroupPhase::Live(live)) => (
@@ -1455,6 +1461,7 @@ impl Engine {
                 live.chains.clone(),
                 live.list_from,
                 live.prior_secrets.clone(),
+                live.prior_members.clone(),
                 false,
             ),
             Some(GroupPhase::Offer(offer)) => (
@@ -1468,6 +1475,7 @@ impl Engine {
                 Vec::new(),
                 super::chains::EstablishedChains::default(),
                 super::super::payload::time_bin(state.ticked.expect("ticked")),
+                Vec::new(),
                 Vec::new(),
                 true,
             ),
@@ -1497,10 +1505,26 @@ impl Engine {
                 ephemerals = defaults.ephemerals().to_vec();
             }
         }
+        let mut prior_members = prior_members;
+        if let Some(GroupPhase::Live(live)) = group_phase(state, cid) {
+            for member in &live.members {
+                if !roster
+                    .members
+                    .iter()
+                    .any(|kept| kept.signing_pk == member.signing_pk)
+                    && !prior_members
+                        .iter()
+                        .any(|kept| kept.signing_pk == member.signing_pk)
+                {
+                    prior_members.push(member.clone());
+                }
+            }
+        }
         if let Some(phase) = group_phase_mut(state, cid) {
             *phase = GroupPhase::Live(Box::new(GroupLive {
                 secret,
                 prior_secrets,
+                prior_members,
                 name,
                 photo,
                 owner_signing_pk,
@@ -1862,6 +1886,23 @@ pub(super) fn group_phase_mut(
     None
 }
 
+fn depart_member(live: &mut GroupLive, signing_pk: &SigningPublicKey) {
+    if let Some(index) = live
+        .members
+        .iter()
+        .position(|member| member.signing_pk == *signing_pk)
+    {
+        let member = live.members.remove(index);
+        if !live
+            .prior_members
+            .iter()
+            .any(|kept| kept.signing_pk == member.signing_pk)
+        {
+            live.prior_members.push(member);
+        }
+    }
+}
+
 pub(super) fn group_live(state: &EngineState, cid: ConversationId) -> Option<&GroupLive> {
     match group_phase(state, cid) {
         Some(GroupPhase::Live(live)) => Some(live),
@@ -2031,6 +2072,15 @@ pub(super) fn group_json(
                         .collect(),
                 ),
             ),
+            (
+                "prior_members".into(),
+                Json::Array(
+                    live.prior_members
+                        .iter()
+                        .map(|member| member_json(b64u, member))
+                        .collect(),
+                ),
+            ),
             ("name".into(), Json::String(live.name.as_str().into())),
             ("owner".into(), bstr(&live.owner_signing_pk)),
             ("epoch".into(), Json::Number(live.epoch)),
@@ -2166,6 +2216,10 @@ pub(super) fn parse_group(
                 out
             }
             Some(_) => return Err(EngineError::MalformedPersist),
+            None => Vec::new(),
+        },
+        prior_members: match optional_field(m, "prior_members") {
+            Some(value) => parse_members(b64u, value)?,
             None => Vec::new(),
         },
         name,

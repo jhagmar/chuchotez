@@ -668,6 +668,8 @@ pub(super) struct GroupLive {
     pub(super) secret: Secret,
     /// Secrets from earlier epochs, kept so fold can restore pre-kick txs.
     pub(super) prior_secrets: Vec<Secret>,
+    /// Members who left or were kicked, kept so catch-up can open their earlier packets.
+    pub(super) prior_members: Vec<super::super::payload::GroupMember>,
     pub(super) name: super::super::DisplayName,
     pub(super) photo: Option<super::super::ProfilePic>,
     pub(super) owner_signing_pk: super::super::SigningPublicKey,

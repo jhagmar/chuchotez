@@ -1020,6 +1020,7 @@ mod tests {
                 kind: IdentityConversation::Group(GroupPhase::Live(Box::new(GroupLive {
                     secret: Secret::from_bytes([5; 32]),
                     prior_secrets: Vec::new(),
+                    prior_members: Vec::new(),
                     name: DisplayName::try_from("G").expect("n"),
                     photo: None,
                     owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(
