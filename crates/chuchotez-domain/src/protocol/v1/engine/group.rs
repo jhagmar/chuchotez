@@ -499,7 +499,7 @@ impl Engine {
                 Ok(())
             }
             TxPayload::GroupReject { group_id } => self.note_reject(state, *group_id, sender),
-            TxPayload::GroupWrap(wrap) => self.note_wrap(state, group_cid, wrap),
+            TxPayload::GroupWrap(wrap) => self.note_wrap(state, group_cid, wrap, sender),
             TxPayload::Advertise { .. } => {
                 self.wrap_member_advertise(state, rng, group_cid, sender)
             }
@@ -608,7 +608,7 @@ impl Engine {
                 }
                 self.note_reject(state, *group_id, sender)
             }
-            TxPayload::GroupWrap(wrap) => self.note_wrap(state, group_cid, wrap),
+            TxPayload::GroupWrap(wrap) => self.note_wrap(state, group_cid, wrap, sender),
             TxPayload::Name { name } => {
                 self.note_group_name(state, group_cid, name, sender);
                 Ok(())
@@ -783,10 +783,20 @@ impl Engine {
         state: &mut EngineState,
         cid: ConversationId,
         wrap: &TxGroupWrap,
+        sender: Option<&[u8]>,
     ) -> Result<(), EngineError> {
         let Some((user, identity)) = self.owner_ids(state, cid) else {
             return Ok(());
         };
+        let Some(live) = group_live(state, cid) else {
+            return Ok(());
+        };
+        if wrap.from != live.owner_signing_pk {
+            return Ok(());
+        }
+        if sender.is_some_and(|pk| pk != wrap.from.as_bytes()) {
+            return Ok(());
+        }
         let (policy, _, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
         if wrap.to.as_bytes() != sign_pk.as_slice() {
             return Ok(());
