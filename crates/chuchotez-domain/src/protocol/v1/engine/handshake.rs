@@ -1224,7 +1224,7 @@ impl Engine {
                 let () = self.ack_completed_last(state, rng, persistent, &opened.packet, durable.conversation_id)?;
                 prune_cached_mks(state);
                 let existing = existing.clone();
-                let persist = self.persist_record_from(state, state.next_seq, &existing, &[])?;
+                let persist = self.persist_durable(state, state.next_seq, &existing)?;
                 let seq = state.next_seq;
                 state.persist_log.insert(seq, part.tx_id);
                 state.next_seq = state.next_seq.saturating_add(1);
@@ -1249,7 +1249,7 @@ impl Engine {
             self.ensure_device_keys(state, rng, Policy::Classic)?;
         }
         let seq = state.next_seq;
-        let persist = self.persist_record_from(state, seq, &durable, &[])?;
+        let persist = self.persist_durable(state, seq, &durable)?;
         state.persist_log.insert(seq, part.tx_id);
         state.next_seq = state.next_seq.saturating_add(1);
         let peer_hlc = durable.hlc;

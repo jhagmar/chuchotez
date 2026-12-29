@@ -259,6 +259,42 @@ fn local_handshake_persist_actor_is_empty() {
 }
 
 #[test]
+fn apply_of_peer_confirm_persist_does_not_spawn() {
+    let (mut engine, rng, inv_conf, ie_conf, ids, ie_ids) = confirming_pair();
+    let confirmed = engine
+        .confirm_established(inv_conf, &rng, ids)
+        .expect("inv-conf");
+    let writes: Vec<_> = engine
+        .poll(&confirmed.state)
+        .expect("writes")
+        .write_durable
+        .into_iter()
+        .map(|w| (w.channel, w.tag, w.body))
+        .collect();
+    let mut persist = Vec::new();
+    let mut ingested_state = ie_conf.clone();
+    for write in &writes {
+        let ok = engine
+            .ingest_packet(ingested_state, &rng, write.0.clone(), write.1, &write.2)
+            .expect("ingest");
+        persist.extend(ok.persist);
+        ingested_state = ok.state;
+    }
+    let mut replayed = ie_conf;
+    for rec in &persist {
+        replayed = engine.apply(replayed, rec).expect("apply");
+    }
+    let rows = engine
+        .list_conversations(&replayed, ie_ids.user_id, ie_ids.identity_id)
+        .expect("list");
+    assert!(
+        rows.iter()
+            .all(|row| !matches!(row.conversation, Conversation::DirectMessage(_))),
+        "apply of a peer TxConfirm persist does not spawn the child"
+    );
+}
+
+#[test]
 fn handshake_equivocation_stores_failed_equivocation() {
     let (mut engine, rng, invitee, writes, secret) = invitee_ready();
     let ingested = engine

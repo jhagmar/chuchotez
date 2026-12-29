@@ -396,7 +396,7 @@ impl Engine {
             .keys
             .as_ref()
             .is_some_and(|keys| keys.id == sealer);
-        let handshake_empty = actor.is_none_or(|bytes| bytes.is_empty())
+        let local_handshake_confirm = actor.is_some()
             && matches!(
                 state.sort_of(conversation_id),
                 Some(
@@ -405,7 +405,7 @@ impl Engine {
                 )
             );
         if matches!(payload, TxPayload::Confirm)
-            && (local_actor || (handshake_empty && local_sealer))
+            && (local_actor || (local_handshake_confirm && local_sealer))
         {
             self.spawn_child(state, conversation_id)?;
         }

@@ -476,6 +476,15 @@ impl Engine {
         self.seal_persist_json(state, seq, &Json::Object(members))
     }
 
+    pub(super) fn persist_durable(
+        &self,
+        state: &EngineState,
+        seq: PersistSeq,
+        body: &DurableBody,
+    ) -> Result<Vec<u8>, EngineError> {
+        self.seal_persist_json(state, seq, &durable_body_to_json(self.suite.b64u(), body))
+    }
+
     fn persist_actor(&self, state: &EngineState, body: &DurableBody) -> Vec<u8> {
         match state.sort_of(body.conversation_id) {
             Some(
