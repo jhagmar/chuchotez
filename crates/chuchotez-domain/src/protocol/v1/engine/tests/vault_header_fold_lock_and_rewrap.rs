@@ -78,13 +78,9 @@ fn rewrap_keeps_the_other_vault_secret() {
         .unlock(&prf.header, &UnlockSecret::Prf([8; 32]))
         .expect("PRF wrap opens after a PRF rewrap");
     engine.lock();
-    assert_eq!(
-        engine
-            .unlock(&prf.header, &UnlockSecret::Passphrase("passpass".into()))
-            .unwrap_err(),
-        EngineError::UnlockFailed,
-        "a PRF rewrap mints a fresh salt, so the previous passphrase wrap is dropped"
-    );
+    engine
+        .unlock(&prf.header, &UnlockSecret::Passphrase("passpass".into()))
+        .expect("passphrase wrap stays after a PRF rewrap");
 }
 
 #[test]

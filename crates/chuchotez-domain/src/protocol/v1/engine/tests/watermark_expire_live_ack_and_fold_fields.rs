@@ -129,10 +129,13 @@ fn watermark_expire_live_ack_and_fold_fields() {
     .expect("join");
     let b_xor =
         seal_packet(&engine.suite, &rng, &mk(engine.suite.hmac(), &chain), &xor).expect("sx");
-    let live = engine
-        .ingest_ephemeral_packet(ingested.state.clone(), &rng, eph, w.tag, &b_xor)
-        .expect("live");
-    assert_eq!(live.state.last_acks_snapshot(), before);
+    assert_eq!(
+        engine
+            .ingest_ephemeral_packet(ingested.state.clone(), &rng, eph, w.tag, &b_xor)
+            .unwrap_err(),
+        EngineError::UnknownTag
+    );
+    assert_eq!(ingested.state.last_acks_snapshot(), before);
     let typing = PacketPlain::Typing(PacketTyping {
         actor_id: Vec::new(),
         packet_seq: 0,
