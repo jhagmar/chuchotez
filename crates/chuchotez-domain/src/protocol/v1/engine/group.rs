@@ -39,6 +39,7 @@ impl Engine {
         if contact_conversation_ids.is_empty() || contact_conversation_ids.len() > 31 {
             return Err(EngineError::MemberCap);
         }
+        let _ = Self::require_tick(&state)?;
         let ids = ConversationRef {
             user_id,
             identity_id,
@@ -121,7 +122,7 @@ impl Engine {
                     epoch: 0,
                     log: std::collections::BTreeMap::new(),
                     chains: super::chains::EstablishedChains::default(),
-                    list_from: super::super::payload::time_bin(state.ticked.expect("ticked")),
+                    list_from: super::super::payload::time_bin(Self::require_tick(&state)?),
                 }))),
             },
         );
