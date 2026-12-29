@@ -499,7 +499,7 @@ impl Engine {
         };
         self.absorb_peer_wraps(state, cid);
         if let Some(persist) =
-            self.open_established(state, rng, cid, &secret, sort, body, persistent, now)?
+            self.open_established(state, rng, cid, &secret, sort, body, persistent, now, None)?
         {
             return Ok(persist);
         }
@@ -507,10 +507,21 @@ impl Engine {
             && let Some(live) = super::group::group_live(state, cid)
         {
             let priors = live.prior_secrets.clone();
-            for prior in priors {
-                if let Some(persist) =
-                    self.open_established(state, rng, cid, &prior, sort, body, persistent, now)?
-                {
+            let prior_recv = live.chains.prior_recv.clone();
+            let empty = std::collections::BTreeMap::new();
+            for (i, prior) in priors.into_iter().enumerate() {
+                let recv = prior_recv.get(i).unwrap_or(&empty);
+                if let Some(persist) = self.open_established(
+                    state,
+                    rng,
+                    cid,
+                    &prior,
+                    sort,
+                    body,
+                    persistent,
+                    now,
+                    Some(recv),
+                )? {
                     return Ok(persist);
                 }
             }
@@ -813,7 +824,9 @@ impl Engine {
         body: &[u8],
         persistent: bool,
         now: UnixSeconds,
+        prior_recv: Option<&std::collections::BTreeMap<Actor, SendChain>>,
     ) -> Result<Option<Vec<Vec<u8>>>, EngineError> {
+        let prior = prior_recv.is_some();
         let actors = if sort == ConversationSort::Group {
             group_member_actors(state, cid)
         } else if sort == ConversationSort::Synchronization {
@@ -826,10 +839,14 @@ impl Engine {
             let actor = super::helpers::actor_for(sort, &actor_bytes).expect("actor");
             #[rustfmt::skip]
             let joined = join(self.suite.hmac(), secret, sort, &actor_bytes)?;
-            let start = state
-                .established(cid)
-                .and_then(|chains| chains.recv.get(&actor).cloned())
-                .unwrap_or(joined);
+            let start = if let Some(recv) = prior_recv {
+                recv.get(&actor).cloned().unwrap_or(joined)
+            } else {
+                state
+                    .established(cid)
+                    .and_then(|chains| chains.recv.get(&actor).cloned())
+                    .unwrap_or(joined)
+            };
             if !persistent {
                 let durable_start = start.clone();
                 let eph_start = state
@@ -886,12 +903,20 @@ impl Engine {
                     }
                 }
             } else {
-                let mut cached = state
-                    .established(cid)
-                    .and_then(|chains| chains.skipped_mks.get(&actor).cloned())
-                    .unwrap_or_default();
+                let mut cached = if prior {
+                    Vec::new()
+                } else {
+                    state
+                        .established(cid)
+                        .and_then(|chains| chains.skipped_mks.get(&actor).cloned())
+                        .unwrap_or_default()
+                };
                 cached.retain(|e| e.expires_at > now);
-                let mixed = self.mixed_chain(state, cid, sort, &start, false);
+                let mixed = if prior {
+                    None
+                } else {
+                    self.mixed_chain(state, cid, sort, &start, false)
+                };
                 if let Ok(opened) = open_at(
                     &self.suite,
                     &start,
@@ -908,14 +933,16 @@ impl Engine {
                     }
                     cached.extend(opened.skipped.clone());
                     cached.retain(|e| e.expires_at > now);
-                    let chains = state.established_mut(cid).expect("row");
-                    if cached.is_empty() {
-                        chains.skipped_mks.remove(&actor);
-                    } else {
-                        chains.skipped_mks.insert(actor.clone(), cached);
-                    }
-                    if !opened.from_cache {
-                        chains.recv.insert(actor.clone(), opened.chain);
+                    if !prior {
+                        let chains = state.established_mut(cid).expect("row");
+                        if cached.is_empty() {
+                            chains.skipped_mks.remove(&actor);
+                        } else {
+                            chains.skipped_mks.insert(actor.clone(), cached);
+                        }
+                        if !opened.from_cache {
+                            chains.recv.insert(actor.clone(), opened.chain);
+                        }
                     }
                     let packet_tx = match &opened.packet {
                         PacketPlain::TxFragMore(p) => Some(p.tx_id),

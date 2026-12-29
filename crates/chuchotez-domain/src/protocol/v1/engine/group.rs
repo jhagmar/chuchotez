@@ -353,24 +353,12 @@ impl Engine {
             &crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk),
         );
         live.epoch = live.epoch.saturating_add(1);
-        let mut info = super::super::limits::GROUP_REKEY_INFO.to_vec();
-        info.extend_from_slice(signing_pk);
-        live.prior_secrets.push(live.secret);
-        live.secret = Secret::from_bytes(
-            expand(
-                self.suite.hmac(),
-                &HmacSha256Key::from_bytes(*live.secret.as_bytes()),
-                &info,
-            )
-            .into_bytes(),
-        );
-        live.chains.send.clear();
-        live.chains.recv.clear();
-        #[rustfmt::skip]
-        let chain = super::super::chain::join(self.suite.hmac(), &live.secret, super::super::payload::ConversationSort::Group, &local_signing)?;
-        live.chains
-            .send
-            .insert(crate::protocol::v1::Actor::signing(local_signing), chain);
+        rekey_after_drop(
+            self.suite.hmac(),
+            live,
+            &crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk),
+            Some(local_signing.as_slice()),
+        )?;
         self.post_roster(&mut ok.state, rng, ids)?;
         ok.pings
             .extend(self.fill_ping(&ok.state, ids.conversation_id));
@@ -884,23 +872,15 @@ impl Engine {
             return Ok(());
         }
         if let Some(live) = live_mut(state, cid) {
+            let present = live
+                .members
+                .iter()
+                .any(|member| member.signing_pk == *signing_pk);
             depart_member(live, signing_pk);
-            let mut info = super::super::limits::GROUP_REKEY_INFO.to_vec();
-            info.extend_from_slice(signing_pk.as_bytes());
-            live.prior_secrets.push(live.secret);
-            live.secret = Secret::from_bytes(
-                expand(
-                    self.suite.hmac(),
-                    &HmacSha256Key::from_bytes(*live.secret.as_bytes()),
-                    &info,
-                )
-                .into_bytes(),
-            );
-            live.chains.send.clear();
-            live.chains.recv.clear();
-            if let Some(sign) = local.clone() {
-                let chain = super::super::chain::join(self.suite.hmac(), &live.secret, super::super::payload::ConversationSort::Group, &sign)?;
-                live.chains.send.insert(crate::protocol::v1::Actor::signing(sign), chain); } }
+            if present {
+                rekey_after_drop(self.suite.hmac(), live, signing_pk, local.as_deref())?;
+            }
+        }
         Ok(())
     }
 
@@ -1506,17 +1486,21 @@ impl Engine {
             }
         }
         let mut prior_members = prior_members;
+        let mut dropped = Vec::new();
         if let Some(GroupPhase::Live(live)) = group_phase(state, cid) {
             for member in &live.members {
                 if !roster
                     .members
                     .iter()
                     .any(|kept| kept.signing_pk == member.signing_pk)
-                    && !prior_members
+                {
+                    dropped.push(member.signing_pk.clone());
+                    if !prior_members
                         .iter()
                         .any(|kept| kept.signing_pk == member.signing_pk)
-                {
-                    prior_members.push(member.clone());
+                    {
+                        prior_members.push(member.clone());
+                    }
                 }
             }
         }
@@ -1537,6 +1521,16 @@ impl Engine {
                 chains,
                 list_from,
             }));
+        }
+        if let Some(live) = live_mut(state, cid) {
+            for signing_pk in dropped {
+                rekey_after_drop(
+                    self.suite.hmac(),
+                    live,
+                    &signing_pk,
+                    Some(sign_pk.as_slice()),
+                )?;
+            }
         }
         Ok(())
     }
@@ -1884,6 +1878,40 @@ pub(super) fn group_phase_mut(
         }
     }
     None
+}
+
+fn rekey_after_drop(
+    hmac: &dyn super::super::hmac::HmacSha256,
+    live: &mut GroupLive,
+    signing_pk: &SigningPublicKey,
+    local: Option<&[u8]>,
+) -> Result<(), EngineError> {
+    let mut info = super::super::limits::GROUP_REKEY_INFO.to_vec();
+    info.extend_from_slice(signing_pk.as_bytes());
+    live.prior_secrets.push(live.secret);
+    live.secret = Secret::from_bytes(
+        expand(
+            hmac,
+            &HmacSha256Key::from_bytes(*live.secret.as_bytes()),
+            &info,
+        )
+        .into_bytes(),
+    );
+    live.chains.prior_recv.push(live.chains.recv.clone());
+    live.chains.send.clear();
+    live.chains.recv.clear();
+    if let Some(sign) = local {
+        let chain = super::super::chain::join(
+            hmac,
+            &live.secret,
+            super::super::payload::ConversationSort::Group,
+            sign,
+        )?;
+        live.chains
+            .send
+            .insert(crate::protocol::v1::Actor::signing(sign.to_vec()), chain);
+    }
+    Ok(())
 }
 
 fn depart_member(live: &mut GroupLive, signing_pk: &SigningPublicKey) {

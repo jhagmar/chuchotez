@@ -125,6 +125,8 @@ pub(super) struct EstablishedChains {
     pub(super) presence_at: Option<UnixSeconds>,
     /// Local notification privacy. `None` uses Defaults.
     pub(super) notification_privacy: Option<super::super::NotificationPrivacy>,
+    /// Receive chains from earlier group epochs, aligned with `prior_secrets`.
+    pub(super) prior_recv: Vec<BTreeMap<Actor, SendChain>>,
 }
 
 impl std::ops::Deref for EstablishedChains {

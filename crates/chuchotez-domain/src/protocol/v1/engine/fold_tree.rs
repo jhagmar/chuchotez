@@ -292,7 +292,7 @@ fn identity_chain_json(
             chains.notification_privacy,
         ),
         IdentityConversation::Group(super::party::GroupPhase::Live(live)) => {
-            with_notification_privacy(
+            let mut fields = with_notification_privacy(
                 chains_json(
                     b64u,
                     cid,
@@ -301,7 +301,24 @@ fn identity_chain_json(
                     Some(&live.chains.chat_senders),
                 ),
                 live.chains.notification_privacy,
-            )
+            );
+            fields.push((
+                "prior_recv".into(),
+                Json::Array(
+                    live.chains
+                        .prior_recv
+                        .iter()
+                        .map(|recv| {
+                            Json::Array(
+                                recv.iter()
+                                    .map(|(actor, chain)| chain_to_json(b64u, cid, actor, chain))
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                ),
+            ));
+            fields
         }
         IdentityConversation::Group(_) => Vec::new(),
     }
@@ -777,6 +794,21 @@ fn parse_identity_conv(
         if let super::party::GroupPhase::Live(live) = &mut phase {
             live.chains = established_from(packet, ratchet, chat_senders);
             live.chains.notification_privacy = notification_privacy;
+            if let Some(Json::Array(epochs)) = optional(m, "prior_recv") {
+                for epoch in epochs {
+                    let Json::Array(items) = epoch else {
+                        return Err(EngineError::MalformedPersist);
+                    };
+                    let mut recv = BTreeMap::new();
+                    for item in items {
+                        let (_, actor, chain) = chain_from_json(b64u, item)?;
+                        recv.insert(actor, chain);
+                    }
+                    live.chains.prior_recv.push(recv);
+                }
+            } else if optional(m, "prior_recv").is_some() {
+                return Err(EngineError::MalformedPersist);
+            }
         }
         IdentityConversation::Group(phase)
     } else {
