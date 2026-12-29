@@ -898,7 +898,7 @@ impl Engine {
     /// ack only.
     pub fn ingest_ephemeral_packet(
         &mut self,
-        state: EngineState,
+        mut state: EngineState,
         rng: &dyn Rng,
         channel: EphemeralChannel,
         tag: Tag,
@@ -907,10 +907,31 @@ impl Engine {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
         let hits = self.handshake_hits(&state, HitChannel::Ephemeral(&channel), &tag, now);
-        if !hits.is_empty() {
+        if hits.is_empty() {
+            return self.finish_established(state, rng, LiveChannel::Eph(&channel), &tag, body);
+        }
+        self.reseal_due(&mut state, rng)?;
+        let mut opened = false;
+        let mut persist = Vec::new();
+        for hit in &hits {
+            match self.open_and_merge(&mut state, rng, hit, now, body, false) {
+                Ok(recs) => {
+                    opened = true;
+                    persist.extend(recs);
+                    break;
+                }
+                Err(EngineError::UnknownTag) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if !opened {
             return Err(EngineError::UnknownTag);
         }
-        self.finish_established(state, rng, LiveChannel::Eph(&channel), &tag, body)
+        Ok(MutateOk {
+            state,
+            persist,
+            pings: Vec::new(),
+        })
     }
 
     /// Ack a blob put.
@@ -1080,6 +1101,7 @@ impl Engine {
                 self.observe_ephemeral(state, rng, hit.cid, now, &packet)?;
                 return Ok(Vec::new());
             }
+            return Err(EngineError::UnknownTag);
         }
         let opened = match open_at(
             &self.suite,
