@@ -933,6 +933,9 @@ impl Engine {
         persistent: bool,
         actor: &[u8],
     ) -> Result<Vec<Vec<u8>>, EngineError> {
+        if packet_actor_id(packet) != actor {
+            return Err(EngineError::UnknownTag);
+        }
         if !persistent {
             self.observe_ephemeral(state, rng, cid, now, packet)?;
         } else if let PacketPlain::XorAck(ack) = packet {
@@ -1144,6 +1147,21 @@ pub(super) fn local_material(
     let (user, identity) = state.owner(cid)?;
     let (_, _, signing) = engine.identity_keys(state, &user, &identity)?;
     Some((Actor::signing(signing.clone()), signing))
+}
+
+fn packet_actor_id(packet: &PacketPlain) -> &[u8] {
+    match packet {
+        PacketPlain::TxFragMore(p) => p.actor_id.as_slice(),
+        PacketPlain::TxFragLast(p) => p.actor_id.as_slice(),
+        PacketPlain::XorAck(p) => p.actor_id.as_slice(),
+        PacketPlain::HealHalfXor(p) => p.actor_id.as_slice(),
+        PacketPlain::HealWant(p) => p.actor_id.as_slice(),
+        PacketPlain::HealHave(p) => p.actor_id.as_slice(),
+        PacketPlain::Typing(p) => p.actor_id.as_slice(),
+        PacketPlain::TypingActive(p) => p.actor_id.as_slice(),
+        PacketPlain::Presence(p) => p.actor_id.as_slice(),
+        PacketPlain::PresenceActive(p) => p.actor_id.as_slice(),
+    }
 }
 
 /// Tag keys the peer published in the handshake intro. Listen tags are derived from these.
