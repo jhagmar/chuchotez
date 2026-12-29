@@ -952,6 +952,7 @@ impl Engine {
         } else if let PacketPlain::XorAck(ack) = packet {
             store_durable_last_ack(state, cid, actor, ack.set_xor);
             self.note_set_xor(state, rng, cid, ack.set_xor)?;
+            self.wrap_watermarked_group(state, rng, cid)?;
             return Ok(Vec::new());
         } else if matches!(
             packet,
@@ -1072,6 +1073,7 @@ impl Engine {
                     if persistent && let PacketPlain::TxFragLast(last) = packet {
                         store_durable_last_ack(state, cid, actor, last.set_xor);
                         self.note_set_xor(state, rng, cid, last.set_xor)?;
+                        self.wrap_watermarked_group(state, rng, cid)?;
                     }
                     return Ok(Vec::new());
                 }
@@ -1103,6 +1105,7 @@ impl Engine {
             if persistent && let PacketPlain::TxFragLast(last) = packet {
                 store_durable_last_ack(state, cid, actor, last.set_xor);
                 self.note_set_xor(state, rng, cid, last.set_xor)?;
+                self.wrap_watermarked_group(state, rng, cid)?;
             }
             if matches!(packet, PacketPlain::TxFragLast(_))
                 && let Some(route) = self.live_route(state, cid)

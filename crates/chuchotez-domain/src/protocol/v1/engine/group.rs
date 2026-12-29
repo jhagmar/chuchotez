@@ -10,7 +10,7 @@ use super::super::{
     AeadKey, AeadNonce, ConversationId, DisplayName, EngineError, IdentityId, KemSeed, Policy,
     ProfilePic, Secret, SigningPublicKey, Tag, TagKey, UserId,
 };
-use super::helpers::{invitee_intro_for, inviter_intro_for};
+use super::helpers::{invitee_intro_for, inviter_intro_for, tx_watermarked};
 use super::party::{GroupLive, GroupOffer, GroupPending, GroupPhase, IdentityConversation};
 use super::query::{
     Conversation, ConversationRef, GroupMemberView, GroupPendingView, GroupQuery, MutateOk,
@@ -1019,6 +1019,35 @@ impl Engine {
         self.post_group_wrap(state, rng, gid, &member)
     }
 
+    pub(super) fn wrap_watermarked_group(
+        &self,
+        state: &mut EngineState,
+        rng: &dyn Rng,
+        cid: ConversationId,
+    ) -> Result<(), EngineError> {
+        let Some(live) = group_live(state, cid) else {
+            return Ok(());
+        };
+        let Some((user, identity)) = self.owner_ids(state, cid) else {
+            return Ok(());
+        };
+        let Ok((_, _, sign_pk, _, _)) = self.identity_secret(state, &user, &identity) else {
+            return Ok(());
+        };
+        if live.owner_signing_pk.as_bytes() != sign_pk.as_slice() {
+            return Ok(());
+        }
+        self.post_group_wraps(
+            state,
+            rng,
+            ConversationRef {
+                user_id: user,
+                identity_id: identity,
+                conversation_id: cid,
+            },
+        )
+    }
+
     pub(super) fn post_group_wraps(
         &self,
         state: &mut EngineState,
@@ -1059,6 +1088,9 @@ impl Engine {
             return Ok(());
         };
         if self.wrap_already_posted(state, gid, &member.signing_pk, advertise_tx) {
+            return Ok(());
+        }
+        if !tx_watermarked(state, advertise_tx) {
             return Ok(());
         }
         let live = group_live(state, gid).expect("live");
