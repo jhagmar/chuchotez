@@ -466,6 +466,7 @@ fn apply_folded_accepts_fragment_sets_across_two_conversations() {
     }
     let json = Json::Object(vec![
         ("next_seq".into(), Json::Number(1)),
+        ("fold_seq".into(), Json::Number(0)),
         ("frags".into(), Json::Array(frags)),
     ]);
     let canonical = engine.suite.canonical_json().encode(&json);

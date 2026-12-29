@@ -513,6 +513,7 @@ fn fold_refuses_malformed_snapshot_writes() {
             &engine,
             Json::Object(vec![
                 ("next_seq".into(), Json::Number(1)),
+                ("fold_seq".into(), Json::Number(0)),
                 ("writes".into(), Json::Array(vec![durable_ok])),
                 ("eph_writes".into(), Json::Array(vec![eph_ok])),
             ]),

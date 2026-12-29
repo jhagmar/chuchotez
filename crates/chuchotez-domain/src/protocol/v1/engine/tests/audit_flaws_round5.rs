@@ -817,3 +817,48 @@ fn fold_refuses_seq_u64_max() {
         EngineError::MalformedPersist
     );
 }
+
+fn reseal_fold(
+    engine: &crate::protocol::v1::Engine,
+    snapshot: &[u8],
+    edit: impl FnOnce(&mut Json),
+) -> Vec<u8> {
+    let sealer = DeviceId::from_bytes(snapshot[..32].try_into().expect("s"));
+    let key = engine.vault_key(b"chuchotez/1/fold", sealer).expect("k");
+    let nonce = AeadNonce::from_bytes(snapshot[32..44].try_into().expect("n"));
+    let packed = engine
+        .suite
+        .aead()
+        .open(&key, &nonce, b"", &snapshot[44..])
+        .expect("open");
+    let canonical = engine
+        .suite
+        .compress()
+        .decompress(&packed, crate::protocol::v1::PERSIST_MAX_UNCOMPRESSED)
+        .expect("z");
+    let mut json = engine.suite.canonical_json().decode(&canonical).expect("j");
+    edit(&mut json);
+    let canonical = engine.suite.canonical_json().encode(&json);
+    let packed = engine.suite.compress().compress(&canonical);
+    let ct = engine.suite.aead().seal(&key, &nonce, b"", &packed);
+    let mut snap = snapshot[..44].to_vec();
+    snap.extend_from_slice(&ct);
+    snap
+}
+
+#[test]
+fn apply_folded_refuses_a_snapshot_missing_fold_seq() {
+    let (engine, rng, state) = unlock_tick();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let folded = engine.fold(created.state).expect("fold");
+    let snap = reseal_fold(&engine, &folded.snapshot, |json| {
+        let Json::Object(members) = json else {
+            panic!("snap");
+        };
+        members.retain(|(k, _)| k != "fold_seq");
+    });
+    assert_eq!(
+        engine.apply_folded(&snap).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}

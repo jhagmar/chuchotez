@@ -256,6 +256,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
             &engine,
             Json::Object(vec![
                 ("next_seq".into(), Json::Number(1)),
+                ("fold_seq".into(), Json::Number(0)),
                 (
                     "bins".into(),
                     Json::Array(vec![Json::Object(vec![

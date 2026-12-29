@@ -69,6 +69,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
             &engine,
             Json::Object(vec![
                 ("next_seq".into(), Json::Number(1)),
+                ("fold_seq".into(), Json::Number(0)),
                 ("ticked".into(), Json::Null),
             ]),
             0,
@@ -78,7 +79,10 @@ fn fold_snapshot_header_and_tx_parse_errors() {
     let omitted_tick = engine
         .apply_folded(&seal_fold(
             &engine,
-            Json::Object(vec![("next_seq".into(), Json::Number(2))]),
+            Json::Object(vec![
+                ("next_seq".into(), Json::Number(2)),
+                ("fold_seq".into(), Json::Number(0)),
+            ]),
             0,
         ))
         .expect("omit");

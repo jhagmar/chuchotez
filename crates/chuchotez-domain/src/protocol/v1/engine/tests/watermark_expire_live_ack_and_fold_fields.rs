@@ -407,6 +407,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
             &engine,
             Json::Object(vec![
                 ("next_seq".into(), Json::Number(0)),
+                ("fold_seq".into(), Json::Number(0)),
                 (
                     "users".into(),
                     Json::Array(vec![Json::Object(vec![

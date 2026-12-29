@@ -492,7 +492,6 @@ impl Engine {
         let mut state = EngineState::new();
         state.next_seq = PersistSeq::from_u64(*next_seq);
         state.fold_seq = match get("fold_seq") {
-            None => 0,
             Some(Json::Number(n)) => *n,
             _ => return Err(EngineError::MalformedPersist),
         };
