@@ -820,6 +820,10 @@ impl Engine {
         if let Some(chains) = state.established_mut(cid)
             && let Some(wrap_tx) = wrap_tx
         {
+            chains
+                .ratchet
+                .unused
+                .retain(|sk| sk.tx_id != wrap.advertise_tx);
             chains.ratchet.known.push(super::chains::KnownShared {
                 wrap_tx,
                 shared: crate::protocol::v1::Secret::from_bytes(bytes),
