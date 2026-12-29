@@ -342,6 +342,13 @@ impl Engine {
         }) {
             return Err(EngineError::WrongPhase);
         }
+        if group_live(&state, ids.conversation_id).is_some_and(|live| {
+            !live.members.iter().any(|member| {
+                member.signing_pk == crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk)
+            })
+        }) {
+            return Err(EngineError::WrongPhase);
+        }
         let payload = TxPayload::GroupKick {
             signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk.to_vec()),
         };
