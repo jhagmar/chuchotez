@@ -31,8 +31,11 @@ fn ingest_list_sync_fragments_and_helpers() {
     let (created, iid) = engine
         .create_identity(created.state, &rng, uid, Policy::Classic)
         .expect("id");
+    let named = engine
+        .set_display_name(created.state, &rng, uid, iid, "Ada")
+        .expect("name");
     let (invited, cid) = engine
-        .create_invite(created.state, &rng, uid, iid, 1_800_000_000, None)
+        .create_invite(named.state, &rng, uid, iid, 1_800_000_000, None)
         .expect("inv");
     let ids = ConversationRef {
         user_id: uid,

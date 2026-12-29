@@ -131,6 +131,10 @@ fn tick_user_identity_invite() {
     let _ = snap.persist();
     let _ = snap.pings();
     let restored = engine.apply_folded(&snap.snapshot).expect("fold");
+    let restored = engine
+        .set_display_name(restored, &rng, uid, iid, "Ada")
+        .expect("rename")
+        .state;
     assert!(invited.state.send_chain_seq(&cid).unwrap() >= 1);
     assert_eq!(
         invited.state.send_chain_seq(&cid),
