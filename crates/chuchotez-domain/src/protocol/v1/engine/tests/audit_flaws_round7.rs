@@ -123,8 +123,9 @@ fn apply_reloads_a_notice_when_two_tickets_share_channels_and_expiry() {
     for rec in ingested.persist() {
         replayed = engine.apply(replayed, rec).expect("apply notice");
     }
+    let _ = local_b;
     match engine
-        .get_conversation(&replayed, uid, iid, local_b)
+        .get_conversation(&replayed, uid, iid, cid_b)
         .expect("row")
     {
         Conversation::HandshakeDm(Handshake::Invitee(
@@ -278,7 +279,7 @@ fn ingest_ephemeral_packet_ignores_a_handshake_durable_notice() {
             &notice.iter().map(|w| w.body.clone()).collect::<Vec<_>>(),
         )
         .expect("notice");
-    let local = engine
+    let _local = engine
         .list_conversations(&ingested.state, ie_uid, ie_iid)
         .expect("list")
         .into_iter()

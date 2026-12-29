@@ -473,6 +473,12 @@ impl Engine {
             "actor".into(),
             super::super::codec::bstr(self.suite.b64u(), actor),
         ));
+        if let Some(tx_id) = self.persist_tx_id(state, body) {
+            members.push((
+                "tx_id".into(),
+                super::super::codec::bstr(self.suite.b64u(), tx_id.as_bytes()),
+            ));
+        }
         self.seal_persist_json(state, seq, &Json::Object(members))
     }
 
@@ -482,7 +488,26 @@ impl Engine {
         seq: PersistSeq,
         body: &DurableBody,
     ) -> Result<Vec<u8>, EngineError> {
-        self.seal_persist_json(state, seq, &durable_body_to_json(self.suite.b64u(), body))
+        #[rustfmt::skip]
+        let Json::Object(mut members) = durable_body_to_json(self.suite.b64u(), body) else { return Err(EngineError::MalformedPersist); };
+        if let Some(tx_id) = self.persist_tx_id(state, body) {
+            members.push((
+                "tx_id".into(),
+                super::super::codec::bstr(self.suite.b64u(), tx_id.as_bytes()),
+            ));
+        }
+        self.seal_persist_json(state, seq, &Json::Object(members))
+    }
+
+    fn persist_tx_id(&self, state: &EngineState, body: &DurableBody) -> Option<Tag> {
+        let secret = if super::helpers::is_engine_payload(&body.payload) {
+            self.engine_secret().ok()?
+        } else if let Ok(secret) = self.conv_secret(state, &body.conversation_id) {
+            secret
+        } else {
+            state.ticket(body.conversation_id)?.secret
+        };
+        Some(self.tx_id(&secret, &body.payload))
     }
 
     fn persist_actor(&self, state: &EngineState, body: &DurableBody) -> Vec<u8> {

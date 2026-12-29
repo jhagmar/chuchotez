@@ -1587,7 +1587,7 @@ sealer_id  byte[32]
 nonce      byte[12]   "PS01" || be<64>u(seq)
 record     = sealer_id || nonce || lock(persist_key, nonce, PersistPlain)
 PersistPlain = DurableBody / PersistBody / LocalInviteeIntro / LocalInviterIntro
-PersistBody = DurableBody fields plus `actor` (packet `actor_id`; empty on a handshake)
+PersistBody = DurableBody fields plus `actor` (packet `actor_id`; empty on a handshake) and `tx_id`
 ```
 
 ```

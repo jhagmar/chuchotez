@@ -70,9 +70,6 @@ impl Engine {
             hlc: state.mint_hlc(now),
             payload,
         };
-        let persist = self.persist_record(&state, state.next_seq, &body)?;
-        state.persist_log.insert(state.next_seq, tx_id);
-        state.next_seq = state.next_seq.saturating_add(1);
         state.put_dm_inviter(
             user_id,
             identity_id,
@@ -83,6 +80,9 @@ impl Engine {
                 list_from: time_bin(now),
             },
         );
+        let persist = self.persist_record(&state, state.next_seq, &body)?;
+        state.persist_log.insert(state.next_seq, tx_id);
+        state.next_seq = state.next_seq.saturating_add(1);
         state.insert_body(tx_id, body)?;
         #[rustfmt::skip]
         self.post_handshake_packets(&mut state, rng, conversation_id, &secret, tx_id)?;
@@ -262,9 +262,6 @@ impl Engine {
             hlc: state.mint_hlc(now),
             payload,
         };
-        let persist = self.persist_record(&state, state.next_seq, &body)?;
-        state.persist_log.insert(state.next_seq, tx_id);
-        state.next_seq = state.next_seq.saturating_add(1);
         let ticket = Ticket {
             secret,
             persistents: persistents.clone(),
@@ -278,6 +275,9 @@ impl Engine {
                 list_from: time_bin(now),
             },
         );
+        let persist = self.persist_record(&state, state.next_seq, &body)?;
+        state.persist_log.insert(state.next_seq, tx_id);
+        state.next_seq = state.next_seq.saturating_add(1);
         state.insert_body(tx_id, body)?;
         state.device.name = Some(name);
         #[rustfmt::skip]
