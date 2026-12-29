@@ -198,12 +198,14 @@ impl Engine {
                 self.note_presence_from(state, cid, &packet.actor_id, now);
             }
             super::super::payload::PacketPlain::PresenceActive(packet) => {
-                self.note_presence_from(
-                    state,
-                    cid,
-                    &packet.actor_id,
-                    UnixSeconds::from_u64(packet.last_active),
-                );
+                let at = UnixSeconds::from_u64(packet.last_active);
+                self.note_presence_from(state, cid, &packet.actor_id, at);
+                if let Some(actor) = typing_actor(state, cid, &packet.actor_id)
+                    && let Some(chains) = state.established_mut(cid)
+                    && let Some(note) = chains.typing.get_mut(&actor)
+                {
+                    note.at = at;
+                }
             }
             _ => {}
         }
