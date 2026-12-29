@@ -710,6 +710,7 @@ impl Engine {
     ) -> Result<Vec<Vec<u8>>, EngineError> {
         let cid = conversation_id;
         if state.party(conversation_id).map(|p| p.kind()) == Some(PhaseKind::InviteCreated)
+            && invitee_intro_for(state, conversation_id).is_some()
             && let Some(mut party) = state.party_mut(cid)
             && let Some(inviter) = party.inviter_mut()
         {
