@@ -957,3 +957,36 @@ fn apply_folded_refuses_next_seq_u64_max() {
         EngineError::MalformedPersist
     );
 }
+
+fn strip_group_persistents(json: &mut Json) {
+    match json {
+        Json::Object(members) => {
+            if members.iter().any(|(k, _)| k == "epoch") {
+                members.retain(|(k, _)| k != "persistents");
+            }
+            for (_, v) in members.iter_mut() {
+                strip_group_persistents(v);
+            }
+        }
+        Json::Array(items) => {
+            for item in items {
+                strip_group_persistents(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn fold_refuses_a_live_group_missing_persistents() {
+    let (pair, _) = group_live_pair();
+    let mut state = pair.ada.clone();
+    state.persist_log.clear();
+    state.cover_last_acks();
+    let folded = pair.engine.fold(state).expect("fold");
+    let snap = reseal_fold(&pair.engine, &folded.snapshot, strip_group_persistents);
+    assert_eq!(
+        pair.engine.apply_folded(&snap).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}

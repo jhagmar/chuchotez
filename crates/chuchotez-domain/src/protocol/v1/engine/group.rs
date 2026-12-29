@@ -2049,11 +2049,8 @@ pub(super) fn parse_group(
                 field("owner_eph_send_tag_key")?,
             )?),
             from_conversation_id: from,
-            persistents: match optional_field(m, "persistents") {
-                Some(value) => super::super::codec::parse_durable_list(value)
-                    .map_err(|_| EngineError::MalformedPersist)?,
-                None => Vec::new(),
-            },
+            persistents: super::super::codec::parse_durable_list(field("persistents")?)
+                .map_err(|_| EngineError::MalformedPersist)?,
             ephemerals: match optional_field(m, "ephemerals") {
                 Some(value) => super::super::codec::parse_ephemeral_list(value)
                     .map_err(|_| EngineError::MalformedPersist)?,
@@ -2091,11 +2088,8 @@ pub(super) fn parse_group(
             ),
         },
         owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(owner),
-        persistents: match optional_field(m, "persistents") {
-            Some(value) => super::super::codec::parse_durable_list(value)
-                .map_err(|_| EngineError::MalformedPersist)?,
-            None => Vec::new(),
-        },
+        persistents: super::super::codec::parse_durable_list(field("persistents")?)
+            .map_err(|_| EngineError::MalformedPersist)?,
         ephemerals: match optional_field(m, "ephemerals") {
             Some(value) => super::super::codec::parse_ephemeral_list(value)
                 .map_err(|_| EngineError::MalformedPersist)?,
@@ -2327,6 +2321,12 @@ mod tests {
                         Json::String(b64.encode(&[5; 32])),
                     ),
                     ("from".into(), Json::String(b64.encode(&[3; 32]))),
+                    (
+                        "persistents".into(),
+                        Json::Array(vec![super::super::super::codec::durable_json(
+                            &crate::protocol::v1::fixtures::sample_durable(),
+                        )]),
+                    ),
                 ])
             )
             .is_ok()
@@ -2371,6 +2371,12 @@ mod tests {
                     ),
                     ("from".into(), Json::String(b64.encode(&[3; 32]))),
                     ("photo".into(), Json::Null),
+                    (
+                        "persistents".into(),
+                        Json::Array(vec![super::super::super::codec::durable_json(
+                            &crate::protocol::v1::fixtures::sample_durable(),
+                        )]),
+                    ),
                 ])
             )
             .is_ok()
@@ -2400,6 +2406,9 @@ mod tests {
             )
             .is_err()
         );
+        let persistents = Json::Array(vec![super::super::super::codec::durable_json(
+            &crate::protocol::v1::fixtures::sample_durable(),
+        )]);
         let bare = parse_group(
             b64,
             &Json::Object(vec![
@@ -2407,6 +2416,7 @@ mod tests {
                 ("name".into(), Json::String("G".into())),
                 ("owner".into(), Json::String(b64.encode(&[2; 32]))),
                 ("epoch".into(), Json::Number(1)),
+                ("persistents".into(), persistents.clone()),
             ]),
         )
         .expect("bare");
@@ -2415,7 +2425,7 @@ mod tests {
             super::GroupPhase::Live(ref live)
                 if live.members.is_empty()
                     && live.photo.is_none()
-                    && live.persistents.is_empty()
+                    && live.persistents.len() == 1
                     && live.ephemerals.is_empty()
                     && live.pending.is_empty()
         ));
@@ -2426,6 +2436,9 @@ mod tests {
                 ("owner".into(), Json::String(b64.encode(&[2; 32]))),
                 ("epoch".into(), Json::Number(1)),
             ];
+            if extra.iter().all(|(k, _)| k != "persistents") {
+                members.push(("persistents".into(), persistents.clone()));
+            }
             members.extend(extra);
             Json::Object(members)
         };
