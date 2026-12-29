@@ -57,6 +57,7 @@ fn fingerprint_payloads(
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum HitChannel<'a> {
     Durable(&'a DurableChannel),
     Ephemeral(&'a EphemeralChannel),
@@ -980,16 +981,7 @@ impl Engine {
             }
             for bin in bins {
                 let invite = invite_tag(self.suite.hmac(), secret.as_bytes(), bin);
-                let persist = sort.persist_label().is_some_and(|label| {
-                    inviter_intro_for(state, cid).is_some_and(|intro| {
-                        super::live::bin_tag(self.suite.hmac(), intro.send_tag_key, label, bin)
-                            == *tag
-                    }) || invitee_intro_for(state, cid).is_some_and(|intro| {
-                        super::live::bin_tag(self.suite.hmac(), intro.send_tag_key, label, bin)
-                            == *tag
-                    })
-                });
-                if invite == *tag || persist {
+                if invite == *tag {
                     hits.push(HandshakeHit {
                         cid,
                         secret,
@@ -997,6 +989,40 @@ impl Engine {
                         bin,
                         tag_key,
                     });
+                }
+            }
+            if let (HitChannel::Durable(d), Some(label)) = (channel, sort.persist_label()) {
+                let mut persist_keys = Vec::new();
+                if let Some(intro) = inviter_intro_for(state, cid) {
+                    persist_keys.push(intro.send_tag_key);
+                }
+                if let Some(intro) = invitee_intro_for(state, cid) {
+                    persist_keys.push(intro.send_tag_key);
+                }
+                for persist_key in persist_keys {
+                    let progress_key_tag =
+                        handshake_persist_progress_key(self.suite.hmac(), persist_key, label);
+                    let progress = state.bin_progress.get(&progress_key(d, &progress_key_tag));
+                    let start = catch_up_start(progress, row.party.list_from());
+                    let mut persist_bins: BTreeSet<TimeBin> = BTreeSet::new();
+                    for n in start.as_u64()..=end.as_u64() {
+                        persist_bins.insert(TimeBin::from_u64(n));
+                    }
+                    for bin in listen_bins(w) {
+                        persist_bins.insert(bin);
+                    }
+                    for bin in persist_bins {
+                        if super::live::bin_tag(self.suite.hmac(), persist_key, label, bin) == *tag
+                        {
+                            hits.push(HandshakeHit {
+                                cid,
+                                secret,
+                                sort,
+                                bin,
+                                tag_key: progress_key_tag,
+                            });
+                        }
+                    }
                 }
             }
         }

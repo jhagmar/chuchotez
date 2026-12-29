@@ -102,7 +102,9 @@ impl Engine {
                     persist_keys.push(intro.send_tag_key);
                 }
                 for send_tag_key in persist_keys {
-                    let progress = state.bin_progress.get(&progress_key(ch, &send_tag_key));
+                    let progress_tag =
+                        handshake_persist_progress_key(self.suite.hmac(), send_tag_key, label);
+                    let progress = state.bin_progress.get(&progress_key(ch, &progress_tag));
                     let start = catch_up_start(progress, list_from);
                     let mut bins = BTreeSet::new();
                     for n in start.as_u64()..=w.saturating_add(1).as_u64() {

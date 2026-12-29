@@ -1194,3 +1194,71 @@ fn wrap_dek_hybrid_keys_survive_create_user() {
         .len();
     assert_eq!(len, crate::protocol::v1::kem_pk_len(Policy::Hybrid));
 }
+
+#[test]
+fn persist_catch_up_ingest_opens_after_two_hours() {
+    let (mut engine, rng, inv, ie, ids, ie_ids) = confirming_pair();
+    let confirmed = engine.confirm_established(inv, &rng, ids).expect("confirm");
+    let writes = engine.poll(&confirmed.state).expect("p").write_durable;
+    let later = engine
+        .tick(ie, 1_700_000_000 + 2 * 3600)
+        .expect("roll")
+        .state;
+    let poll = engine.poll(&later).expect("poll");
+    let intro =
+        super::super::helpers::inviter_intro_for(&later, ie_ids.conversation_id).expect("intro");
+    let confirm_bin = crate::protocol::v1::payload::time_bin(
+        crate::protocol::v1::UnixSeconds::from_u64(1_700_000_000),
+    );
+    let tag = super::super::live::bin_tag(
+        engine.suite.hmac(),
+        intro.send_tag_key,
+        ConversationSort::HandshakeDm
+            .persist_label()
+            .expect("label"),
+        confirm_bin,
+    );
+    let loc = poll.list.iter().find(|loc| loc.tag == tag).expect("loc");
+    let bodies: Vec<_> = writes
+        .iter()
+        .filter(|w| w.tag == tag)
+        .map(|w| w.body.clone())
+        .collect();
+    engine
+        .ingest_list(later, &rng, loc.channel.clone(), tag, &bodies)
+        .expect("catch-up");
+}
+
+#[test]
+fn persist_tag_list_completes_send_tag_progress() {
+    let (mut engine, rng, inv, ie, ids, ie_ids) = confirming_pair();
+    let _ = engine.confirm_established(inv, &rng, ids).expect("confirm");
+    let poll = engine.poll(&ie).expect("poll");
+    let intro =
+        super::super::helpers::inviter_intro_for(&ie, ie_ids.conversation_id).expect("intro");
+    let confirm_bin = crate::protocol::v1::payload::time_bin(
+        crate::protocol::v1::UnixSeconds::from_u64(1_700_000_000),
+    );
+    let tag = super::super::live::bin_tag(
+        engine.suite.hmac(),
+        intro.send_tag_key,
+        ConversationSort::HandshakeDm
+            .persist_label()
+            .expect("label"),
+        confirm_bin,
+    );
+    let loc = poll.list.iter().find(|loc| loc.tag == tag).expect("loc");
+    let listed = engine
+        .ingest_list(ie, &rng, loc.channel.clone(), tag, &[])
+        .expect("list")
+        .state;
+    let later = engine
+        .tick(listed, 1_700_000_000 + 2 * 3600)
+        .expect("roll")
+        .state;
+    let poll = engine.poll(&later).expect("poll2");
+    assert!(
+        poll.list.iter().all(|row| row.tag != tag),
+        "completed PersistTag leaves catch-up"
+    );
+}

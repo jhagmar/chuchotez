@@ -223,6 +223,23 @@ pub(super) fn progress_key(channel: &DurableChannel, tag_key: &TagKey) -> BinKey
     }
 }
 
+pub(super) fn handshake_persist_progress_key(
+    hmac: &dyn HmacSha256,
+    send_tag_key: TagKey,
+    label: &[u8],
+) -> TagKey {
+    let mut info = label.to_vec();
+    info.extend_from_slice(send_tag_key.as_bytes());
+    TagKey::from_bytes(
+        expand(
+            hmac,
+            &HmacSha256Key::from_bytes(*send_tag_key.as_bytes()),
+            &info,
+        )
+        .into_bytes(),
+    )
+}
+
 pub(super) fn bin_complete(progress: Option<&BinProgress>, bin: TimeBin) -> bool {
     let Some(p) = progress else {
         return false;
