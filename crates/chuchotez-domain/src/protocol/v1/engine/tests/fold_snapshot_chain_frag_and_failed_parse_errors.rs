@@ -43,6 +43,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "skipped_mks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -70,6 +71,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "skipped_mks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -97,6 +99,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "frags".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -116,6 +119,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "frags".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -143,6 +147,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "frags".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -174,6 +179,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -194,6 +200,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -215,6 +222,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -236,6 +244,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -256,6 +265,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
             &engine,
             Json::Object(vec![
                 ("next_seq".into(), Json::Number(1)),
+                ("type".into(), Json::String("v1-engine-snapshot".into())),
                 ("fold_seq".into(), Json::Number(0)),
                 (
                     "bins".into(),
@@ -276,6 +286,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -297,6 +308,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("failed".into(), Json::Bool(true)),
                 ]),
                 0
@@ -310,6 +322,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("owners".into(), Json::Bool(true)),
                 ]),
                 0
@@ -323,6 +336,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("inviters".into(), Json::Bool(true)),
                 ]),
                 0
@@ -336,6 +350,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("intake".into(), Json::Bool(true)),
                 ]),
                 0
@@ -349,6 +364,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("shared_inviter".into(), Json::Bool(true)),
                 ]),
                 0
@@ -362,6 +378,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("established".into(), Json::Bool(true)),
                 ]),
                 0
@@ -375,6 +392,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("shared_invitee".into(), Json::Bool(true)),
                 ]),
                 0
@@ -388,6 +406,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "established".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -408,6 +427,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "established".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -427,6 +447,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "established".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -448,6 +469,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("established".into(), Json::Array(vec![Json::Bool(true)])),
                 ]),
                 0
@@ -461,6 +483,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("shared_inviter".into(), Json::Array(vec![Json::Bool(true)])),
                 ]),
                 0
@@ -474,6 +497,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("intake".into(), Json::Array(vec![Json::Bool(true)])),
                 ]),
                 0
@@ -487,6 +511,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("failed".into(), Json::Array(vec![Json::Bool(true)])),
                 ]),
                 0
@@ -500,6 +525,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("owners".into(), Json::Array(vec![Json::Bool(true)])),
                 ]),
                 0
@@ -513,6 +539,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "failed".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -532,6 +559,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "failed".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -552,6 +580,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("device_enc".into(), Json::Bool(true)),
                 ]),
                 0
@@ -565,6 +594,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "failed".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -584,6 +614,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "failed".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -603,6 +634,7 @@ fn fold_snapshot_chain_frag_and_failed_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "failed".into(),
                         Json::Array(vec![Json::Object(vec![

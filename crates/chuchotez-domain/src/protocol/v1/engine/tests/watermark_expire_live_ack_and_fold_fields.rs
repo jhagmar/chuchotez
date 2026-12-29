@@ -241,6 +241,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("last_acks".into(), Json::Number(1)),
                 ]),
                 0
@@ -254,6 +255,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("persist_log".into(), Json::Number(1)),
                 ]),
                 0
@@ -267,6 +269,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("last_acks".into(), Json::Array(vec![Json::Number(1)])),
                 ]),
                 0
@@ -280,6 +283,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("persist_log".into(), Json::Array(vec![Json::Number(1)])),
                 ]),
                 0
@@ -294,6 +298,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "last_acks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -313,6 +318,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "last_acks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -332,6 +338,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "last_acks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -352,6 +359,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "persist_log".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -371,6 +379,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "persist_log".into(),
                         Json::Array(vec![Json::Object(vec![("seq".into(), Json::Number(1))])])
@@ -388,6 +397,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "tickets".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -407,6 +417,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
             &engine,
             Json::Object(vec![
                 ("next_seq".into(), Json::Number(0)),
+                ("type".into(), Json::String("v1-engine-snapshot".into())),
                 ("fold_seq".into(), Json::Number(0)),
                 (
                     "users".into(),

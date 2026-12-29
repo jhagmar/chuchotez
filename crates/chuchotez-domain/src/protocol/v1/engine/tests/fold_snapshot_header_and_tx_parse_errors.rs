@@ -57,6 +57,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("ticked".into(), Json::Bool(true)),
                 ]),
                 0
@@ -69,6 +70,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
             &engine,
             Json::Object(vec![
                 ("next_seq".into(), Json::Number(1)),
+                ("type".into(), Json::String("v1-engine-snapshot".into())),
                 ("fold_seq".into(), Json::Number(0)),
                 ("ticked".into(), Json::Null),
             ]),
@@ -81,6 +83,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
             &engine,
             Json::Object(vec![
                 ("next_seq".into(), Json::Number(2)),
+                ("type".into(), Json::String("v1-engine-snapshot".into())),
                 ("fold_seq".into(), Json::Number(0)),
             ]),
             0,
@@ -93,6 +96,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("txs".into(), Json::Array(vec![Json::Number(1)])),
                 ]),
                 0
@@ -106,6 +110,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "txs".into(),
                         Json::Array(vec![Json::Object(vec![("tx_id".into(), Json::Number(1))])])
@@ -122,6 +127,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("tickets".into(), Json::Array(vec![Json::Number(1)])),
                 ]),
                 0
@@ -135,6 +141,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "tickets".into(),
                         Json::Array(vec![Json::Object(vec![(
@@ -154,6 +161,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("chains".into(), Json::Number(1)),
                 ]),
                 0
@@ -167,6 +175,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("chains".into(), Json::Array(vec![Json::Null])),
                 ]),
                 0
@@ -180,6 +189,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("recv_chains".into(), Json::Number(1)),
                     ("eph_recv_chains".into(), Json::Number(1)),
                 ]),
@@ -194,6 +204,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("skipped_mks".into(), Json::Number(1)),
                 ]),
                 0
@@ -207,6 +218,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("skipped_mks".into(), Json::Array(vec![Json::Null])),
                 ]),
                 0
@@ -220,6 +232,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "skipped_mks".into(),
                         Json::Array(vec![Json::Object(vec![(
@@ -239,6 +252,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("frags".into(), Json::Number(1)),
                 ]),
                 0
@@ -252,6 +266,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("frags".into(), Json::Array(vec![Json::Null])),
                 ]),
                 0
@@ -265,6 +280,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("bins".into(), Json::Number(1)),
                 ]),
                 0
@@ -278,6 +294,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("bins".into(), Json::Array(vec![Json::Null])),
                 ]),
                 0
@@ -291,6 +308,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![("channel".into(), Json::Null)])])
@@ -307,6 +325,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "skipped_mks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -327,6 +346,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "skipped_mks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -347,6 +367,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "frags".into(),
                         Json::Array(vec![Json::Object(vec![("tx_id".into(), Json::Number(1))])])
@@ -363,6 +384,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "frags".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -384,6 +406,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "frags".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -405,6 +428,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "frags".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -426,6 +450,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -453,6 +478,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -482,6 +508,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "skipped_mks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -508,6 +535,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "skipped_mks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -528,6 +556,7 @@ fn fold_snapshot_header_and_tx_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "skipped_mks".into(),
                         Json::Array(vec![Json::Object(vec![

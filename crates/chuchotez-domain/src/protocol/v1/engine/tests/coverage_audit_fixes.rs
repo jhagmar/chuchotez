@@ -406,6 +406,7 @@ fn persist_apply_and_fold_error_edges() {
         &engine,
         Json::Object(vec![
             ("next_seq".into(), Json::Number(1)),
+            ("type".into(), Json::String("v1-engine-snapshot".into())),
             ("fold_seq".into(), Json::String("nope".into())),
         ]),
     );
@@ -417,6 +418,7 @@ fn persist_apply_and_fold_error_edges() {
         &engine,
         Json::Object(vec![
             ("next_seq".into(), Json::Number(1)),
+            ("type".into(), Json::String("v1-engine-snapshot".into())),
             ("shared_inviter".into(), Json::Null),
         ]),
     );

@@ -500,6 +500,7 @@ fn fold_refuses_malformed_snapshot_writes() {
     for (key, value) in cases {
         let json = Json::Object(vec![
             ("next_seq".into(), Json::Number(1)),
+            ("type".into(), Json::String("v1-engine-snapshot".into())),
             (key.into(), value),
         ]);
         assert_eq!(
@@ -513,6 +514,7 @@ fn fold_refuses_malformed_snapshot_writes() {
             &engine,
             Json::Object(vec![
                 ("next_seq".into(), Json::Number(1)),
+                ("type".into(), Json::String("v1-engine-snapshot".into())),
                 ("fold_seq".into(), Json::Number(0)),
                 ("writes".into(), Json::Array(vec![durable_ok])),
                 ("eph_writes".into(), Json::Array(vec![eph_ok])),

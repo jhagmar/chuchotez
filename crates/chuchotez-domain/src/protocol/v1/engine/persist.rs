@@ -516,6 +516,10 @@ impl Engine {
             return Err(EngineError::MalformedPersist);
         }
         let get = |k: &str| members.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+        match get("type") {
+            Some(Json::String(kind)) if kind == "v1-engine-snapshot" => {}
+            _ => return Err(EngineError::MalformedPersist),
+        }
         let Json::Number(next_seq) = get("next_seq").ok_or(EngineError::MalformedPersist)? else {
             return Err(EngineError::MalformedPersist);
         };

@@ -392,18 +392,22 @@ fn fold_tree_phases_and_parse_errors() {
     let bad = [
         Json::Object(vec![
             ("next_seq".into(), Json::Number(1)),
+            ("type".into(), Json::String("v1-engine-snapshot".into())),
             ("users".into(), Json::Number(1)),
         ]),
         Json::Object(vec![
             ("next_seq".into(), Json::Number(1)),
+            ("type".into(), Json::String("v1-engine-snapshot".into())),
             ("users".into(), Json::Array(vec![Json::Number(1)])),
         ]),
         Json::Object(vec![
             ("next_seq".into(), Json::Number(1)),
+            ("type".into(), Json::String("v1-engine-snapshot".into())),
             ("device".into(), Json::Array(Vec::new())),
         ]),
         Json::Object(vec![
             ("next_seq".into(), Json::Number(1)),
+            ("type".into(), Json::String("v1-engine-snapshot".into())),
             (
                 "device".into(),
                 Json::Object(vec![

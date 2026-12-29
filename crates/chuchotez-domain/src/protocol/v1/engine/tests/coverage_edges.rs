@@ -407,6 +407,7 @@ fn apply_folded_refuses_more_than_thirty_two_fragment_sets() {
     }
     let json = Json::Object(vec![
         ("next_seq".into(), Json::Number(1)),
+        ("type".into(), Json::String("v1-engine-snapshot".into())),
         ("frags".into(), Json::Array(frags)),
     ]);
     let canonical = engine.suite.canonical_json().encode(&json);
@@ -466,6 +467,7 @@ fn apply_folded_accepts_fragment_sets_across_two_conversations() {
     }
     let json = Json::Object(vec![
         ("next_seq".into(), Json::Number(1)),
+        ("type".into(), Json::String("v1-engine-snapshot".into())),
         ("fold_seq".into(), Json::Number(0)),
         ("frags".into(), Json::Array(frags)),
     ]);
