@@ -24,6 +24,7 @@ mod coverage_audit_round3;
 mod coverage_audit_round4;
 mod coverage_edges;
 mod coverage_remaining_branches;
+mod coverage_round7;
 mod create_group_copies_current_defaults;
 mod create_invite_copies_current_defaults;
 mod create_sync_invite_copies_current_defaults;

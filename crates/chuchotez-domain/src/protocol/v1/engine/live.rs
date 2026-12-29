@@ -511,17 +511,9 @@ impl Engine {
             let empty = std::collections::BTreeMap::new();
             for (i, prior) in priors.into_iter().enumerate() {
                 let recv = prior_recv.get(i).unwrap_or(&empty);
-                if let Some(persist) = self.open_established(
-                    state,
-                    rng,
-                    cid,
-                    &prior,
-                    sort,
-                    body,
-                    persistent,
-                    now,
-                    Some(recv),
-                )? {
+                #[rustfmt::skip]
+                let opened = self.open_established(state, rng, cid, &prior, sort, body, persistent, now, Some(recv))?;
+                if let Some(persist) = opened {
                     return Ok(persist);
                 }
             }
@@ -1249,6 +1241,7 @@ pub(super) fn intro_tag_keys(
 }
 
 /// Signing keys of the members a group packet might have come from.
+#[rustfmt::skip]
 fn group_member_actors(state: &EngineState, cid: ConversationId) -> Vec<Vec<u8>> {
     super::group::group_live(state, cid)
         .map(|live| {
@@ -1269,7 +1262,7 @@ fn group_member_actors(state: &EngineState, cid: ConversationId) -> Vec<Vec<u8>>
                         actors.push(bytes);
                     }
                 }
-            }
+                let _ = owner; }
             actors
         })
         .unwrap_or_default()
@@ -1393,5 +1386,32 @@ mod tests {
             PacketPlain::TxFragLast(packet) => packet.actor_id.clone(),
             _ => Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod packet_actor_id_tests {
+    use super::packet_actor_id;
+    use crate::protocol::v1::Tag;
+    use crate::protocol::v1::payload::{PacketHealHave, PacketHealWant, PacketPlain};
+
+    #[test]
+    fn heal_want_and_have_expose_actor_id() {
+        let want = PacketPlain::HealWant(PacketHealWant {
+            actor_id: vec![1, 2],
+            packet_seq: 0,
+            lo: Tag::from_bytes([0; 32]),
+            hi: Tag::from_bytes([0xff; 32]),
+            ids: Vec::new(),
+        });
+        let have = PacketPlain::HealHave(PacketHealHave {
+            actor_id: vec![3, 4],
+            packet_seq: 0,
+            lo: Tag::from_bytes([0; 32]),
+            hi: Tag::from_bytes([0xff; 32]),
+            ids: Vec::new(),
+        });
+        assert_eq!(packet_actor_id(&want), &[1, 2]);
+        assert_eq!(packet_actor_id(&have), &[3, 4]);
     }
 }

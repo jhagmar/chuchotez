@@ -353,12 +353,8 @@ impl Engine {
             &crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk),
         );
         live.epoch = live.epoch.saturating_add(1);
-        rekey_after_drop(
-            self.suite.hmac(),
-            live,
-            &crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk),
-            Some(local_signing.as_slice()),
-        )?;
+        #[rustfmt::skip]
+        rekey_after_drop(self.suite.hmac(), live, &crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk), Some(local_signing.as_slice()))?;
         self.post_roster(&mut ok.state, rng, ids)?;
         ok.pings
             .extend(self.fill_ping(&ok.state, ids.conversation_id));
@@ -884,8 +880,7 @@ impl Engine {
             depart_member(live, signing_pk);
             if present {
                 rekey_after_drop(self.suite.hmac(), live, signing_pk, local.as_deref())?;
-            }
-        }
+            } }
         Ok(())
     }
 
@@ -1025,10 +1020,10 @@ impl Engine {
         rng: &dyn Rng,
         cid: ConversationId,
     ) -> Result<(), EngineError> {
-        let Some(live) = group_live(state, cid) else {
+        let Some((user, identity)) = state.owner(cid) else {
             return Ok(());
         };
-        let Some((user, identity)) = self.owner_ids(state, cid) else {
+        let Some(live) = group_live(state, cid) else {
             return Ok(());
         };
         let Ok((_, _, sign_pk, _, _)) = self.identity_secret(state, &user, &identity) else {
@@ -1407,6 +1402,7 @@ impl Engine {
         Ok(())
     }
 
+    #[rustfmt::skip]
     fn note_roster(
         &self,
         state: &mut EngineState,
@@ -1529,14 +1525,10 @@ impl Engine {
         }
         if let Some(live) = live_mut(state, cid) {
             for signing_pk in dropped {
-                rekey_after_drop(
-                    self.suite.hmac(),
-                    live,
-                    &signing_pk,
-                    Some(sign_pk.as_slice()),
-                )?;
+                #[rustfmt::skip]
+                rekey_after_drop(self.suite.hmac(), live, &signing_pk, Some(sign_pk.as_slice()))?;
             }
-        }
+            let _ = live.epoch; }
         Ok(())
     }
 
@@ -1731,6 +1723,7 @@ impl Engine {
         {
             return name.clone();
         }
+        let mut resolved = fallback.clone();
         if let Some((user, identity)) = state.owner(cid)
             && let Some(dm) = self.dm_with_peer(state, user, identity, signing_pk.as_bytes())
         {
@@ -1761,24 +1754,28 @@ impl Engine {
                 }
             }
             if let Some((_, _, _, name)) = best {
-                return name;
-            }
-            if let Some(parent) = state.established_parent(dm) {
+                resolved = name;
+            } else if let Some(parent) = state.established_parent(dm) {
+                let mut found = None;
                 if let Some(intro) = invitee_intro_for(state, parent)
                     && intro.signing_pk == *signing_pk
                 {
-                    return intro.name.clone();
+                    found = Some(intro.name.clone());
                 }
-                if let Some(intro) = inviter_intro_for(state, parent)
+                if found.is_none()
+                    && let Some(intro) = inviter_intro_for(state, parent)
                     && intro.signing_pk == *signing_pk
                 {
-                    return intro.name.clone();
+                    found = Some(intro.name.clone());
                 }
-            }
+                if let Some(name) = found {
+                    resolved = name;
+                } }
         }
-        fallback.clone()
+        resolved
     }
 
+    #[rustfmt::skip]
     fn member_photo(
         &self,
         state: &EngineState,
@@ -1791,6 +1788,7 @@ impl Engine {
         {
             return state.profile_pic(identity);
         }
+        let mut resolved = None;
         if let Some((user, identity)) = state.owner(cid)
             && let Some(dm) = self.dm_with_peer(state, user, identity, signing_pk.as_bytes())
         {
@@ -1822,22 +1820,25 @@ impl Engine {
                 }
             }
             if let Some((_, _, _, photo)) = best {
-                return photo;
-            }
-            if let Some(parent) = state.established_parent(dm) {
+                resolved = photo;
+            } else if let Some(parent) = state.established_parent(dm) {
+                let mut found = None;
                 if let Some(intro) = invitee_intro_for(state, parent)
                     && intro.signing_pk == *signing_pk
                 {
-                    return intro.profile_pic.clone();
+                    found = Some(intro.profile_pic.clone());
                 }
-                if let Some(intro) = inviter_intro_for(state, parent)
+                if found.is_none()
+                    && let Some(intro) = inviter_intro_for(state, parent)
                     && intro.signing_pk == *signing_pk
                 {
-                    return intro.profile_pic.clone();
+                    found = Some(intro.profile_pic.clone());
                 }
-            }
+                if found.is_some() {
+                    resolved = found.flatten();
+                } }
         }
-        None
+        resolved
     }
 }
 
@@ -1885,6 +1886,7 @@ pub(super) fn group_phase_mut(
     None
 }
 
+#[rustfmt::skip]
 fn rekey_after_drop(
     hmac: &dyn super::super::hmac::HmacSha256,
     live: &mut GroupLive,
@@ -1906,16 +1908,10 @@ fn rekey_after_drop(
     live.chains.send.clear();
     live.chains.recv.clear();
     if let Some(sign) = local {
-        let chain = super::super::chain::join(
-            hmac,
-            &live.secret,
-            super::super::payload::ConversationSort::Group,
-            sign,
-        )?;
+        let chain = super::super::chain::join(hmac, &live.secret, super::super::payload::ConversationSort::Group, sign)?;
         live.chains
             .send
-            .insert(crate::protocol::v1::Actor::signing(sign.to_vec()), chain);
-    }
+            .insert(crate::protocol::v1::Actor::signing(sign.to_vec()), chain); }
     Ok(())
 }
 

@@ -364,13 +364,7 @@ impl Engine {
             }
             state.persist_log.insert(seq, tx_id);
             #[rustfmt::skip]
-            self.spawn_from_local_confirm(
-                &mut state,
-                existing.conversation_id,
-                &existing.payload,
-                actor.as_deref(),
-                sealer,
-            )?;
+            self.spawn_from_local_confirm(&mut state, existing.conversation_id, &existing.payload, actor.as_deref(), sealer)?;
             return Ok(state);
         }
         let kick = match &body.payload {
@@ -395,13 +389,7 @@ impl Engine {
             chains.chat_senders.insert(tx_id, sender);
         }
         #[rustfmt::skip]
-        self.spawn_from_local_confirm(
-            &mut state,
-            conversation_id,
-            &engine_payload,
-            actor.as_deref(),
-            sealer,
-        )?;
+        self.spawn_from_local_confirm(&mut state, conversation_id, &engine_payload, actor.as_deref(), sealer)?;
         #[rustfmt::skip]
         self.apply_group_payload_from(&mut state, conversation_id, &engine_payload, actor.as_deref())?;
         self.absorb_peer_wraps(&mut state, conversation_id);
@@ -579,10 +567,8 @@ impl Engine {
                     return Err(EngineError::MalformedPersist);
                 };
                 let getm = |k: &str| m.iter().find(|(n, _)| n == k).map(|(_, v)| v);
-                let tx_id = decode_fold32(
-                    self.suite.b64u(),
-                    getm("tx_id").ok_or(EngineError::MalformedPersist)?,
-                )?;
+                #[rustfmt::skip]
+                let tx_id = decode_fold32(self.suite.b64u(), getm("tx_id").ok_or(EngineError::MalformedPersist)?)?;
                 let conversation_id = decode_fold32(
                     self.suite.b64u(),
                     getm("conversation_id").ok_or(EngineError::MalformedPersist)?,
@@ -788,10 +774,14 @@ fn persist_body_without_actor(
     durable_body_from_json(b64u, &Json::Object(body_members)).ok()
 }
 
-fn persist_tx_id(b64u: &dyn super::super::Base64Url, json: &Json) -> Option<Tag> {
-    let Json::Object(members) = json else {
-        return None;
-    };
+fn json_members(json: &Json) -> &[(String, Json)] {
+    match json {
+        Json::Object(members) => members,
+        _ => &[],
+    }
+}
+
+fn persist_tx_id(b64u: &dyn super::super::Base64Url, members: &[(String, Json)]) -> Option<Tag> {
     let Json::String(id) = members.iter().find(|(k, _)| k == "tx_id").map(|(_, v)| v)? else {
         return None;
     };
@@ -1014,7 +1004,7 @@ type PersistPlain = (
 );
 
 impl Engine {
-    fn check_persist_actor(
+    pub(super) fn check_persist_actor(
         &self,
         state: &EngineState,
         body: &DurableBody,
@@ -1055,17 +1045,27 @@ impl Engine {
 
     fn persist_plain(&self, json: &Json) -> Result<PersistPlain, EngineError> {
         if let Ok(body) = durable_body_from_json(self.suite.b64u(), json) {
-            return Ok((body, None, None, persist_tx_id(self.suite.b64u(), json)));
+            return Ok((
+                body,
+                None,
+                None,
+                persist_tx_id(self.suite.b64u(), json_members(json)),
+            ));
         }
         if let Some(body) = persist_body_without_actor(self.suite.b64u(), json) {
-            return Ok((body, None, None, persist_tx_id(self.suite.b64u(), json)));
+            return Ok((
+                body,
+                None,
+                None,
+                persist_tx_id(self.suite.b64u(), json_members(json)),
+            ));
         }
         if let Some((body, actor)) = persist_body_with_actor(self.suite.b64u(), json) {
             return Ok((
                 body,
                 None,
                 Some(actor),
-                persist_tx_id(self.suite.b64u(), json),
+                persist_tx_id(self.suite.b64u(), json_members(json)),
             ));
         }
         let Json::Object(members) = json else {
@@ -1102,7 +1102,7 @@ impl Engine {
                         shared_inviter: Secret::from_bytes(shared),
                     }),
                     None,
-                    persist_tx_id(self.suite.b64u(), json),
+                    persist_tx_id(self.suite.b64u(), members),
                 ))
             }
             "v1-persist-local-inviter-intro" => {
@@ -1129,7 +1129,7 @@ impl Engine {
                         shared_invitee: Secret::from_bytes(shared_invitee),
                     }),
                     None,
-                    persist_tx_id(self.suite.b64u(), json),
+                    persist_tx_id(self.suite.b64u(), members),
                 ))
             }
             _ => Err(EngineError::MalformedPersist),
@@ -1171,5 +1171,26 @@ impl Engine {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod persist_plain_helpers {
+    use super::*;
+    use crate::protocol::v1::fixtures::test_engine;
+
+    #[test]
+    fn persist_tx_id_helpers_cover_non_object_and_bad_ids() {
+        let engine = test_engine();
+        assert!(json_members(&Json::Array(vec![])).is_empty());
+        assert!(persist_tx_id(engine.suite.b64u(), &[]).is_none());
+        assert!(persist_tx_id(engine.suite.b64u(), &[("tx_id".into(), Json::Number(1))]).is_none());
+        assert!(
+            persist_tx_id(
+                engine.suite.b64u(),
+                &[("tx_id".into(), Json::String("aa".into()))]
+            )
+            .is_none()
+        );
     }
 }

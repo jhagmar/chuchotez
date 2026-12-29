@@ -921,7 +921,9 @@ impl Engine {
                     break;
                 }
                 Err(EngineError::UnknownTag) => {}
-                Err(e) => return Err(e),
+                Err(e) => {
+                    return Err(e);
+                }
             }
         }
         if !opened {
@@ -1429,6 +1431,7 @@ impl Engine {
         }
     }
 
+    #[rustfmt::skip]
     fn gate_inviter_intro(
         &self,
         state: &mut EngineState,
@@ -1438,51 +1441,50 @@ impl Engine {
         let conversation_id = cid;
         {
             if let Some(existing) = inviter_intro_for(state, conversation_id) {
-                if existing == i {
-                    return Ok(None);
-                }
-                state.fail(cid, HandshakeFailure::DuplicateIntro);
-                return Ok(Some(Vec::new()));
-            }
-            #[rustfmt::skip]
+                if existing != i {
+                    state.fail(cid, HandshakeFailure::DuplicateIntro);
+                    return Ok(Some(Vec::new())); }
+            } else {
+                #[rustfmt::skip]
                 let Some(notice) = notice_for(state, conversation_id) else { state.fail(cid, HandshakeFailure::IntroVerifyFailed); return Ok(Some(Vec::new())); };
-            if !intro_keys_ok(
-                notice.policy,
-                &i.encryption_pk,
-                &i.signing_pk,
-                None,
-                &i.seed_ct,
-            ) {
-                state.fail(cid, HandshakeFailure::IntroVerifyFailed);
-                return Ok(Some(Vec::new()));
-            }
-            let policy = notice.policy;
-            if !state.is_inviter(cid) {
-                let sk = state.intake_secret(cid);
-                let Some(sk) = sk else {
+                if !intro_keys_ok(
+                    notice.policy,
+                    &i.encryption_pk,
+                    &i.signing_pk,
+                    None,
+                    &i.seed_ct,
+                ) {
                     state.fail(cid, HandshakeFailure::IntroVerifyFailed);
                     return Ok(Some(Vec::new()));
-                };
-                match self.unwrap_shared(policy, &sk, &i.seed_ct) {
-                    Ok(s) => {
-                        let minted = state.party(cid).map(|p| p.kind())
-                            == Some(PhaseKind::InviteeIntroMinted);
-                        if !minted {
-                            let accepted = state
-                                .party_mut(cid)
-                                .and_then(|mut party| {
-                                    party.invitee_mut().map(|inv| inv.confirm_peer(s))
-                                })
-                                .unwrap_or(false);
-                            if !accepted {
-                                state.fail(cid, HandshakeFailure::IntroVerifyFailed);
-                                return Ok(Some(Vec::new()));
-                            }
-                        }
-                    }
-                    Err(()) => {
+                }
+                let policy = notice.policy;
+                if !state.is_inviter(cid) {
+                    let sk = state.intake_secret(cid);
+                    let Some(sk) = sk else {
                         state.fail(cid, HandshakeFailure::IntroVerifyFailed);
                         return Ok(Some(Vec::new()));
+                    };
+                    match self.unwrap_shared(policy, &sk, &i.seed_ct) {
+                        Ok(s) => {
+                            let minted = state.party(cid).map(|p| p.kind())
+                                == Some(PhaseKind::InviteeIntroMinted);
+                            if !minted {
+                                let accepted = state
+                                    .party_mut(cid)
+                                    .and_then(|mut party| {
+                                        party.invitee_mut().map(|inv| inv.confirm_peer(s))
+                                    })
+                                    .unwrap_or(false);
+                                if !accepted {
+                                    state.fail(cid, HandshakeFailure::IntroVerifyFailed);
+                                    return Ok(Some(Vec::new()));
+                                }
+                            }
+                        }
+                        Err(()) => {
+                            state.fail(cid, HandshakeFailure::IntroVerifyFailed);
+                            return Ok(Some(Vec::new()));
+                        }
                     }
                 }
             }
