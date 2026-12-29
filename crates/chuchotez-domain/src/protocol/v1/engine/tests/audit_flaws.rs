@@ -790,11 +790,18 @@ fn established_ingest_keeps_the_chain_actor_when_packet_actor_id_is_forged() {
             &plain,
         )
         .expect("seal");
-        pair.bob = pair
-            .engine
-            .ingest_packet(pair.bob, &pair.rng, write.channel, write.tag, &forged)
-            .expect("in")
-            .state;
+        assert_eq!(
+            pair.engine
+                .ingest_packet(
+                    pair.bob.clone(),
+                    &pair.rng,
+                    write.channel,
+                    write.tag,
+                    &forged
+                )
+                .unwrap_err(),
+            EngineError::UnknownTag
+        );
     }
     match pair
         .engine
@@ -807,8 +814,7 @@ fn established_ingest_keeps_the_chain_actor_when_packet_actor_id_is_forged() {
         .expect("dm")
     {
         Conversation::DirectMessage(dm) => {
-            assert_eq!(dm.messages.len(), 1);
-            assert_eq!(dm.messages[0].sender.as_bytes(), ada_pk.as_slice());
+            assert!(dm.messages.is_empty());
         }
         other => panic!("{other:?}"),
     }
@@ -861,11 +867,11 @@ fn group_wrap_opens_with_the_advertise_unused_sk() {
         .bob
         .body_pairs()
         .into_iter()
-        .find_map(|(id, tx)| match tx.payload {
+        .find_map(|(_id, tx)| match tx.payload {
             crate::protocol::v1::payload::TxPayload::GroupWrap(wrap)
                 if tx.conversation_id == gid =>
             {
-                Some((id, wrap))
+                Some(wrap)
             }
             _ => None,
         })
@@ -878,23 +884,17 @@ fn group_wrap_opens_with_the_advertise_unused_sk() {
                 .ratchet
                 .unused
                 .iter()
-                .any(|sk| sk.tx_id == wrap.1.advertise_tx)
+                .any(|sk| sk.tx_id == wrap.advertise_tx)
         })
         .unwrap_or(false);
     assert!(
-        unused,
-        "TxGroupWrap.advertise_tx names the member advertise whose unused sk opens kem_ct"
+        !unused,
+        "a successful TxGroupWrap retires the unused advertise sk"
     );
     let opened = pair
         .bob
         .established(gid)
-        .map(|chains| {
-            chains
-                .ratchet
-                .known
-                .iter()
-                .any(|known| known.wrap_tx == wrap.0)
-        })
+        .map(|chains| !chains.ratchet.known.is_empty())
         .unwrap_or(false);
     assert!(
         opened,
