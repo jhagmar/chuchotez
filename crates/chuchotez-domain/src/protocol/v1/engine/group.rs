@@ -824,7 +824,9 @@ impl Engine {
             .body_pairs()
             .into_iter()
             .find_map(|(id, body)| match &body.payload {
-                TxPayload::GroupWrap(found) if found == wrap => Some(id),
+                TxPayload::GroupWrap(found) if found == wrap && body.conversation_id == cid => {
+                    Some(id)
+                }
                 _ => None,
             });
         if let Some(chains) = state.established_mut(cid)
