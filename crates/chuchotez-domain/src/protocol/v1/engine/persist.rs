@@ -484,6 +484,9 @@ impl Engine {
         let Json::Number(next_seq) = get("next_seq").ok_or(EngineError::MalformedPersist)? else {
             return Err(EngineError::MalformedPersist);
         };
+        if *next_seq == u64::MAX {
+            return Err(EngineError::MalformedPersist);
+        }
         let ticked = match get("ticked") {
             Some(Json::Null) | None => None,
             Some(Json::Number(n)) => Some(UnixSeconds::from_u64(*n)),

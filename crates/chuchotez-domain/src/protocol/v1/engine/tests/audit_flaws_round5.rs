@@ -938,3 +938,22 @@ fn apply_folded_refuses_txs_that_are_not_an_array() {
         EngineError::MalformedPersist
     );
 }
+
+#[test]
+fn apply_folded_refuses_next_seq_u64_max() {
+    let (engine, rng, state) = unlock_tick();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let folded = engine.fold(created.state).expect("fold");
+    let snap = reseal_fold(&engine, &folded.snapshot, |json| {
+        let Json::Object(members) = json else {
+            panic!("snap");
+        };
+        if let Some((_, v)) = members.iter_mut().find(|(k, _)| k == "next_seq") {
+            *v = Json::Number(u64::MAX);
+        }
+    });
+    assert_eq!(
+        engine.apply_folded(&snap).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}
