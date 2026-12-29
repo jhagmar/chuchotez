@@ -1234,14 +1234,22 @@ impl Engine {
             #[rustfmt::skip]
             Err(()) => { store_unlock_failed(state, hit.cid); return Ok(Vec::new()); }
         };
-        if durable.conversation_id != hit.cid {
-            if state.sort_of(durable.conversation_id).is_some() {
-                return Err(EngineError::MalformedPayload);
-            }
-            rekey_conversation(state, hit.cid, durable.conversation_id);
-        }
         if self.tx_id(&hit.secret, &durable.payload) != part.tx_id {
             return Err(EngineError::MalformedPayload);
+        }
+        if durable.conversation_id != hit.cid && state.sort_of(durable.conversation_id).is_some() {
+            return Err(EngineError::MalformedPayload);
+        }
+        let gate_cid = if durable.conversation_id != hit.cid {
+            hit.cid
+        } else {
+            durable.conversation_id
+        };
+        if let Some(extra) = self.handshake_ingest_gate(state, gate_cid, &durable.payload)? {
+            return Ok(extra);
+        }
+        if durable.conversation_id != hit.cid {
+            rekey_conversation(state, hit.cid, durable.conversation_id);
         }
         if let Some(existing) = state.body(&part.tx_id) {
             if existing.payload == durable.payload {
@@ -1263,9 +1271,6 @@ impl Engine {
             return Ok(Vec::new());
         }
         let cid = durable.conversation_id;
-        if let Some(extra) = self.handshake_ingest_gate(state, cid, &durable.payload)? {
-            return Ok(extra);
-        }
         if let TxPayload::Notice(notice) = &durable.payload
             && state.is_sync(cid)
         {
@@ -1303,6 +1308,12 @@ impl Engine {
                     && existing != n
                 {
                     state.fail(cid, HandshakeFailure::NoticeConflict);
+                    return Ok(Some(Vec::new()));
+                }
+                if notice_for(state, conversation_id).is_none()
+                    && let Some(ticket) = state.ticket(conversation_id)
+                    && (ticket.persistents != n.persistents || ticket.expires != n.expires)
+                {
                     return Ok(Some(Vec::new()));
                 }
                 let expected = if let Some((uid, iid)) = state.owner(cid) {

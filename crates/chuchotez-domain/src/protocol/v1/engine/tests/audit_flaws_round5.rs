@@ -4,14 +4,15 @@ use super::support::{
     ack_all, confirming_pair, established_pair, established_pair_with_ephemeral, group_live_pair,
     ingest_durable, invitee_ready, signing_secret, sync_after_user, unlock_tick,
 };
-use crate::protocol::v1::chain::{join, seal_packet};
+use crate::protocol::v1::chain::{join, mk, packed_tx, seal_packet, set_xor_for};
 use crate::protocol::v1::payload::{
     ConversationSort, DurableBody, Hlc, PacketPlain, PacketPresenceActive, PacketTypingActive,
-    TxPayload,
+    TxNotice, TxPayload,
 };
 use crate::protocol::v1::{
-    AeadNonce, Conversation, ConversationRef, DeviceId, EngineError, EngineState, FailedReason,
-    GroupQuery, Handshake, IdentityId, Json, Policy, Secret, Tag, UnlockSecret, UserId,
+    Address, AeadNonce, Conversation, ConversationRef, DeviceId, DurableChannel, EngineError,
+    EngineState, FailedReason, GroupQuery, Handshake, HandshakeInvitee, IdentityId, Json, Kind,
+    Policy, Secret, Tag, UnlockSecret, UserId,
 };
 
 fn open_persist(engine: &crate::protocol::v1::Engine, rec: &[u8]) -> Json {
@@ -1261,4 +1262,123 @@ fn persist_tag_list_completes_send_tag_progress() {
         poll.list.iter().all(|row| row.tag != tag),
         "completed PersistTag leaves catch-up"
     );
+}
+
+fn reseal_notice_persistents(
+    engine: &crate::protocol::v1::Engine,
+    rng: &crate::protocol::v1::fixtures::CounterRng,
+    secret: &Secret,
+    writes: &[(DurableChannel, Tag, Vec<u8>)],
+) -> Vec<Vec<u8>> {
+    let chain = join(
+        engine.suite.hmac(),
+        secret,
+        ConversationSort::HandshakeDm,
+        &[],
+    )
+    .expect("join");
+    let mut parts = Vec::new();
+    let mut cursor = chain.clone();
+    for write in writes {
+        let opened = crate::protocol::v1::chain::open_skip_ahead(
+            &engine.suite,
+            &cursor,
+            &[],
+            1_700_000_000,
+            &write.2,
+        )
+        .expect("open");
+        cursor = opened.chain;
+        match opened.packet {
+            PacketPlain::TxFragMore(more) => parts.push(more.frag),
+            PacketPlain::TxFragLast(last) => parts.push(last.frag),
+            other => panic!("{other:?}"),
+        }
+    }
+    let mut packed = Vec::new();
+    for part in parts {
+        packed.extend_from_slice(&part);
+    }
+    let canonical = engine
+        .suite
+        .compress()
+        .decompress(
+            &packed,
+            crate::protocol::v1::payload::PACKET_MAX_UNCOMPRESSED,
+        )
+        .expect("z");
+    let json = engine.suite.canonical_json().decode(&canonical).expect("j");
+    let mut body =
+        crate::protocol::v1::codec::durable_body_from_json(engine.suite.b64u(), &json).expect("b");
+    let TxPayload::Notice(notice) = &mut body.payload else {
+        panic!("notice");
+    };
+    notice.persistents = vec![DurableChannel::new(
+        Kind::try_from("https").expect("k"),
+        Address::try_from("https://other.example").expect("a"),
+    )];
+    let tx_id = engine.tx_id(secret, &body.payload);
+    let packed = packed_tx(&engine.suite, &body);
+    let set_xor = set_xor_for([(tx_id, body.clone())], body.conversation_id);
+    let packets =
+        crate::protocol::v1::chain::fragment_body(&engine.suite, &packed, tx_id, set_xor, 0, &[])
+            .expect("frag");
+    let mut mk_chain = chain;
+    let mut out = Vec::new();
+    for packet in packets {
+        out.push(
+            seal_packet(
+                &engine.suite,
+                rng,
+                &mk(engine.suite.hmac(), &mk_chain),
+                &packet,
+            )
+            .expect("seal"),
+        );
+        mk_chain = crate::protocol::v1::chain::step(engine.suite.hmac(), &mk_chain);
+    }
+    out
+}
+
+#[test]
+fn handshake_ingest_refuses_a_notice_whose_channels_disagree_with_the_ticket() {
+    let (mut engine, rng, invitee, writes, secret) = invitee_ready();
+    let cid = invitee.handshake_entries().first().expect("hs").cid;
+    let bodies = reseal_notice_persistents(&engine, &rng, &secret, &writes);
+    let ingested = engine.ingest_list(
+        invitee.clone(),
+        &rng,
+        writes[0].0.clone(),
+        writes[0].1,
+        &bodies,
+    );
+    let state = match ingested {
+        Ok(ok) => ok.state,
+        Err(_) => invitee,
+    };
+    assert_eq!(
+        state.handshake_entries().first().expect("hs").cid,
+        cid,
+        "a refused notice leaves the ticket conversation id"
+    );
+    let uid = *state.users.keys().next().expect("uid");
+    let iid = *state
+        .users
+        .get(&uid)
+        .expect("user")
+        .identities
+        .keys()
+        .next()
+        .expect("iid");
+    match engine.get_conversation(&state, uid, iid, cid).expect("row") {
+        Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::TicketReceived)) => {}
+        other => panic!("notice channels must match the ticket, got {other:?}"),
+    }
+    let _ = TxNotice {
+        policy: Policy::Classic,
+        intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![9; 32]),
+        persistents: Vec::new(),
+        ephemerals: Vec::new(),
+        expires: crate::protocol::v1::UnixSeconds::from_u64(0),
+    };
 }
