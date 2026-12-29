@@ -295,6 +295,27 @@ fn apply_of_peer_confirm_persist_does_not_spawn() {
 }
 
 #[test]
+fn apply_folded_refuses_an_extra_member_on_a_snapshot_tx() {
+    let (engine, rng, state) = unlock_tick();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let folded = engine.fold(created.state).expect("fold");
+    let snap = reseal_fold(&engine, &folded.snapshot, |json| {
+        let Json::Object(members) = json else {
+            panic!("snap");
+        };
+        if let Some((_, Json::Array(txs))) = members.iter_mut().find(|(k, _)| k == "txs")
+            && let Some(Json::Object(tx)) = txs.first_mut()
+        {
+            tx.push(("extra".into(), Json::Bool(true)));
+        }
+    });
+    assert_eq!(
+        engine.apply_folded(&snap).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}
+
+#[test]
 fn handshake_equivocation_stores_failed_equivocation() {
     let (mut engine, rng, invitee, writes, secret) = invitee_ready();
     let ingested = engine

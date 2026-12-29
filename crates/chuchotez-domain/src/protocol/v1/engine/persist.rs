@@ -502,6 +502,9 @@ impl Engine {
                 let Json::Object(m) = item else {
                     return Err(EngineError::MalformedPersist);
                 };
+                if m.iter().any(|(k, _)| k != "tx_id" && k != "body") {
+                    return Err(EngineError::MalformedPersist);
+                }
                 let getm = |k: &str| m.iter().find(|(n, _)| n == k).map(|(_, v)| v);
                 let Json::String(id_s) = getm("tx_id").ok_or(EngineError::MalformedPersist)? else {
                     return Err(EngineError::MalformedPersist);
