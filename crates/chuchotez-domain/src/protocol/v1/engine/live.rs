@@ -1155,8 +1155,13 @@ impl Engine {
             if matches!(packet, PacketPlain::TxFragLast(_))
                 && let Some(route) = self.live_route(state, cid)
             {
-                let chain =
+                let mut chain =
                     self.sending_chain(state, cid, &self.conv_secret(state, &cid)?, &route)?;
+                if let Some(mixed) = self.mixed_chain(state, cid, route.sort, &chain, true) {
+                    let epoch = chain.epoch.as_u64();
+                    chain = mixed;
+                    self.drop_mixed_shared(state, cid, true, epoch);
+                }
                 let ack = PacketPlain::XorAck(super::super::payload::PacketXorAck {
                     actor_id: route.actor.as_bytes().to_vec(),
                     packet_seq: chain.packet_seq.as_u64(),

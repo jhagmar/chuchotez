@@ -711,6 +711,13 @@ impl Engine {
             None => join(self.suite.hmac(), &secret, sort, actor.as_bytes())?,
         };
         let mut frag_i = 0u64;
+        if state.established(conversation_id).is_some()
+            && let Some(mixed) = self.mixed_chain(state, conversation_id, sort, &chain, true)
+        {
+            let epoch = chain.epoch.as_u64();
+            chain = mixed;
+            self.drop_mixed_shared(state, conversation_id, true, epoch);
+        }
         loop {
             let (packet, n) = next_fragment(
                 &self.suite,

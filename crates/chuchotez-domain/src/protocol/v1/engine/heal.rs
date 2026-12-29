@@ -372,6 +372,13 @@ impl Engine {
         let mut cursor = origin.clone();
         let mut ready = Vec::new();
         for probe in &probes {
+            if state.established(cid).is_some()
+                && let Some(mixed) = self.mixed_chain(state, cid, sort, &cursor, true)
+            {
+                let epoch = cursor.epoch.as_u64();
+                cursor = mixed;
+                self.drop_mixed_shared(state, cid, true, epoch);
+            }
             let mut plain = probe_plain(probe, cursor.packet_seq.as_u64(), actor.as_bytes());
             if let PacketPlain::HealHalfXor(packet) = &mut plain {
                 packet.xor = range_xor(&ids, &packet.lo, &packet.hi);
