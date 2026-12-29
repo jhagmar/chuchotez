@@ -1230,7 +1230,11 @@ impl Engine {
                 state.next_seq = state.next_seq.saturating_add(1);
                 return Ok(vec![persist]);
             }
-            return Err(EngineError::Equivocation);
+            state.fail(
+                durable.conversation_id,
+                super::party::HandshakeFailure::Equivocation,
+            );
+            return Ok(Vec::new());
         }
         let cid = durable.conversation_id;
         if let Some(extra) = self.handshake_ingest_gate(state, cid, &durable.payload)? {

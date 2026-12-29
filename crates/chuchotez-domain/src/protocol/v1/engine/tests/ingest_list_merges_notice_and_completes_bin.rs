@@ -221,12 +221,10 @@ fn ingest_list_merges_notice_and_completes_bin() {
             },
         )
         .expect("tx");
-    assert_eq!(
-        engine
-            .ingest_list(collide, &rng, w.channel.clone(), w.tag, &bodies)
-            .unwrap_err(),
-        EngineError::Equivocation
-    );
+    let failed = engine
+        .ingest_list(collide, &rng, w.channel.clone(), w.tag, &bodies)
+        .expect("equivocation stores Failed");
+    assert!(failed.state.failed(cid).is_some());
     let mut listed = ingested.state.clone();
     let locators = engine.poll(&listed).expect("pl").list;
     for loc in locators {
