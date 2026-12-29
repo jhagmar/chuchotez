@@ -1004,8 +1004,25 @@ impl EngineState {
     #[cfg(test)]
     pub(crate) fn cover_last_acks(&mut self) {
         let mut by_cid: BTreeMap<ConversationId, BTreeSet<Tag>> = BTreeMap::new();
+        let engine_ids: BTreeSet<Tag> = self
+            .body_pairs()
+            .into_iter()
+            .filter(|(_, body)| super::helpers::is_engine_payload(&body.payload))
+            .map(|(id, _)| id)
+            .collect();
         for (id, body) in self.body_pairs() {
             by_cid.entry(body.conversation_id).or_default().insert(id);
+        }
+        for (cid, node) in &self.device.conversations {
+            if matches!(
+                node.kind,
+                super::party::DeviceConversation::Synchronization { .. }
+            ) {
+                by_cid
+                    .entry(*cid)
+                    .or_default()
+                    .extend(engine_ids.iter().copied());
+            }
         }
         let apply = |cid: ConversationId, chains: &mut PacketChains| {
             if let Some(ids) = by_cid.get(&cid) {

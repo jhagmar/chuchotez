@@ -685,15 +685,15 @@ fn advertise_wrap_ack_and_mix() {
         est.ratchet.minted.insert(id);
         est.ratchet.unused.push(UnusedSk {
             tx_id: id,
-            pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1]),
-            sk: vec![2],
+            pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 32]),
+            sk: vec![2; 32],
         });
         est.ratchet.known.push(KnownShared {
             wrap_tx: Tag::from_bytes([2; 32]),
             shared: Secret::from_bytes([3; 32]),
             ct_hash: Tag::from_bytes([4; 32]),
             from_us: true,
-            encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![5]),
+            encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![5; 32]),
         });
     }
     folded.cover_last_acks();
