@@ -300,6 +300,8 @@ pub enum DefaultsError {
     Kind(KindError),
     /// Address grammar failed.
     Address(AddressError),
+    /// `disappear_after` is `0`.
+    DisappearAfter,
 }
 
 impl core::fmt::Display for DefaultsError {
@@ -308,6 +310,7 @@ impl core::fmt::Display for DefaultsError {
             Self::ChannelBounds => f.write_str("channel bounds"),
             Self::Kind(e) => write!(f, "{e}"),
             Self::Address(e) => write!(f, "{e}"),
+            Self::DisappearAfter => f.write_str("disappear after"),
         }
     }
 }
@@ -341,6 +344,9 @@ impl Defaults {
         notification_privacy: NotificationPrivacy,
     ) -> Result<Self, DefaultsError> {
         check_channel_bounds(&persistents, &ephemerals)?;
+        if disappear_after == Some(0) {
+            return Err(DefaultsError::DisappearAfter);
+        }
         Ok(Self {
             persistents,
             ephemerals,
@@ -658,5 +664,9 @@ mod tests {
         let _ = &DefaultsError::ChannelBounds as &dyn std::error::Error;
         assert!(format!("{}", DefaultsError::Kind(KindError::Empty)).contains("kind"));
         assert!(format!("{}", DefaultsError::Address(AddressError::Empty)).contains("address"));
+        assert_eq!(
+            format!("{}", DefaultsError::DisappearAfter),
+            "disappear after"
+        );
     }
 }

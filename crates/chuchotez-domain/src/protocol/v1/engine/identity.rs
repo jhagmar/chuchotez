@@ -593,6 +593,9 @@ impl Engine {
         prefs: super::super::ConversationPrefs,
     ) -> Result<MutateOk, EngineError> {
         self.gate_chat(&state, &ids)?;
+        if prefs.disappear_after == Some(0) {
+            return Err(EngineError::MalformedPayload);
+        }
         self.group_disappear_blocked(&state, &ids, prefs.disappear_after)?;
         let payload = TxPayload::Prefs(OnWirePrefs {
             read_receipts: prefs.read_receipts,

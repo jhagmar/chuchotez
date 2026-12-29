@@ -990,3 +990,40 @@ fn fold_refuses_a_live_group_missing_persistents() {
         EngineError::MalformedPersist
     );
 }
+
+#[test]
+fn set_conversation_prefs_refuses_disappear_after_zero() {
+    let pair = established_pair();
+    let err = pair
+        .engine
+        .set_conversation_prefs(
+            pair.ada,
+            &pair.rng,
+            pair.ada_ids,
+            crate::protocol::v1::ConversationPrefs {
+                read_receipts: true,
+                online_visible: true,
+                send_typing: true,
+                disappear_after: Some(0),
+                notification_privacy: crate::protocol::v1::NotificationPrivacy::Name,
+                wake: None,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err, EngineError::MalformedPayload);
+}
+
+#[test]
+fn defaults_refuse_disappear_after_zero() {
+    let err = crate::protocol::v1::Defaults::try_new(
+        vec![crate::protocol::v1::fixtures::sample_durable()],
+        Vec::new(),
+        true,
+        true,
+        true,
+        Some(0),
+        false,
+        crate::protocol::v1::NotificationPrivacy::Name,
+    );
+    assert!(err.is_err());
+}

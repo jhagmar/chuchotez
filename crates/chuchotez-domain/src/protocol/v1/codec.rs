@@ -751,6 +751,7 @@ fn parse_prefs(b64u: &dyn Base64Url, value: &Json) -> Result<OnWirePrefs, ()> {
     )?;
     let disappear = match get(m, "disappear_after")? {
         Json::Null => None,
+        Json::Number(0) => return Err(()),
         Json::Number(n) => Some(*n),
         _ => return Err(()),
     };

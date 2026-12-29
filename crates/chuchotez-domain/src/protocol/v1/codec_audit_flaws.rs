@@ -311,3 +311,19 @@ fn advertise_parse_refuses_wrong_policy_key_length() {
         "TxAdvertise.encaps_pk length follows Policy"
     );
 }
+
+#[test]
+fn prefs_parse_refuses_disappear_after_zero() {
+    let json = Json::Object(vec![
+        ("type".into(), Json::String("v1-prefs".into())),
+        ("read_receipts".into(), Json::Bool(true)),
+        ("online_visible".into(), Json::Bool(true)),
+        ("send_typing".into(), Json::Bool(true)),
+        ("disappear_after".into(), Json::Number(0)),
+        ("wake".into(), Json::Null),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &json).is_err(),
+        "disappear_after is nil or a positive duration"
+    );
+}
