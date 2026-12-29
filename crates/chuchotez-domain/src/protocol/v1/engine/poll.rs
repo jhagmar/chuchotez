@@ -301,7 +301,7 @@ impl Engine {
                     else {
                         continue;
                     };
-                    for member in &live.members {
+                    for member in live.members.iter().chain(live.prior_members.iter()) {
                         for channel in &live.persistents {
                             for bin in listen_bins(now) {
                                 listen.push(DurableLocator {
@@ -336,7 +336,7 @@ impl Engine {
                     else {
                         continue;
                     };
-                    for member in &live.members {
+                    for member in live.members.iter().chain(live.prior_members.iter()) {
                         for channel in &live.persistents {
                             let progress = state
                                 .bin_progress
@@ -471,7 +471,7 @@ impl Engine {
                     let label = super::super::payload::ConversationSort::Group
                         .eph_label()
                         .expect("group eph");
-                    for member in &live.members {
+                    for member in live.members.iter().chain(live.prior_members.iter()) {
                         for channel in &live.ephemerals {
                             for bin in listen_bins(now) {
                                 listen_ephemeral.push(EphemeralLocator {

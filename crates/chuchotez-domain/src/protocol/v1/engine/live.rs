@@ -660,7 +660,12 @@ impl Engine {
         let Some(live) = super::group::group_live(state, cid) else {
             return false;
         };
-        let keys: Vec<_> = live.members.iter().map(|m| m.send_tag_key).collect();
+        let keys: Vec<_> = live
+            .members
+            .iter()
+            .chain(live.prior_members.iter())
+            .map(|m| m.send_tag_key)
+            .collect();
         let list_from = live.list_from;
         let label = ConversationSort::Group.persist_label().expect("label");
         let w = time_bin(now);
