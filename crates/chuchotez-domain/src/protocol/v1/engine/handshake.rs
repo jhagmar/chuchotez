@@ -1364,7 +1364,10 @@ impl Engine {
     ) -> Result<Option<Vec<Vec<u8>>>, EngineError> {
         let conversation_id = cid;
         {
-            if invitee_intro_for(state, conversation_id).is_some() {
+            if let Some(existing) = invitee_intro_for(state, conversation_id) {
+                if existing == i {
+                    return Ok(None);
+                }
                 state.fail(cid, HandshakeFailure::DuplicateIntro);
                 return Ok(Some(Vec::new()));
             }
@@ -1407,7 +1410,10 @@ impl Engine {
     ) -> Result<Option<Vec<Vec<u8>>>, EngineError> {
         let conversation_id = cid;
         {
-            if inviter_intro_for(state, conversation_id).is_some() {
+            if let Some(existing) = inviter_intro_for(state, conversation_id) {
+                if existing == i {
+                    return Ok(None);
+                }
                 state.fail(cid, HandshakeFailure::DuplicateIntro);
                 return Ok(Some(Vec::new()));
             }
