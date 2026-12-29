@@ -455,7 +455,7 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let group_cid = self.group_cid_for(state, cid, payload);
         match payload {
-            TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
+            TxPayload::GroupInvite(invite) => self.note_invite(state, invite, sender),
             TxPayload::GroupAccept {
                 group_id,
                 send_tag_key,
@@ -570,7 +570,7 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let group_cid = self.group_cid_for(state, cid, payload);
         match payload {
-            TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
+            TxPayload::GroupInvite(invite) => self.note_invite(state, invite, sender),
             TxPayload::GroupAccept {
                 group_id,
                 send_tag_key,
@@ -1250,7 +1250,11 @@ impl Engine {
         &self,
         state: &mut EngineState,
         invite: &TxGroupInvite,
+        sender: Option<&[u8]>,
     ) -> Result<(), EngineError> {
+        if sender.is_some_and(|pk| pk != invite.owner_signing_pk.as_bytes()) {
+            return Ok(());
+        }
         let Some((user, identity)) = self.identity_for_signing(state, &invite.invitee_signing_pk)
         else {
             return Ok(());
