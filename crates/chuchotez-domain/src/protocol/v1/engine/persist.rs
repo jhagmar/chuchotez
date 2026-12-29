@@ -191,6 +191,34 @@ impl Engine {
                         .collect(),
                 ),
             ),
+            (
+                "stopped_notice".into(),
+                Json::Array(
+                    state
+                        .stopped_notice
+                        .iter()
+                        .map(|(cid, bodies)| {
+                            Json::Object(vec![
+                                (
+                                    "conversation_id".into(),
+                                    super::super::codec::bstr(self.suite.b64u(), cid.as_bytes()),
+                                ),
+                                (
+                                    "bodies".into(),
+                                    Json::Array(
+                                        bodies
+                                            .iter()
+                                            .map(|body| {
+                                                super::super::codec::bstr(self.suite.b64u(), body)
+                                            })
+                                            .collect(),
+                                    ),
+                                ),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
         ]);
         let canonical = self.suite.canonical_json().encode(&json);
         (canonical.len() <= PERSIST_MAX_UNCOMPRESSED)
@@ -479,6 +507,7 @@ impl Engine {
             "pending_intro_writes",
             "handshake_holds",
             "eph_writes",
+            "stopped_notice",
         ];
         if members
             .iter()
@@ -657,6 +686,29 @@ impl Engine {
             parse_durable_writes(self.suite.b64u(), get("pending_intro_writes"))?;
         state.handshake_holds = parse_handshake_holds(self.suite.b64u(), get("handshake_holds"))?;
         state.eph_writes = parse_eph_writes(self.suite.b64u(), get("eph_writes"))?;
+        if let Some(Json::Array(items)) = get("stopped_notice") {
+            for item in items {
+                let Json::Object(m) = item else {
+                    return Err(EngineError::MalformedPersist);
+                };
+                let getm = |k: &str| m.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+                let cid = ConversationId::from_bytes(decode_fold32(
+                    self.suite.b64u(),
+                    getm("conversation_id").ok_or(EngineError::MalformedPersist)?,
+                )?);
+                let Json::Array(bodies_v) = getm("bodies").ok_or(EngineError::MalformedPersist)?
+                else {
+                    return Err(EngineError::MalformedPersist);
+                };
+                let mut bodies = BTreeSet::new();
+                for body in bodies_v {
+                    bodies.insert(decode_fold_bstr(self.suite.b64u(), body)?);
+                }
+                state.stopped_notice.insert(cid, bodies);
+            }
+        } else if get("stopped_notice").is_some() {
+            return Err(EngineError::MalformedPersist);
+        }
         if let Some(users) = get("users") {
             super::fold_tree::install_users(self.suite.b64u(), &mut state, users)?;
         }

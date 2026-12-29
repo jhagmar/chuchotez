@@ -223,6 +223,8 @@ pub struct EngineState {
     pub(super) pending_intro_writes: Vec<DurableWrite>,
     /// Last handshake packets, kept so an hour roll can post them again.
     pub(super) handshake_holds: Vec<HandshakeHold>,
+    /// Notice packet bodies whose writes stop after the invitee intro.
+    pub(super) stopped_notice: BTreeMap<ConversationId, BTreeSet<Vec<u8>>>,
     /// Outstanding ephemeral 512-byte writes.
     pub(super) eph_writes: Vec<EphemeralWrite>,
     /// Outstanding blob puts.

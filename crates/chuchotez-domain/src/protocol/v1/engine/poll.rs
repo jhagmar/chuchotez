@@ -141,6 +141,12 @@ impl Engine {
         let mut listen_ephemeral = Vec::new();
         self.append_established_listen(state, w, &mut listen_durable, &mut listen_ephemeral);
         let mut write_durable = state.writes.clone();
+        write_durable.retain(|write| {
+            !state
+                .stopped_notice
+                .values()
+                .any(|bodies| bodies.contains(&write.body))
+        });
         sort_durable_writes(&mut write_durable);
         let mut write_ephemeral = state.eph_writes.clone();
         sort_ephemeral_writes(&mut write_ephemeral);
@@ -255,6 +261,13 @@ impl Engine {
                 .map(|hold| hold.write.clone())
                 .collect();
             for hold in held {
+                if state
+                    .stopped_notice
+                    .get(&cid)
+                    .is_some_and(|bodies| bodies.contains(&hold.body))
+                {
+                    continue;
+                }
                 if !state.writes.iter().any(|write| {
                     write.channel == hold.channel
                         && write.tag == hold.tag

@@ -1291,6 +1291,16 @@ impl Engine {
         let conversation_id = cid;
         let mut out = vec![persist];
         out.extend(self.try_mint_invitee_intro(state, rng, conversation_id)?);
+        if state.is_inviter(conversation_id) && invitee_intro_for(state, conversation_id).is_some()
+        {
+            let bodies: BTreeSet<Vec<u8>> = state
+                .handshake_holds
+                .iter()
+                .filter(|hold| hold.conversation_id == conversation_id)
+                .map(|hold| hold.write.body.clone())
+                .collect();
+            state.stopped_notice.insert(conversation_id, bodies);
+        }
         out.extend(self.try_mint_inviter_intro(state, rng, conversation_id)?);
         Ok(out)
     }
