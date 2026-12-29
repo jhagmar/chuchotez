@@ -114,9 +114,7 @@ impl Engine {
                 .expect("16")
         };
         let mut header = if let Some(existing) = self.header.clone() {
-            let mut header = existing;
-            header.salt = fresh_salt();
-            header
+            existing
         } else {
             VaultHeader {
                 salt: fresh_salt(),
@@ -131,6 +129,7 @@ impl Engine {
         };
         match secret {
             UnlockSecret::Passphrase(pass) => {
+                header.salt = fresh_salt();
                 let kek = self
                     .suite
                     .argon()
@@ -147,6 +146,9 @@ impl Engine {
                 header.passphrase_wrapped_dek = Some(ct);
             }
             UnlockSecret::Prf(prf) => {
+                if header.passphrase_wrapped_dek.is_none() {
+                    header.salt = fresh_salt();
+                }
                 let nonce_bytes: [u8; 12] =
                     rng.random32().into_bytes()[..12].try_into().expect("12");
                 let nonce = AeadNonce::from_bytes(nonce_bytes);

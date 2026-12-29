@@ -371,10 +371,15 @@ fn prf_rewrap_mints_a_fresh_salt() {
             &UnlockSecret::Prf([2; 32]),
         )
         .expect("prf2");
-    assert_ne!(
+    assert_eq!(
         salt_of(&engine, &first.header),
-        salt_of(&engine, &second.header)
+        salt_of(&engine, &second.header),
+        "a PRF rewrap keeps the salt that sealed the passphrase wrap"
     );
+    engine.lock();
+    engine
+        .unlock(&second.header, &UnlockSecret::Passphrase("passpass".into()))
+        .expect("passphrase");
 }
 
 #[test]
