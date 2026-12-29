@@ -25,7 +25,9 @@ impl Engine {
         persistents: Option<Vec<DurableChannel>>,
     ) -> Result<(MutateOk, ConversationId), EngineError> {
         let now = Self::require_tick(&state)?;
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        if state.device.keys.is_none() {
+            self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        }
         let expires = UnixSeconds::from_u64(expires);
         if expires <= now {
             return Err(EngineError::ExpiresNotAfterNow);
@@ -154,7 +156,9 @@ impl Engine {
         if state.identity(user_id, identity_id).is_none() {
             return Err(EngineError::UnknownIds);
         }
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        if state.device.keys.is_none() {
+            self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        }
         let ticket = self.parse_ticket_host_string(ticket_host_string)?;
         if ticket.expires.as_u64() <= now.as_u64() {
             return Err(EngineError::MalformedTicket);

@@ -1168,3 +1168,29 @@ fn apply_refuses_an_established_persist_without_actor() {
         EngineError::MalformedPersist
     );
 }
+
+#[test]
+fn wrap_dek_hybrid_keys_survive_create_user() {
+    let mut engine = crate::protocol::v1::fixtures::test_engine();
+    let rng = crate::protocol::v1::fixtures::CounterRng::new();
+    let wrapped = engine
+        .wrap_dek(
+            EngineState::new(),
+            &rng,
+            Policy::Hybrid,
+            &UnlockSecret::Passphrase("passpass".into()),
+        )
+        .expect("wrap");
+    let ticked = engine.tick(wrapped.state, 1_700_000_000).expect("tick");
+    let (created, _) = engine.create_user(ticked.state, &rng).expect("user");
+    let len = created
+        .state
+        .device
+        .keys
+        .as_ref()
+        .expect("keys")
+        .enc
+        .public_bytes()
+        .len();
+    assert_eq!(len, crate::protocol::v1::kem_pk_len(Policy::Hybrid));
+}
