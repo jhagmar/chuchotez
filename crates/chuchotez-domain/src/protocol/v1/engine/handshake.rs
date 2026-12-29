@@ -886,7 +886,22 @@ impl Engine {
             return self.finish_established(state, rng, LiveChannel::Durable(&channel), &tag, body);
         }
         self.reseal_due(&mut state, rng)?;
-        let persist = self.ingest_known_body(&mut state, rng, &hits, body, true)?;
+        let mut opened = false;
+        let mut persist = Vec::new();
+        for hit in &hits {
+            match self.open_and_merge(&mut state, rng, hit, now, body, true) {
+                Ok(recs) => {
+                    opened = true;
+                    persist.extend(recs);
+                    break;
+                }
+                Err(EngineError::UnknownTag) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if !opened {
+            return Err(EngineError::UnknownTag);
+        }
         Ok(MutateOk {
             state,
             persist,

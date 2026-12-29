@@ -508,9 +508,12 @@ fn ingest_list_sync_fragments_and_helpers() {
     let (recv_big, _) = engine
         .receive_ticket(st_recv_big, &rng, u_recv_big, i_recv_big, &ticket_s)
         .expect("rbig");
-    engine
-        .ingest_packet(recv_big.state, &rng, w.channel.clone(), w.tag, &b_big)
-        .expect("big");
+    assert_eq!(
+        engine
+            .ingest_packet(recv_big.state, &rng, w.channel.clone(), w.tag, &b_big)
+            .unwrap_err(),
+        EngineError::UnknownTag
+    );
     let b_null = seal_packet(
         &engine.suite,
         &rng,

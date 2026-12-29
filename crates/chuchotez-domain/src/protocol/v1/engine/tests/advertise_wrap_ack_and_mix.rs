@@ -10,7 +10,7 @@ fn advertise_wrap_ack_and_mix() {
     use super::super::state::{IdentityNode, KnownShared, UnusedSk};
 
     use crate::protocol::v1::kem::Kem;
-    use crate::protocol::v1::{Actor, KemError, PacketEpoch, PacketSeq, Tag};
+    use crate::protocol::v1::{Actor, EngineError, KemError, PacketEpoch, PacketSeq, Tag};
     use std::collections::BTreeSet;
 
     struct BoomKem;
@@ -647,12 +647,14 @@ fn advertise_wrap_ack_and_mix() {
         }),
     )
     .expect("seal");
-    let opened = engine
-        .ingest_packet(recv_state, &rng, channel, tag, &body)
-        .expect("recv-mix");
     assert_eq!(
-        opened
-            .state
+        engine
+            .ingest_packet(recv_state.clone(), &rng, channel, tag, &body)
+            .unwrap_err(),
+        EngineError::UnknownTag
+    );
+    assert_eq!(
+        recv_state
             .chains(cid)
             .expect("c")
             .recv
