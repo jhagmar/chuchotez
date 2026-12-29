@@ -783,7 +783,12 @@ impl Engine {
         let Some(live) = group_live(state, cid) else {
             return Ok(());
         };
-        if wrap.from != live.owner_signing_pk {
+        if wrap.from != live.owner_signing_pk
+            && !live
+                .members
+                .iter()
+                .any(|member| member.signing_pk == wrap.from)
+        {
             return Ok(());
         }
         if sender.is_some_and(|pk| pk != wrap.from.as_bytes()) {
