@@ -59,16 +59,16 @@ fn apply_folded_restores_a_user_with_no_identity() {
 }
 
 #[test]
-fn fold_nonce_seq_matches_fold_ok_seq() {
+fn two_folds_keep_distinct_fd01_nonces() {
     let (engine, rng, state) = unlock_tick();
     let (mut created, _) = engine.create_user(state, &rng).expect("user");
     created.state.cover_last_acks();
-    let folded = engine.fold(created.state).expect("fold");
-    let nonce_seq = u64::from_be_bytes(folded.snapshot[36..44].try_into().expect("seq"));
-    assert_eq!(
-        nonce_seq,
-        folded.seq.as_u64(),
-        "fold_nonce is FD01 || be64(seq) of FoldOk.seq"
+    let first = engine.fold(created.state).expect("fold");
+    let second = engine.fold(first.state).expect("fold again");
+    assert_ne!(
+        &first.snapshot[32..44],
+        &second.snapshot[32..44],
+        "fold_seq keeps FD01 nonces unique when persist seq is unchanged"
     );
 }
 
