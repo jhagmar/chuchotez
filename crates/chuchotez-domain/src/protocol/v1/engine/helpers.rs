@@ -558,9 +558,24 @@ pub(super) fn watermark_of(state: &EngineState, conversation_id: ConversationId)
 }
 
 pub(super) fn tx_watermarked(state: &EngineState, tx_id: Tag) -> bool {
-    state
-        .body(&tx_id)
-        .is_some_and(|body| watermark_of(state, body.conversation_id).contains(&tx_id))
+    state.body(&tx_id).is_some_and(|body| {
+        if is_engine_payload(&body.payload)
+            && let Some(sync) = established_sync_cid(state)
+        {
+            return watermark_of(state, sync).contains(&tx_id);
+        }
+        watermark_of(state, body.conversation_id).contains(&tx_id)
+    })
+}
+
+fn established_sync_cid(state: &EngineState) -> Option<ConversationId> {
+    state.device.conversations.iter().find_map(|(cid, node)| {
+        matches!(
+            node.kind,
+            super::party::DeviceConversation::Synchronization { .. }
+        )
+        .then_some(*cid)
+    })
 }
 
 pub(super) fn payload_expire_at(payload: &TxPayload) -> Option<UnixSeconds> {
@@ -580,8 +595,13 @@ pub(super) fn persist_outside_watermark(state: &EngineState) -> bool {
         if payload_expire_at(&body.payload).is_some_and(|expires| expires <= now) {
             return false;
         }
+        let ack_cid = if is_engine_payload(&body.payload) {
+            established_sync_cid(state).unwrap_or(body.conversation_id)
+        } else {
+            body.conversation_id
+        };
         if state
-            .established(body.conversation_id)
+            .established(ack_cid)
             .is_some_and(|chains| chains.last_acks.values().all(BTreeSet::is_empty))
         {
             return true;
