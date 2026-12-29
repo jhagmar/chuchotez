@@ -481,12 +481,11 @@ impl Engine {
             Some(
                 ConversationSort::DirectMessage
                 | ConversationSort::Group
-                | ConversationSort::Synchronization
-                | ConversationSort::HandshakeDm
-                | ConversationSort::HandshakeSync,
+                | ConversationSort::Synchronization,
             ) => super::live::local_material(self, state, body.conversation_id)
                 .map(|(actor, _)| actor.as_bytes().to_vec())
                 .unwrap_or_default(),
+            Some(ConversationSort::HandshakeDm | ConversationSort::HandshakeSync) => Vec::new(),
             _ => Vec::new(),
         }
     }

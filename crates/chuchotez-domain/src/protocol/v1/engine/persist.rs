@@ -324,7 +324,13 @@ impl Engine {
             }
             state.persist_log.insert(seq, tx_id);
             #[rustfmt::skip]
-            self.spawn_from_local_confirm(&mut state, existing.conversation_id, &existing.payload, actor.as_deref())?;
+            self.spawn_from_local_confirm(
+                &mut state,
+                existing.conversation_id,
+                &existing.payload,
+                actor.as_deref(),
+                sealer,
+            )?;
             return Ok(state);
         }
         let kick = match &body.payload {
@@ -349,7 +355,13 @@ impl Engine {
             chains.chat_senders.insert(tx_id, sender);
         }
         #[rustfmt::skip]
-        self.spawn_from_local_confirm(&mut state, conversation_id, &engine_payload, actor.as_deref())?;
+        self.spawn_from_local_confirm(
+            &mut state,
+            conversation_id,
+            &engine_payload,
+            actor.as_deref(),
+            sealer,
+        )?;
         #[rustfmt::skip]
         self.apply_group_payload_from(&mut state, conversation_id, &engine_payload, actor.as_deref())?;
         self.absorb_peer_wraps(&mut state, conversation_id);
@@ -370,12 +382,27 @@ impl Engine {
         conversation_id: ConversationId,
         payload: &TxPayload,
         actor: Option<&[u8]>,
+        sealer: super::super::DeviceId,
     ) -> Result<(), EngineError> {
+        let local_actor = actor.is_some_and(|bytes| {
+            super::live::local_material(self, state, conversation_id)
+                .is_some_and(|(local, _)| bytes == local.as_bytes())
+        });
+        let local_sealer = state
+            .device
+            .keys
+            .as_ref()
+            .is_some_and(|keys| keys.id == sealer);
+        let handshake_empty = actor.is_none_or(|bytes| bytes.is_empty())
+            && matches!(
+                state.sort_of(conversation_id),
+                Some(
+                    super::super::payload::ConversationSort::HandshakeDm
+                        | super::super::payload::ConversationSort::HandshakeSync
+                )
+            );
         if matches!(payload, TxPayload::Confirm)
-            && actor.is_some_and(|bytes| {
-                super::live::local_material(self, state, conversation_id)
-                    .is_some_and(|(local, _)| bytes == local.as_bytes())
-            })
+            && (local_actor || (handshake_empty && local_sealer))
         {
             self.spawn_child(state, conversation_id)?;
         }
