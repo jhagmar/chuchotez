@@ -1060,3 +1060,111 @@ fn apply_refuses_a_reused_persist_seq() {
         EngineError::MalformedPersist
     );
 }
+
+fn reseal_persist(
+    engine: &crate::protocol::v1::Engine,
+    rec: &[u8],
+    edit: impl FnOnce(&mut Json),
+) -> Vec<u8> {
+    let sealer = DeviceId::from_bytes(rec[..32].try_into().expect("s"));
+    let key = engine.vault_key(b"chuchotez/1/persist", sealer).expect("k");
+    let nonce = AeadNonce::from_bytes(rec[32..44].try_into().expect("n"));
+    let packed = engine
+        .suite
+        .aead()
+        .open(&key, &nonce, b"", &rec[44..])
+        .expect("open");
+    let canonical = engine
+        .suite
+        .compress()
+        .decompress(&packed, crate::protocol::v1::PERSIST_MAX_UNCOMPRESSED)
+        .expect("z");
+    let mut json = engine.suite.canonical_json().decode(&canonical).expect("j");
+    edit(&mut json);
+    let canonical = engine.suite.canonical_json().encode(&json);
+    let packed = engine.suite.compress().compress(&canonical);
+    let ct = engine.suite.aead().seal(&key, &nonce, b"", &packed);
+    let mut out = rec[..44].to_vec();
+    out.extend_from_slice(&ct);
+    out
+}
+
+#[test]
+fn apply_refuses_a_handshake_persist_with_a_nonempty_actor() {
+    let (mut engine, rng, state) = unlock_tick();
+    let (created, uid) = engine.create_user(state, &rng).expect("u");
+    let (created, iid) = engine
+        .create_identity(created.state, &rng, uid, Policy::Classic)
+        .expect("id");
+    let named = engine
+        .set_display_name(created.state, &rng, uid, iid, "Ada")
+        .expect("n");
+    let (invited, _) = engine
+        .create_invite(named.state, &rng, uid, iid, 1_800_000_000, None)
+        .expect("inv");
+    let rec = invited.persist()[0].clone();
+    let forged = reseal_persist(&engine, &rec, |json| {
+        let Json::Object(members) = json else {
+            panic!("p");
+        };
+        if let Some((_, v)) = members.iter_mut().find(|(k, _)| k == "actor") {
+            *v = Json::String(engine.suite.b64u().encode(&[7u8; 32]));
+        }
+    });
+    let mut stripped = invited.state.clone();
+    stripped.persist_log.clear();
+    if let Some(id) = stripped
+        .body_pairs()
+        .into_iter()
+        .find(|(_, body)| matches!(body.payload, TxPayload::Notice(_)))
+        .map(|(id, _)| id)
+    {
+        stripped.remove_body(&id);
+    }
+    assert_eq!(
+        engine.apply(stripped, &forged).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}
+
+#[test]
+fn apply_refuses_a_one_byte_dm_actor() {
+    let mut pair = established_pair();
+    let sent = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "hello", None)
+        .expect("send");
+    let rec = sent.persist()[0].clone();
+    let forged = reseal_persist(&pair.engine, &rec, |json| {
+        let Json::Object(members) = json else {
+            panic!("p");
+        };
+        if let Some((_, v)) = members.iter_mut().find(|(k, _)| k == "actor") {
+            *v = Json::String(pair.engine.suite.b64u().encode(&[1u8]));
+        }
+    });
+    assert_eq!(
+        pair.engine.apply(pair.bob, &forged).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}
+
+#[test]
+fn apply_refuses_an_established_persist_without_actor() {
+    let mut pair = established_pair();
+    let sent = pair
+        .engine
+        .send_text(pair.ada, &pair.rng, pair.ada_ids, "hello", None)
+        .expect("send");
+    let rec = sent.persist()[0].clone();
+    let stripped = reseal_persist(&pair.engine, &rec, |json| {
+        let Json::Object(members) = json else {
+            panic!("p");
+        };
+        members.retain(|(k, _)| k != "actor");
+    });
+    assert_eq!(
+        pair.engine.apply(pair.bob, &stripped).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}

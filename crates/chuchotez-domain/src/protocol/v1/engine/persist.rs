@@ -317,6 +317,7 @@ impl Engine {
                 }
             },
         };
+        self.check_persist_actor(&state, &body, actor.as_deref())?;
         let tx_id = self.tx_id(&secret, &body.payload);
         if let Some(mapped) = state.persist_log.get(&seq)
             && *mapped != tx_id
@@ -905,6 +906,45 @@ enum LocalHandshake {
 type PersistPlain = (DurableBody, Option<LocalHandshake>, Option<Vec<u8>>);
 
 impl Engine {
+    fn check_persist_actor(
+        &self,
+        state: &EngineState,
+        body: &DurableBody,
+        actor: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        use super::super::payload::ConversationSort;
+        match state.sort_of(body.conversation_id) {
+            Some(ConversationSort::HandshakeDm | ConversationSort::HandshakeSync) => {
+                if actor.is_some_and(|bytes| !bytes.is_empty()) {
+                    return Err(EngineError::MalformedPersist);
+                }
+            }
+            Some(ConversationSort::DirectMessage | ConversationSort::Group) => {
+                let Some(bytes) = actor else {
+                    return Err(EngineError::MalformedPersist);
+                };
+                let Some(policy) = super::ratchet::conversation_policy(state, body.conversation_id)
+                else {
+                    return Err(EngineError::MalformedPersist);
+                };
+                if bytes.len() != super::super::sign_pk_len(policy) {
+                    return Err(EngineError::MalformedPersist);
+                }
+            }
+            Some(ConversationSort::Synchronization) => {
+                if actor.is_none_or(|bytes| bytes.len() != 32) {
+                    return Err(EngineError::MalformedPersist);
+                }
+            }
+            Some(ConversationSort::Engine) | None => {
+                if actor.is_some_and(|bytes| !bytes.is_empty()) {
+                    return Err(EngineError::MalformedPersist);
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn persist_plain(&self, json: &Json) -> Result<PersistPlain, EngineError> {
         if let Ok(body) = durable_body_from_json(self.suite.b64u(), json) {
             return Ok((body, None, None));
