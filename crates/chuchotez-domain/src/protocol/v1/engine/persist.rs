@@ -318,6 +318,11 @@ impl Engine {
             },
         };
         let tx_id = self.tx_id(&secret, &body.payload);
+        if let Some(mapped) = state.persist_log.get(&seq)
+            && *mapped != tx_id
+        {
+            return Err(EngineError::MalformedPersist);
+        }
         if let Some(existing) = state.body(&tx_id) {
             if existing.payload != body.payload {
                 return Err(EngineError::Equivocation);

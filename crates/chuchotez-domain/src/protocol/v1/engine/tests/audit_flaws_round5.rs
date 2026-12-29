@@ -1027,3 +1027,36 @@ fn defaults_refuse_disappear_after_zero() {
     );
     assert!(err.is_err());
 }
+
+fn reseal_persist_seq(engine: &crate::protocol::v1::Engine, rec: &[u8], seq: u64) -> Vec<u8> {
+    let sealer = DeviceId::from_bytes(rec[..32].try_into().expect("s"));
+    let key = engine.vault_key(b"chuchotez/1/persist", sealer).expect("k");
+    let old_nonce = AeadNonce::from_bytes(rec[32..44].try_into().expect("n"));
+    let packed = engine
+        .suite
+        .aead()
+        .open(&key, &old_nonce, b"", &rec[44..])
+        .expect("open");
+    let mut nonce_bytes = rec[32..44].to_vec();
+    nonce_bytes[4..].copy_from_slice(&seq.to_be_bytes());
+    let nonce = AeadNonce::from_bytes(nonce_bytes.as_slice().try_into().expect("n"));
+    let ct = engine.suite.aead().seal(&key, &nonce, b"", &packed);
+    let mut out = rec[..32].to_vec();
+    out.extend_from_slice(&nonce_bytes);
+    out.extend_from_slice(&ct);
+    out
+}
+
+#[test]
+fn apply_refuses_a_reused_persist_seq() {
+    let (mut engine, rng, state) = unlock_tick();
+    let (created, uid) = engine.create_user(state, &rng).expect("user");
+    let (created, _) = engine
+        .create_identity(created.state, &rng, uid, Policy::Classic)
+        .expect("id");
+    let reused = reseal_persist_seq(&engine, &created.persist()[0], 0);
+    assert_eq!(
+        engine.apply(created.state, &reused).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}
