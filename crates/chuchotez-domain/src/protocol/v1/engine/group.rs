@@ -1191,7 +1191,7 @@ impl Engine {
                             signing_pk: m.signing_pk.clone(),
                             encryption_pk: m.encryption_pk.clone(),
                             name: self.member_name(state, cid, &m.signing_pk, &live.name),
-                            photo: live.photo.clone(),
+                            photo: self.member_photo(state, cid, &m.signing_pk),
                             typing: typing_of(m.signing_pk.as_bytes()),
                             presence: presence_of(m.signing_pk.as_bytes()),
                         })
@@ -1665,6 +1665,67 @@ impl Engine {
                 return intro.name.clone(); }
         }
         fallback.clone()
+    }
+
+    fn member_photo(
+        &self,
+        state: &EngineState,
+        cid: ConversationId,
+        signing_pk: &crate::protocol::v1::SigningPublicKey,
+    ) -> Option<crate::protocol::v1::ProfilePic> {
+        if let Some((user, identity)) = state.owner(cid)
+            && let Ok((_, _, local, _, _)) = self.identity_secret(state, &user, &identity)
+            && local == signing_pk.as_bytes()
+        {
+            return state.profile_pic(identity);
+        }
+        if let Some((user, identity)) = state.owner(cid)
+            && let Some(dm) = self.dm_with_peer(state, user, identity, signing_pk.as_bytes())
+        {
+            let senders = state
+                .established(dm)
+                .map(|chains| chains.chat_senders.clone())
+                .unwrap_or_default();
+            let mut best: Option<(u64, u64, [u8; 32], Option<crate::protocol::v1::ProfilePic>)> =
+                None;
+            for (id, tx) in state.body_pairs() {
+                if tx.conversation_id != dm {
+                    continue;
+                }
+                let Some(sender) = senders.get(&id) else {
+                    continue;
+                };
+                if sender.as_bytes() != signing_pk.as_bytes() {
+                    continue;
+                }
+                let TxPayload::Photo { profile_pic } = &tx.payload else {
+                    continue;
+                };
+                let idb = *id.as_bytes();
+                let replace = best.as_ref().is_none_or(|(wall, counter, prev, _)| {
+                    (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
+                });
+                if replace {
+                    best = Some((tx.hlc.wall_ms, tx.hlc.counter, idb, profile_pic.clone()));
+                }
+            }
+            if let Some((_, _, _, photo)) = best {
+                return photo;
+            }
+            if let Some(parent) = state.established_parent(dm) {
+                if let Some(intro) = invitee_intro_for(state, parent)
+                    && intro.signing_pk == *signing_pk
+                {
+                    return intro.profile_pic.clone();
+                }
+                if let Some(intro) = inviter_intro_for(state, parent)
+                    && intro.signing_pk == *signing_pk
+                {
+                    return intro.profile_pic.clone();
+                }
+            }
+        }
+        None
     }
 }
 
