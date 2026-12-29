@@ -86,6 +86,7 @@ fn fold_tree_handshake_json_parse_errors() {
     ];
     for phase in inviter_phases {
         let mut state = EngineState::new();
+        state.device.keys = pictured.state.device.keys.clone();
         state.put_dm_inviter(uid0, iid0, cid, phase);
         let _ = state.intake_secret(cid);
         let folded = engine.fold(state).expect("finv");
@@ -139,6 +140,7 @@ fn fold_tree_handshake_json_parse_errors() {
     ];
     for phase in invitee_phases {
         let mut state = EngineState::new();
+        state.device.keys = pictured.state.device.keys.clone();
         state.put_dm_invitee(uid0, iid0, cid, phase);
         let _ = state.intake_secret(cid);
         let folded = engine.fold(state).expect("fie");

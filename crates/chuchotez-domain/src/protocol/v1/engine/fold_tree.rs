@@ -1161,6 +1161,24 @@ fn parse_ratchet(b64u: &dyn Base64Url, value: &Json) -> Result<super::state::Rat
             pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(decode_fold_bstr(b64u, field(row, "pk")?)?),
             sk: decode_fold_bstr(b64u, field(row, "sk")?)?,
         });
+        let last = unused.last().expect("unused");
+        let pk_ok = [
+            crate::protocol::v1::Policy::Classic,
+            crate::protocol::v1::Policy::PostQuantum,
+            crate::protocol::v1::Policy::Hybrid,
+        ]
+        .into_iter()
+        .any(|policy| last.pk.as_bytes().len() == crate::protocol::v1::kem_pk_len(policy));
+        let sk_ok = [
+            crate::protocol::v1::Policy::Classic,
+            crate::protocol::v1::Policy::PostQuantum,
+            crate::protocol::v1::Policy::Hybrid,
+        ]
+        .into_iter()
+        .any(|policy| last.sk.len() == crate::protocol::v1::kem_sk_len(policy));
+        if !pk_ok || !sk_ok {
+            return Err(EngineError::MalformedPersist);
+        }
     }
     if unused.len() > 8 {
         return Err(EngineError::MalformedPersist);

@@ -24,7 +24,7 @@ impl Engine {
             .keys
             .as_ref()
             .map(|keys| keys.id)
-            .unwrap_or(super::super::DeviceId::from_bytes([0; 32]));
+            .ok_or(EngineError::MalformedPersist)?;
         let key = self.vault_key(super::super::limits::FOLD_INFO, sealer)?;
         let seq = state.next_seq;
         if seq.as_u64() == u64::MAX {
@@ -534,7 +534,7 @@ impl Engine {
         let mut state = EngineState::new();
         state.next_seq = PersistSeq::from_u64(*next_seq);
         state.fold_seq = match get("fold_seq") {
-            Some(Json::Number(n)) => *n,
+            Some(Json::Number(n)) if *n != u64::MAX => *n,
             _ => return Err(EngineError::MalformedPersist),
         };
         state.ticked = ticked;
@@ -678,9 +678,16 @@ impl Engine {
                 let Json::Number(pseq) = getm("seq").ok_or(EngineError::MalformedPersist)? else {
                     return Err(EngineError::MalformedPersist);
                 };
+                if *pseq == u64::MAX {
+                    return Err(EngineError::MalformedPersist);
+                }
                 #[rustfmt::skip]
                 let tx_id = Tag::from_bytes(decode_fold32(self.suite.b64u(), getm("tx_id").ok_or(EngineError::MalformedPersist)?)?);
-                state.persist_log.insert(PersistSeq::from_u64(*pseq), tx_id);
+                let seq = PersistSeq::from_u64(*pseq);
+                if state.persist_log.contains_key(&seq) {
+                    return Err(EngineError::MalformedPersist);
+                }
+                state.persist_log.insert(seq, tx_id);
             }
         } else if get("persist_log").is_some() {
             return Err(EngineError::MalformedPersist);
@@ -731,7 +738,12 @@ impl Engine {
                 | TxPayload::EngineUnsetDisplayName { .. }
                 | TxPayload::EngineSetProfilePic { .. }
                 | TxPayload::EngineSetDeviceName { .. }
-                | TxPayload::EngineKickDevice { .. } => self.engine_secret()?,
+                | TxPayload::EngineKickDevice { .. } => {
+                    if body.conversation_id != self.engine_conversation_id()? {
+                        return Err(EngineError::MalformedPersist);
+                    }
+                    self.engine_secret()?
+                }
                 _ => self.conv_secret(&state, &body.conversation_id)?,
             };
             if self.tx_id(&secret, &body.payload) != tx_id
