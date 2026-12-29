@@ -260,6 +260,7 @@ impl Engine {
         name: &str,
     ) -> Result<MutateOk, EngineError> {
         let name = DisplayName::try_from(name).map_err(|_| EngineError::MalformedDisplayName)?;
+        let _ = self.require_dek()?;
         let _ = Self::require_tick(&state)?;
         let secret = self.engine_secret()?;
         let ok = self.mutate(
