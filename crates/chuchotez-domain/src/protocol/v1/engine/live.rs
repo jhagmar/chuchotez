@@ -14,8 +14,8 @@ use super::super::{
 use super::Engine;
 use super::heal::{FALLBACK_SECS, LIVE_SECS};
 use super::helpers::{
-    advance_progress, frag_parts, invitee_intro_for, inviter_intro_for, listen_bins, notice_for,
-    progress_key, set_xor_on, store_durable_last_ack,
+    advance_progress, annotate_cached_mk, frag_parts, invitee_intro_for, inviter_intro_for,
+    listen_bins, notice_for, progress_key, prune_cached_mks, set_xor_on, store_durable_last_ack,
 };
 use super::party::{DeviceConversation, IdentityConversation};
 use super::query::{DurableWrite, EphemeralWrite, MutateOk};
@@ -905,6 +905,16 @@ impl Engine {
                     if !opened.from_cache {
                         chains.recv.insert(actor.clone(), opened.chain);
                     }
+                    let packet_tx = match &opened.packet {
+                        PacketPlain::TxFragMore(p) => Some(p.tx_id),
+                        PacketPlain::TxFragLast(p) => Some(p.tx_id),
+                        _ => None,
+                    };
+                    if opened.from_cache
+                        && let Some(tx_id) = packet_tx
+                    {
+                        annotate_cached_mk(state, cid, &actor, &opened.mk, tx_id);
+                    }
                     let persist = self.on_established(
                         state,
                         rng,
@@ -914,6 +924,7 @@ impl Engine {
                         true,
                         actor.as_bytes(),
                     )?;
+                    prune_cached_mks(state);
                     return Ok(Some(persist));
                 }
             }

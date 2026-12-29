@@ -303,12 +303,14 @@ fn established_ingest_prunes_a_cached_mk_once_the_tx_is_watermarked() {
     pair.bob = ack_all(&pair.engine, pair.bob);
     pair.ada = ingest_durable(&mut pair.engine, &pair.rng, pair.ada, &second);
     pair.ada = ingest_durable(&mut pair.engine, &pair.rng, pair.ada, &first);
-    let ada_acks = pair.engine.poll(&pair.ada).expect("acks").write_durable;
-    pair.ada = ack_all(&pair.engine, pair.ada);
-    pair.bob = ingest_durable(&mut pair.engine, &pair.rng, pair.bob, &ada_acks);
-    let bob_acks = pair.engine.poll(&pair.bob).expect("backs").write_durable;
+    pair.bob = pair
+        .engine
+        .send_text(pair.bob, &pair.rng, pair.bob_ids, "three", None)
+        .expect("three")
+        .state;
+    let third = pair.engine.poll(&pair.bob).expect("p3").write_durable;
     pair.bob = ack_all(&pair.engine, pair.bob);
-    pair.ada = ingest_durable(&mut pair.engine, &pair.rng, pair.ada, &bob_acks);
+    pair.ada = ingest_durable(&mut pair.engine, &pair.rng, pair.ada, &third);
     let cached = pair
         .ada
         .established(pair.ada_ids.conversation_id)
