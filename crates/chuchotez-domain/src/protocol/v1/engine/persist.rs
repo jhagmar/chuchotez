@@ -497,7 +497,10 @@ impl Engine {
         };
         state.ticked = ticked;
         let mut pending_txs = Vec::new();
-        if let Some(Json::Array(txs)) = get("txs") {
+        if let Some(txs_value) = get("txs") {
+            let Json::Array(txs) = txs_value else {
+                return Err(EngineError::MalformedPersist);
+            };
             for item in txs {
                 let Json::Object(m) = item else {
                     return Err(EngineError::MalformedPersist);

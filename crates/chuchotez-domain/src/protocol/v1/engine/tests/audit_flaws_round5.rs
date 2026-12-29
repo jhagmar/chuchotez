@@ -919,3 +919,22 @@ fn apply_folded_refuses_a_snapshot_missing_fold_seq() {
         EngineError::MalformedPersist
     );
 }
+
+#[test]
+fn apply_folded_refuses_txs_that_are_not_an_array() {
+    let (engine, rng, state) = unlock_tick();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let folded = engine.fold(created.state).expect("fold");
+    let snap = reseal_fold(&engine, &folded.snapshot, |json| {
+        let Json::Object(members) = json else {
+            panic!("snap");
+        };
+        if let Some((_, v)) = members.iter_mut().find(|(k, _)| k == "txs") {
+            *v = Json::Number(1);
+        }
+    });
+    assert_eq!(
+        engine.apply_folded(&snap).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}
