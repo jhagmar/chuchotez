@@ -111,6 +111,7 @@ pub(super) fn install_users(
             return Err(EngineError::MalformedPersist);
         };
         let uid = UserId::from_bytes(decode_fold32(b64u, field(m, "user_id")?)?);
+        state.ensure_user(uid);
         let Json::Array(identities) = field(m, "identities")? else {
             return Err(EngineError::MalformedPersist);
         };
