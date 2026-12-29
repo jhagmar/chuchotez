@@ -2,7 +2,7 @@
 
 use super::super::codec::{ticket_from_json, ticket_to_json};
 use super::super::payload::{
-    DurableBody, Hlc, TICKET_MAX_UNCOMPRESSED, Ticket, TxNotice, TxPayload, time_bin,
+    DurableBody, TICKET_MAX_UNCOMPRESSED, Ticket, TxNotice, TxPayload, time_bin,
 };
 use super::super::{
     ConversationId, DisplayName, DurableChannel, EngineError, IdentityId, KemSeed, Policy, Secret,
@@ -25,14 +25,20 @@ impl Engine {
         persistents: Option<Vec<DurableChannel>>,
     ) -> Result<(MutateOk, ConversationId), EngineError> {
         let now = Self::require_tick(&state)?;
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        if state.device.keys.is_none() {
+            self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        }
         let expires = UnixSeconds::from_u64(expires);
         if expires <= now {
             return Err(EngineError::ExpiresNotAfterNow);
         }
-        let persistents = persistents.unwrap_or_else(|| self.defaults.persistents().to_vec());
+        let defaults = self.get_defaults(&state)?;
+        let persistents = persistents.unwrap_or_else(|| defaults.persistents().to_vec());
         super::super::defaults::check_channel_bounds(&persistents, &[])
             .map_err(|_| EngineError::ChannelBounds)?;
+        if state.identity(user_id, identity_id).is_none() {
+            return Err(EngineError::UnknownIds);
+        }
         let identity_policy = self.identity_policy(&state, &user_id, &identity_id)?;
         let conversation_id = ConversationId::from(rng.random32());
         let secret = Secret::from(rng.random32());
@@ -55,21 +61,15 @@ impl Engine {
                 intake.public_bytes().to_vec(),
             ),
             persistents: persistents.clone(),
-            ephemerals: self.defaults.ephemerals().to_vec(),
+            ephemerals: defaults.ephemerals().to_vec(),
             expires,
         });
         let tx_id = self.tx_id(&secret, &payload);
         let body = DurableBody {
             conversation_id,
-            hlc: Hlc {
-                wall_ms: now.as_u64().saturating_mul(1000),
-                counter: 0,
-            },
+            hlc: state.mint_hlc(now),
             payload,
         };
-        let persist = self.persist_record(&state, state.next_seq, &body)?;
-        state.persist_log.insert(state.next_seq, tx_id);
-        state.next_seq = state.next_seq.saturating_add(1);
         state.put_dm_inviter(
             user_id,
             identity_id,
@@ -80,6 +80,9 @@ impl Engine {
                 list_from: time_bin(now),
             },
         );
+        let persist = self.persist_record(&state, state.next_seq, &body)?;
+        state.persist_log.insert(state.next_seq, tx_id);
+        state.next_seq = state.next_seq.saturating_add(1);
         state.insert_body(tx_id, body)?;
         #[rustfmt::skip]
         self.post_handshake_packets(&mut state, rng, conversation_id, &secret, tx_id)?;
@@ -120,6 +123,12 @@ impl Engine {
         state: &EngineState,
         ids: &ConversationRef,
     ) -> Result<String, EngineError> {
+        match state.scope_of(ids.conversation_id) {
+            Some(super::state::ConversationScope::Identity { user, identity })
+                if user == ids.user_id && identity == ids.identity_id => {}
+            Some(super::state::ConversationScope::Device) => {}
+            _ => return Err(EngineError::UnknownIds),
+        }
         let ticket = state
             .ticket(ids.conversation_id)
             .ok_or(EngineError::UnknownIds)?;
@@ -144,8 +153,16 @@ impl Engine {
         ticket_host_string: &str,
     ) -> Result<(MutateOk, ConversationId), EngineError> {
         let now = Self::require_tick(&state)?;
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        if state.identity(user_id, identity_id).is_none() {
+            return Err(EngineError::UnknownIds);
+        }
+        if state.device.keys.is_none() {
+            self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        }
         let ticket = self.parse_ticket_host_string(ticket_host_string)?;
+        if ticket.expires.as_u64() <= now.as_u64() {
+            return Err(EngineError::MalformedTicket);
+        }
         let conversation_id = ConversationId::from(rng.random32());
         state.put_dm_invitee(
             user_id,
@@ -168,13 +185,7 @@ impl Engine {
 
     /// List users.
     pub fn list_users(&self, state: &EngineState) -> Result<Vec<UserId>, EngineError> {
-        let mut out = Vec::new();
-        for tx in state.bodies().iter() {
-            if let TxPayload::EngineCreateUser { user_id } = &tx.payload {
-                out.push(*user_id);
-            }
-        }
-        Ok(out)
+        Ok(state.users.keys().copied().collect())
     }
 
     /// List identities.
@@ -183,19 +194,17 @@ impl Engine {
         state: &EngineState,
         user_id: UserId,
     ) -> Result<Vec<IdentityId>, EngineError> {
-        let mut out = Vec::new();
-        for tx in state.bodies().iter() {
-            if let TxPayload::EngineCreateIdentity {
-                user_id: u,
-                identity_id,
-                ..
-            } = &tx.payload
-                && u == &user_id
-            {
-                out.push(*identity_id);
-            }
-        }
-        Ok(out)
+        Ok(state
+            .users
+            .get(&user_id)
+            .map(|user| {
+                user.identities
+                    .iter()
+                    .filter(|(_, ident)| !ident.deleted)
+                    .map(|(id, _)| *id)
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     /// Create a Sync invite. Posts sealed `PacketTxFragLast` (and `More`) of
@@ -210,6 +219,13 @@ impl Engine {
         persistents: Option<Vec<DurableChannel>>,
     ) -> Result<(MutateOk, ConversationId), EngineError> {
         let now = Self::require_tick(&state)?;
+        if state.users.values().any(|user| {
+            user.identities
+                .iter()
+                .any(|(id, row)| !row.deleted && state.display_name(*id).is_none())
+        }) {
+            return Err(EngineError::WrongPhase);
+        }
         self.ensure_device_keys(&mut state, rng, policy)?;
         if sync_peer_count(&state) >= 4 {
             return Err(EngineError::MemberCap);
@@ -220,7 +236,8 @@ impl Engine {
         }
         let name =
             DisplayName::try_from(device_name).map_err(|_| EngineError::MalformedDisplayName)?;
-        let persistents = persistents.unwrap_or_else(|| self.defaults.persistents().to_vec());
+        let defaults = self.get_defaults(&state)?;
+        let persistents = persistents.unwrap_or_else(|| defaults.persistents().to_vec());
         super::super::defaults::check_channel_bounds(&persistents, &[])
             .map_err(|_| EngineError::ChannelBounds)?;
         let conversation_id = ConversationId::from(rng.random32());
@@ -236,21 +253,15 @@ impl Engine {
                 intake.public_bytes().to_vec(),
             ),
             persistents: persistents.clone(),
-            ephemerals: self.defaults.ephemerals().to_vec(),
+            ephemerals: defaults.ephemerals().to_vec(),
             expires,
         });
         let tx_id = self.tx_id(&secret, &payload);
         let body = DurableBody {
             conversation_id,
-            hlc: Hlc {
-                wall_ms: now.as_u64().saturating_mul(1000),
-                counter: 0,
-            },
+            hlc: state.mint_hlc(now),
             payload,
         };
-        let persist = self.persist_record(&state, state.next_seq, &body)?;
-        state.persist_log.insert(state.next_seq, tx_id);
-        state.next_seq = state.next_seq.saturating_add(1);
         let ticket = Ticket {
             secret,
             persistents: persistents.clone(),
@@ -264,6 +275,9 @@ impl Engine {
                 list_from: time_bin(now),
             },
         );
+        let persist = self.persist_record(&state, state.next_seq, &body)?;
+        state.persist_log.insert(state.next_seq, tx_id);
+        state.next_seq = state.next_seq.saturating_add(1);
         state.insert_body(tx_id, body)?;
         state.device.name = Some(name);
         #[rustfmt::skip]
@@ -285,17 +299,15 @@ impl Engine {
         rng: &dyn Rng,
         ticket_host_string: &str,
     ) -> Result<(MutateOk, ConversationId), EngineError> {
-        if state
-            .bodies()
-            .iter()
-            .any(|t| matches!(t.payload, TxPayload::EngineCreateUser { .. }))
-        {
+        if !state.users.is_empty() {
             return Err(EngineError::EmptyEngineRequired);
         }
         let now = Self::require_tick(&state)?;
         let mut state = state;
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let ticket = self.parse_ticket_host_string(ticket_host_string)?;
+        if ticket.expires.as_u64() <= now.as_u64() {
+            return Err(EngineError::MalformedTicket);
+        }
         let conversation_id = ConversationId::from(rng.random32());
         state.put_sync_invitee(
             conversation_id,
@@ -317,6 +329,9 @@ impl Engine {
         &self,
         ticket_host_string: &str,
     ) -> Result<Ticket, EngineError> {
+        if ticket_host_string.len() > super::super::limits::TICKET_HOST_MAX_LEN {
+            return Err(EngineError::MalformedTicket);
+        }
         let packed = self
             .suite
             .b64u()

@@ -220,7 +220,8 @@ v1 bindings for the functions above.
 
 `keygen` and `wrap` take a 64-byte seed (`random32() || random32()`). Classic
 and Hybrid `keygen` consume the first 32 bytes. PostQuantum `keygen` consumes
-64. `wrap` matches that split. `sign_keygen` takes a 64-byte seed; Classic and
+64. `wrap` matches that split. PostQuantum `wrap` feeds SHA-256 of the
+64-byte seed to ML-KEM-768 encapsulate. `sign_keygen` takes a 64-byte seed; Classic and
 PostQuantum consume the first 32; Hybrid consumes 64. `sign` takes a 32-byte
 seed; Classic ignores it; PostQuantum and Hybrid feed it to ML-DSA-65.
 
@@ -1186,6 +1187,8 @@ TxPrefs = OnWirePrefs
 TxGroupInvite = {
   group_id: ConversationId,
   owner_signing_pk: SigningPublicKey,
+  owner_send_tag_key: TagKey,
+  owner_eph_send_tag_key: TagKey,
   persistents: [1*4 DurableChannel],
   ephemerals: [*4 EphemeralChannel],
   name: DisplayName,
@@ -1196,6 +1199,8 @@ TxGroupInvite = {
 
 TxGroupAccept = {
   group_id: ConversationId,
+  send_tag_key: TagKey,
+  eph_send_tag_key: TagKey,
 }
 
 TxGroupReject = {
@@ -1203,6 +1208,7 @@ TxGroupReject = {
 }
 
 TxGroupRoster = {
+  group_id: ConversationId,
   epoch: uint,
   members: [1*32 GroupMember],
   sig: Signature,
@@ -1237,8 +1243,11 @@ GroupMember = {
 where `roster_body` is `TxGroupRoster` with `sig` empty bytes of the Policy
 `sig` length. Creator mints `group_secret` and `group_id` with `random32()`, genesis
 Persistent/Ephemeral lists (omitted copies `Defaults`), and the creator
-`send_tag_key` / `eph_send_tag_key`. On `acceptGroup` the invitee mints their
-tag keys. `TxGroupRoster.members` carries every accepted member’s keys.
+`send_tag_key` / `eph_send_tag_key`. `TxGroupInvite` carries those owner tag
+keys. On `acceptGroup` the invitee mints their tag keys. `TxGroupAccept`
+carries those tag keys. `TxGroupRoster.members` carries every accepted
+member’s keys.
+`TxGroupRoster.group_id` is the group that roster updates.
 
 `TxGroupInvite` is small: no wrap list. After `TxGroupAccept` on that DM, the
 owner promotes the pending invitee whose `signing_pk` matches the accept
@@ -1576,9 +1585,29 @@ sealer_id)`.
 seq        integer    0 ≤ seq < 2^64 − 1
 sealer_id  byte[32]
 nonce      byte[12]   "PS01" || be<64>u(seq)
-record     = sealer_id || nonce || lock(persist_key, nonce, DurableBody)
+record     = sealer_id || nonce || lock(persist_key, nonce, PersistPlain)
+PersistPlain = DurableBody / PersistBody / LocalInviteeIntro / LocalInviterIntro
+PersistBody = DurableBody fields plus `actor` (packet `actor_id`; empty on a handshake) and `tx_id`
 ```
 
+```
+LocalInviteeIntro = {
+  type: "v1-persist-local-invitee-intro",
+  body: DurableBody,
+  intake: KeyPair,
+  shared_inviter: Secret,
+}
+LocalInviterIntro = {
+  type: "v1-persist-local-inviter-intro",
+  body: DurableBody,
+  shared_inviter: Secret,
+  shared_invitee: Secret,
+}
+```
+
+A local intro record carries the handshake secrets minted with that intro.
+`apply` of a local invitee intro restores Invitee `IntroductionMinted`.
+`apply` of a local inviter intro restores Inviter `IntroductionMinted`.
 `seq` is unique for that sealer. `apply` opens a record only when the nonce
 starts with `PS01`. A duplicate merge reseals the existing body at
 `next_seq` and records that seq. Fold includes only watermark txs. The
@@ -1913,7 +1942,7 @@ declare class Engine {
   ): Result<WrapDekOk>
   fold(state: EngineState): Result<FoldOk>
   getDefaults(state: EngineState): Result<Defaults>
-  setDefaults(state: EngineState, defaults: Defaults): Result<MutateOk>
+  setDefaults(state: EngineState, rng: Rng, defaults: Defaults): Result<MutateOk>
   createUser(state: EngineState, rng: Rng): Result<CreateUserOk>
   createIdentity(
     state: EngineState,
@@ -1921,13 +1950,14 @@ declare class Engine {
     userId: UserId,
     policy: Policy,
   ): Result<CreateIdentityOk>
-  deleteUser(state: EngineState, userId: UserId): Result<MutateOk>
+  deleteUser(state: EngineState, rng: Rng, userId: UserId): Result<MutateOk>
   deleteIdentity(
     state: EngineState,
+    rng: Rng,
     userId: UserId,
     identityId: IdentityId,
   ): Result<MutateOk>
-  deleteConversation(state: EngineState, ids: ConversationRef): Result<MutateOk>
+  deleteConversation(state: EngineState, rng: Rng, ids: ConversationRef): Result<MutateOk>
   tick(state: EngineState, now: UnixSeconds): Result<MutateOk>
   poll(state: EngineState): Result<Poll>
   ingestList(
@@ -1940,13 +1970,20 @@ declare class Engine {
   ingestPacket(
     state: EngineState,
     rng: Rng,
-    channel: DurableChannel | EphemeralChannel,
+    channel: DurableChannel,
+    tag: Tag,
+    body: Uint8Array,
+  ): Result<MutateOk>
+  ingestEphemeralPacket(
+    state: EngineState,
+    rng: Rng,
+    channel: EphemeralChannel,
     tag: Tag,
     body: Uint8Array,
   ): Result<MutateOk>
   writeAck(
     state: EngineState,
-    channel: DurableChannel | EphemeralChannel,
+    channel: DurableChannel,
     tag: Tag,
     body: Uint8Array,
   ): Result<MutateOk>
@@ -1998,6 +2035,7 @@ declare class Engine {
   ): Result<MutateOk>
   unsetDisplayName(
     state: EngineState,
+    rng: Rng,
     userId: UserId,
     identityId: IdentityId,
   ): Result<MutateOk>
@@ -2040,6 +2078,18 @@ declare class Engine {
     signingPk: SigningPublicKey,
   ): Result<MutateOk>
   leaveGroup(state: EngineState, rng: Rng, ids: ConversationRef): Result<MutateOk>
+  setConversationName(
+    state: EngineState,
+    rng: Rng,
+    ids: ConversationRef,
+    name: string,
+  ): Result<MutateOk>
+  setConversationPhoto(
+    state: EngineState,
+    rng: Rng,
+    ids: ConversationRef,
+    photo: Uint8Array | null,
+  ): Result<MutateOk>
   setGroupName(
     state: EngineState,
     rng: Rng,
@@ -2348,7 +2398,8 @@ snapshot     = sealer_id || fold_nonce || seal(fold_key, fold_nonce, folded_byte
 ```
 
 `folded_bytes` is the Engine snapshot of watermark txs through `seq`. Fold MAY
-omit txs with `expire_at` ≤ ticked now. `applyFolded` opens a snapshot only
+omit txs with `expire_at` ≤ ticked now. The snapshot stores unacked
+`poll.write_durable` and `poll.write_ephemeral` packets. `applyFolded` opens a snapshot only
 when the nonce starts with `FD01`. Reload is `unlock`, `applyFolded` of the
 snapshot, then `apply` of remaining log records.
 

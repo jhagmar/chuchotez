@@ -1,15 +1,15 @@
 //! XOR binary search for a mismatched transaction set.
 
 use super::super::Actor;
-use super::super::chain::{SendChain, eph_mk, join, mk, seal_packet, set_xor_for, step};
+use super::super::chain::{SendChain, eph_mk, mk, seal_packet, step};
 use super::super::payload::{
     ConversationSort, PacketHealHalfXor, PacketHealHave, PacketHealWant, PacketPlain, time_bin,
 };
 use super::super::{
-    ConversationId, DurableChannel, EngineError, EphemeralChannel, Secret, Tag, UnixSeconds,
+    ConversationId, DurableChannel, EngineError, EphemeralChannel, Secret, Tag, TagKey, UnixSeconds,
 };
 use super::Engine;
-use super::helpers::{invite_tag, notice_for};
+use super::helpers::{in_ack_set, invite_tag, notice_for, set_xor_on};
 use super::live::bin_tag;
 use super::query::{DurableWrite, EphemeralWrite};
 use super::state::{EngineState, Heal, HealProbe};
@@ -20,6 +20,7 @@ struct HealSend {
     sort: ConversationSort,
     actor: Actor,
     tag: Tag,
+    eph_tag: Tag,
     durable: Vec<DurableChannel>,
     ephemeral: Vec<EphemeralChannel>,
 }
@@ -37,10 +38,12 @@ impl Engine {
         now: UnixSeconds,
         packet: &PacketPlain,
     ) -> Result<(), EngineError> {
-        let already = state.chains(cid).is_some_and(|c| c.live_until.is_some());
+        let already = state
+            .chains(cid)
+            .is_some_and(|c| c.live_until.is_some_and(|until| now < until));
         if let PacketPlain::XorAck(ack) = packet {
             self.settle_live(state, cid, ack.set_xor, now);
-            if set_xor_for(state.body_pairs(), cid) == ack.set_xor {
+            if set_xor_on(state, cid) == ack.set_xor {
                 self.note_live(state, cid, now);
             }
             self.note_set_xor(state, rng, cid, ack.set_xor)?;
@@ -90,7 +93,7 @@ impl Engine {
         cid: ConversationId,
         remote: Tag,
     ) -> Result<(), EngineError> {
-        let local = set_xor_for(state.body_pairs(), cid);
+        let local = set_xor_on(state, cid);
         if local == remote {
             if let Some(chains) = state.chains_mut(cid) {
                 chains.heal = Heal::default();
@@ -118,12 +121,7 @@ impl Engine {
         cid: ConversationId,
         packet: &PacketPlain,
     ) -> Result<(), EngineError> {
-        let now = state.ticked.ok_or(EngineError::NotTicked)?;
-        if let Some(chains) = state.chains_mut(cid)
-            && chains.heal.on_ephemeral
-        {
-            chains.heal.sent_at = Some(now);
-        }
+        let _now = state.ticked.ok_or(EngineError::NotTicked)?;
         match packet {
             PacketPlain::HealHalfXor(p) => self.on_half(state, rng, cid, p),
             PacketPlain::HealWant(p) => self.on_want(state, rng, cid, p),
@@ -268,7 +266,7 @@ impl Engine {
             .filter(|id| {
                 state
                     .body(id)
-                    .is_some_and(|body| body.conversation_id == cid)
+                    .is_some_and(|body| in_ack_set(state, cid, &body))
             })
             .collect();
         self.retransmit(state, rng, cid, &ids)
@@ -292,7 +290,7 @@ impl Engine {
             .filter(|id| {
                 !state
                     .body(id)
-                    .is_some_and(|body| body.conversation_id == cid)
+                    .is_some_and(|body| in_ack_set(state, cid, &body))
             })
             .take(ID_CAP)
             .collect();
@@ -352,11 +350,17 @@ impl Engine {
         }
         let sort = send.sort;
         let actor = send.actor;
-        let tag = send.tag;
-        let origin = match state.chains(cid).and_then(|c| c.send.get(&actor).cloned()) {
-            Some(chain) => chain,
-            None => join(self.suite.hmac(), &secret, sort, actor.as_bytes())?,
+        let persist_tag = send.tag;
+        let eph_tag = send.eph_tag;
+        let route = super::live::LiveRoute {
+            sort,
+            persistents: durable_ch.clone(),
+            ephemerals: eph_ch.clone(),
+            send_tag_key: TagKey::from_bytes([0; 32]),
+            eph_send_tag_key: TagKey::from_bytes([0; 32]),
+            actor: actor.clone(),
         };
+        let origin = self.sending_chain(state, cid, &secret, &route)?;
         let live = state
             .chains(cid)
             .and_then(|c| c.live_until)
@@ -368,17 +372,24 @@ impl Engine {
         let mut cursor = origin.clone();
         let mut ready = Vec::new();
         for probe in &probes {
+            if state.established(cid).is_some()
+                && let Some(mixed) = self.mixed_chain(state, cid, sort, &cursor, true)
+            {
+                let epoch = cursor.epoch.as_u64();
+                cursor = mixed;
+                self.drop_mixed_shared(state, cid, true, epoch);
+            }
             let mut plain = probe_plain(probe, cursor.packet_seq.as_u64(), actor.as_bytes());
             if let PacketPlain::HealHalfXor(packet) = &mut plain {
                 packet.xor = range_xor(&ids, &packet.lo, &packet.hi);
             }
             if use_eph {
-                let key = eph_mk(self.suite.hmac(), &origin);
+                let key = eph_mk(self.suite.hmac(), &cursor);
                 let sealed = seal_packet(&self.suite, rng, &key, &plain)?;
                 for ch in &eph_ch {
                     state.eph_writes.push(EphemeralWrite {
                         channel: ch.clone(),
-                        tag,
+                        tag: eph_tag,
                         body: sealed.clone(),
                     });
                 }
@@ -391,7 +402,7 @@ impl Engine {
                 for ch in &durable_ch {
                     state.writes.push(DurableWrite {
                         channel: ch.clone(),
-                        tag,
+                        tag: persist_tag,
                         body: sealed.clone(),
                     });
                 }
@@ -484,11 +495,13 @@ impl Engine {
             let ephemeral = notice_for(state, cid)
                 .map(|n| n.ephemerals.clone())
                 .unwrap_or_default();
+            let tag = invite_tag(self.suite.hmac(), ticket.secret.as_bytes(), time_bin(now));
             return Ok(Some(HealSend {
                 secret: ticket.secret,
                 sort,
                 actor: Actor::handshake(),
-                tag: invite_tag(self.suite.hmac(), ticket.secret.as_bytes(), time_bin(now)),
+                tag,
+                eph_tag: tag,
                 durable: ticket.persistents.clone(),
                 ephemeral,
             }));
@@ -503,11 +516,18 @@ impl Engine {
             route.sort.persist_label().expect("label"),
             time_bin(now),
         );
+        let eph_tag = bin_tag(
+            self.suite.hmac(),
+            route.eph_send_tag_key,
+            route.sort.eph_label().expect("label"),
+            time_bin(now),
+        );
         Ok(Some(HealSend {
             secret,
             sort: route.sort,
             actor: route.actor,
             tag,
+            eph_tag,
             durable: route.persistents,
             ephemeral: route.ephemerals,
         }))
@@ -554,7 +574,7 @@ fn conv_ids(state: &EngineState, cid: ConversationId) -> Vec<Tag> {
     let mut ids: Vec<Tag> = state
         .body_pairs()
         .into_iter()
-        .filter(|(_, body)| body.conversation_id == cid)
+        .filter(|(_, body)| in_ack_set(state, cid, body))
         .map(|(id, _)| id)
         .collect();
     ids.sort();

@@ -132,7 +132,6 @@ fn live_path_sync_uses_device_actor() {
     let before_dek = *engine.dek.as_ref().expect("dek").as_bytes();
     let posted = engine.poll(&confirmed.state).expect("dek-poll");
     assert!(posted.write_durable.len() > writes_before);
-    engine.lock();
     let mut held = ie_confirmed.state;
     for write in confirmed.state.writes.iter().skip(writes_before) {
         held = engine
@@ -140,6 +139,18 @@ fn live_path_sync_uses_device_actor() {
             .expect("dek-body")
             .state;
     }
+    let ct = held
+        .bodies()
+        .into_iter()
+        .find_map(|body| match body.payload {
+            crate::protocol::v1::payload::TxPayload::SyncDek { ct } => Some(ct),
+            _ => None,
+        })
+        .expect("sync dek wrap");
+    engine.lock();
+    engine
+        .open_sync_dek(&held, &ct)
+        .expect("openSyncDek holds the inviter DEK");
     assert_eq!(engine.dek.as_ref().expect("held").as_bytes(), &before_dek);
     let _ = held;
     let child = engine

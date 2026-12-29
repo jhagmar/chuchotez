@@ -35,11 +35,12 @@ fn tick_user_identity_invite() {
     assert!(poll.write_durable.is_empty());
     let defaults = engine.get_defaults(&ticked.state).expect("def");
     let set = engine
-        .set_defaults(ticked.state.clone(), defaults)
+        .set_defaults(ticked.state.clone(), &rng, defaults)
         .expect("set");
     let set = engine
         .set_defaults(
             set.state,
+            &rng,
             engine.get_defaults(&EngineState::new()).expect("gd2"),
         )
         .expect("set2");
@@ -70,7 +71,7 @@ fn tick_user_identity_invite() {
         .set_display_name(created.state.clone(), &rng, uid, iid, "Ada")
         .expect("name");
     let unnamed = engine
-        .unset_display_name(named.state, uid, iid)
+        .unset_display_name(named.state, &rng, uid, iid)
         .expect("unset");
     assert_eq!(
         engine
@@ -124,10 +125,16 @@ fn tick_user_identity_invite() {
     );
     let rec = invited.persist()[0].clone();
     let folded = engine.apply(acked.state.clone(), &rec).expect("apply");
-    let snap = engine.fold(folded.clone()).expect("foldok");
+    let mut fold_state = folded.clone();
+    fold_state.cover_last_acks();
+    let snap = engine.fold(fold_state).expect("foldok");
     let _ = snap.persist();
     let _ = snap.pings();
     let restored = engine.apply_folded(&snap.snapshot).expect("fold");
+    let restored = engine
+        .set_display_name(restored, &rng, uid, iid, "Ada")
+        .expect("rename")
+        .state;
     assert!(invited.state.send_chain_seq(&cid).unwrap() >= 1);
     assert_eq!(
         invited.state.send_chain_seq(&cid),
@@ -314,7 +321,7 @@ fn tick_user_identity_invite() {
     );
     let _ = engine.confirmation_digest(&acked.state, &ids).unwrap_err();
     engine
-        .delete_conversation(acked.state.clone(), ids)
+        .delete_conversation(acked.state.clone(), &rng, ids)
         .expect("dc");
     let (sync_ok, _sid) = engine
         .create_sync_invite(
@@ -424,10 +431,10 @@ fn tick_user_identity_invite() {
         )
         .expect("ph");
     engine.lock();
-    assert_eq!(
-        engine.unlock(&pass_h.header, &UnlockSecret::Prf([8; 32])),
-        Err(EngineError::UnlockFailed)
-    );
+    engine
+        .unlock(&pass_h.header, &UnlockSecret::Prf([8; 32]))
+        .expect("PRF wrap remains after a passphrase wrap that follows unlock");
+    engine.lock();
     engine
         .unlock(&pass_h.header, &UnlockSecret::Passphrase("passpass".into()))
         .expect("pu");
@@ -440,10 +447,10 @@ fn tick_user_identity_invite() {
         )
         .expect("pr2");
     engine.lock();
-    assert_eq!(
-        engine.unlock(&prf_h.header, &UnlockSecret::Passphrase("passpass".into())),
-        Err(EngineError::UnlockFailed)
-    );
+    engine
+        .unlock(&prf_h.header, &UnlockSecret::Prf([8; 32]))
+        .expect("PRF wrap opens after a PRF wrap that follows unlock");
+    engine.lock();
     engine
         .unlock(&prf_h.header, &UnlockSecret::Prf([8; 32]))
         .expect("pru2");
@@ -485,9 +492,9 @@ fn tick_user_identity_invite() {
         EngineError::EmptyEngineRequired
     );
     engine
-        .delete_identity(received.0.state.clone(), uid, iid)
+        .delete_identity(received.0.state.clone(), &rng, uid, iid)
         .expect("di");
-    engine.delete_user(received.0.state, uid).expect("du");
+    engine.delete_user(received.0.state, &rng, uid).expect("du");
     engine.lock();
     assert_eq!(
         engine.poll(&EngineState::new()).unwrap_err(),

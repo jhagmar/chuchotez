@@ -96,6 +96,8 @@ pub(super) struct TypingNote {
 pub(super) struct PacketChains {
     pub(super) send: BTreeMap<Actor, SendChain>,
     pub(super) recv: BTreeMap<Actor, SendChain>,
+    /// Ephemeral receive cursor. Live packets do not move durable `recv`.
+    pub(super) eph_recv: BTreeMap<Actor, SendChain>,
     pub(super) skipped_mks: BTreeMap<Actor, Vec<CachedMk>>,
     pub(super) last_acks: BTreeMap<Actor, BTreeSet<Tag>>,
     /// Set-XOR search for this row's packet log.
@@ -115,10 +117,16 @@ pub(super) struct EstablishedChains {
     pub(super) presence_sent: bool,
     /// Sender of a chat tx, for query `messages`.
     pub(super) chat_senders: BTreeMap<Tag, Actor>,
-    /// Latest composing signal. Not folded.
-    pub(super) typing: Option<TypingNote>,
+    /// Latest composing signal per actor. Not folded.
+    pub(super) typing: BTreeMap<Actor, TypingNote>,
+    /// Latest presence time per actor. Not folded.
+    pub(super) presence: BTreeMap<Actor, UnixSeconds>,
     /// Latest presence time. Not folded.
     pub(super) presence_at: Option<UnixSeconds>,
+    /// Local notification privacy. `None` uses Defaults.
+    pub(super) notification_privacy: Option<super::super::NotificationPrivacy>,
+    /// Receive chains from earlier group epochs, aligned with `prior_secrets`.
+    pub(super) prior_recv: Vec<BTreeMap<Actor, SendChain>>,
 }
 
 impl std::ops::Deref for EstablishedChains {

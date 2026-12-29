@@ -30,6 +30,17 @@ impl AeadKey {
     pub const fn as_bytes(&self) -> &AeadKeyBytes {
         &self.0
     }
+
+    /// Overwrite the key bytes with zeros.
+    pub fn zeroize(&mut self) {
+        self.0.fill(0);
+    }
+}
+
+impl Drop for AeadKey {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
 }
 
 impl PartialEq for AeadKey {
@@ -124,6 +135,9 @@ mod tests {
         assert_eq!(format!("{key:?}"), "AeadKey(..)");
         assert!(!format!("{key:?}").contains("ab"));
         assert_eq!(key.clone(), key);
+        let mut wiped = AeadKey::from_bytes([0xab; AEAD_KEY_LEN]);
+        wiped.zeroize();
+        assert_eq!(wiped.as_bytes(), &[0; AEAD_KEY_LEN]);
         let nonce = AeadNonce::from_bytes(core::array::from_fn(|i| i as u8));
         assert_eq!(nonce.as_bytes()[0], 0);
         assert_eq!(nonce, nonce.clone());

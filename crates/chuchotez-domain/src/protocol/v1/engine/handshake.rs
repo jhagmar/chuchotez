@@ -57,6 +57,7 @@ fn fingerprint_payloads(
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum HitChannel<'a> {
     Durable(&'a DurableChannel),
     Ephemeral(&'a EphemeralChannel),
@@ -295,6 +296,35 @@ impl Engine {
         Ok(Secret::from_bytes(out))
     }
 
+    pub(super) fn apply_handshake_payload(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        payload: &TxPayload,
+    ) -> Result<(), EngineError> {
+        if state.party(cid).is_none() {
+            return Ok(());
+        }
+        let _ = self.handshake_ingest_gate(state, cid, payload)?;
+        match payload {
+            TxPayload::InviteeIntro(_) | TxPayload::SyncInviteeIntro(_)
+                if state.is_inviter(cid)
+                    && state.party(cid).map(|p| p.kind()) == Some(PhaseKind::InviteCreated) =>
+            {
+                if let Some(mut party) = state.party_mut(cid)
+                    && let Some(inviter) = party.inviter_mut()
+                {
+                    inviter.ack_notice();
+                }
+            }
+            TxPayload::Reject => {
+                state.fail(cid, HandshakeFailure::ConfirmationRejected);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn spawn_child(
         &self,
         state: &mut EngineState,
@@ -330,13 +360,51 @@ impl Engine {
             .into_iter()
             .map(|(id, _, _)| id)
             .collect();
+        let notice_still_pending = handshake_rows(state).into_iter().any(|(_cid, ticket, _)| {
+            let tag = invite_tag(
+                self.suite.hmac(),
+                ticket.secret.as_bytes(),
+                time_bin(state.ticked.expect("tick")),
+            );
+            state
+                .writes
+                .iter()
+                .any(|w| ticket.persistents.iter().any(|ch| ch == &w.channel) && w.tag == tag)
+        });
+        if !state.pending_intro_writes.is_empty() && !notice_still_pending {
+            let held = std::mem::take(&mut state.pending_intro_writes);
+            state.writes.extend(held);
+        }
         for cid in cids {
             if !self.invite_writes_pending(state, cid) {
                 state.ack_posted(cid);
+                self.confirm_invitee_if_intro_acked(state, cid);
             }
         }
     }
 
+    fn confirm_invitee_if_intro_acked(&self, state: &mut EngineState, cid: ConversationId) {
+        if state.is_inviter(cid)
+            || state.party(cid).map(|p| p.kind()) != Some(PhaseKind::IntroductionSent)
+        {
+            return;
+        }
+        let Some(intro) = inviter_intro_for(state, cid) else {
+            return;
+        };
+        let Some(notice) = notice_for(state, cid) else {
+            return;
+        };
+        if let Some(sk) = state.intake_secret(cid)
+            && let Ok(shared) = self.unwrap_shared(notice.policy, &sk, &intro.seed_ct)
+            && let Some(mut party) = state.party_mut(cid)
+            && let Some(invitee) = party.invitee_mut()
+        {
+            let _ = invitee.confirm_peer(shared);
+        }
+    }
+
+    #[rustfmt::skip]
     fn invite_writes_pending(&self, state: &EngineState, cid: ConversationId) -> bool {
         let party = state.party(cid).expect("handshake row");
         let ticket = party.ticket().clone();
@@ -355,6 +423,27 @@ impl Engine {
             }
             bin = bin.saturating_add(1);
         }
+        if let Some(sort) = state.party(cid).map(|_| {
+            if state.is_sync(cid) {
+                super::super::payload::ConversationSort::HandshakeSync
+            } else {
+                super::super::payload::ConversationSort::HandshakeDm
+            }
+        }) && let Some(label) = sort.persist_label()
+        {
+            let now = state
+                .ticked
+                .map(super::super::payload::time_bin)
+                .unwrap_or(start);
+            for intro_key in [
+                inviter_intro_for(state, cid).map(|intro| intro.send_tag_key),
+                invitee_intro_for(state, cid).map(|intro| intro.send_tag_key),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                #[rustfmt::skip]
+                tags.push(super::live::bin_tag(self.suite.hmac(), intro_key, label, now)); } }
         state.writes.iter().any(|w| {
             ticket.persistents.iter().any(|ch| ch == &w.channel)
                 && tags.iter().any(|tag| tag == &w.tag)
@@ -367,7 +456,19 @@ impl Engine {
         ids: &ConversationRef,
     ) -> Result<(), EngineError> {
         self.identity_policy(state, &ids.user_id, &ids.identity_id)?;
-        Ok(())
+        if state.identity(ids.user_id, ids.identity_id).is_none() {
+            return Err(EngineError::UnknownIds);
+        }
+        match state.scope_of(ids.conversation_id) {
+            None => Ok(()),
+            Some(super::state::ConversationScope::Identity { user, identity })
+                if user == ids.user_id && identity == ids.identity_id =>
+            {
+                Ok(())
+            }
+            Some(super::state::ConversationScope::Device) => Ok(()),
+            Some(super::state::ConversationScope::Identity { .. }) => Err(EngineError::UnknownIds),
+        }
     }
 
     pub(super) fn mint_on(
@@ -405,11 +506,7 @@ impl Engine {
             | Some(Conversation::HandshakeSync(Handshake::Invitee(
                 HandshakeInvitee::Confirming { .. },
             ))) => {
-                let decided = state.bodies().iter().any(|t| {
-                    matches!(t.payload, TxPayload::Confirm | TxPayload::Reject)
-                        && t.conversation_id == ids.conversation_id
-                });
-                if decided {
+                if state.child_of(ids.conversation_id).is_some() {
                     Err(EngineError::WrongPhase)
                 } else {
                     Ok(())
@@ -419,12 +516,13 @@ impl Engine {
         }
     }
 
-    pub(super) fn on_wire_prefs(&self) -> OnWirePrefs {
+    pub(super) fn on_wire_prefs(&self, state: &EngineState) -> OnWirePrefs {
+        let defaults = self.get_defaults(state).expect("defaults");
         OnWirePrefs {
-            read_receipts: self.defaults.read_receipts(),
-            online_visible: self.defaults.online_visible(),
-            send_typing: self.defaults.send_typing(),
-            disappear_after: self.defaults.disappear_after(),
+            read_receipts: defaults.read_receipts(),
+            online_visible: defaults.online_visible(),
+            send_typing: defaults.send_typing(),
+            disappear_after: defaults.disappear_after(),
             wake: None,
         }
     }
@@ -457,9 +555,18 @@ impl Engine {
         rng: &dyn Rng,
         policy: Policy,
     ) -> Result<(), EngineError> {
-        if state.device.keys.is_none() {
+        let stale = state.device.keys.as_ref().is_some_and(|keys| {
+            keys.enc.public_bytes().len() != super::super::kem::kem_pk_len(policy)
+        });
+        if state.device.keys.is_none() || stale {
+            let id = state
+                .device
+                .keys
+                .as_ref()
+                .map(|keys| keys.id)
+                .unwrap_or_else(|| super::super::DeviceId::from(rng.random32()));
             state.device.keys = Some(super::state::DeviceKeys {
-                id: super::super::DeviceId::from(rng.random32()),
+                id,
                 enc: self
                     .suite
                     .kem()
@@ -566,7 +673,7 @@ impl Engine {
                 intake.public_bytes().to_vec(),
             ),
             seed_ct,
-            prefs: self.on_wire_prefs(),
+            prefs: self.on_wire_prefs(state),
         };
         let payload = if state.is_sync(conversation_id) {
             let device_id = state
@@ -585,10 +692,12 @@ impl Engine {
         if let Some(mut party) = state.party_mut(cid)
             && let Some(invitee) = party.invitee_mut()
         {
-            let _ = invitee.mint_intro(intake, shared_inviter);
+            let _ = invitee.mint_intro(intake.clone(), shared_inviter);
         }
         let secret = self.conv_secret(state, &conversation_id)?;
-        let (tx_id, _, rec) = self.merge_tx(state, &secret, conversation_id, payload)?;
+        let (tx_id, body, _) = self.merge_tx(state, &secret, conversation_id, payload)?;
+        let seq = super::super::PersistSeq::from_u64(state.next_seq.as_u64().saturating_sub(1));
+        let rec = self.persist_local_invitee_intro(state, seq, &body, &intake, &shared_inviter)?;
         self.post_handshake_packets(state, rng, conversation_id, &secret, tx_id)?;
         Ok(vec![rec])
     }
@@ -600,6 +709,13 @@ impl Engine {
         conversation_id: ConversationId,
     ) -> Result<Vec<Vec<u8>>, EngineError> {
         let cid = conversation_id;
+        if state.party(conversation_id).map(|p| p.kind()) == Some(PhaseKind::InviteCreated)
+            && invitee_intro_for(state, conversation_id).is_some()
+            && let Some(mut party) = state.party_mut(cid)
+            && let Some(inviter) = party.inviter_mut()
+        {
+            inviter.ack_notice();
+        }
         if state.party(conversation_id).map(|p| p.kind()) != Some(PhaseKind::NoticePinned) {
             return Ok(Vec::new());
         }
@@ -644,7 +760,7 @@ impl Engine {
             encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(enc),
             signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign),
             seed_ct,
-            prefs: self.on_wire_prefs(),
+            prefs: self.on_wire_prefs(state),
         };
         let payload = if state.is_sync(conversation_id) {
             let device_id = state
@@ -661,8 +777,26 @@ impl Engine {
             TxPayload::InviterIntro(intro)
         };
         let secret = self.conv_secret(state, &conversation_id)?;
-        let (tx_id, _, rec) = self.merge_tx(state, &secret, conversation_id, payload)?;
+        let (tx_id, body, _) = self.merge_tx(state, &secret, conversation_id, payload)?;
+        let seq = super::super::PersistSeq::from_u64(state.next_seq.as_u64().saturating_sub(1));
+        let rec =
+            self.persist_local_inviter_intro(state, seq, &body, &shared_inviter, &shared_invitee)?;
+        let notice_pending = state.writes.iter().any(|w| {
+            state.ticket(cid).is_some_and(|ticket| {
+                ticket.persistents.iter().any(|ch| ch == &w.channel)
+                    && invite_tag(
+                        self.suite.hmac(),
+                        ticket.secret.as_bytes(),
+                        time_bin(state.ticked.expect("tick")),
+                    ) == w.tag
+            })
+        });
+        let before = state.writes.len();
         self.post_handshake_packets(state, rng, conversation_id, &secret, tx_id)?;
+        if notice_pending {
+            let held = state.writes.split_off(before);
+            state.pending_intro_writes.extend(held);
+        }
         Ok(vec![rec])
     }
 
@@ -672,7 +806,7 @@ impl Engine {
     /// store `FailedReason`.
     pub fn ingest_list(
         &mut self,
-        mut state: EngineState,
+        state: EngineState,
         rng: &dyn Rng,
         channel: DurableChannel,
         tag: Tag,
@@ -680,10 +814,42 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
+        if hits.iter().any(|hit| state.failed(hit.cid).is_some()) {
+            return Err(EngineError::WrongPhase);
+        }
         if hits.is_empty() {
-            return Err(EngineError::UnknownTag);
+            if bodies.is_empty() {
+                let mut state = state;
+                if self.complete_empty_established_list(&mut state, &channel, &tag, now) {
+                    return Ok(MutateOk {
+                        state,
+                        persist: Vec::new(),
+                        pings: Vec::new(),
+                    });
+                }
+                return Err(EngineError::UnknownTag);
+            }
+            let mut persist = Vec::new();
+            let mut state = state;
+            for body in bodies {
+                let ok = self.finish_established(
+                    state,
+                    rng,
+                    super::live::LiveChannel::Durable(&channel),
+                    &tag,
+                    body,
+                )?;
+                persist.extend(ok.persist);
+                state = ok.state;
+            }
+            let now = Self::require_tick(&state)?;
+            let _ = self.complete_empty_established_list(&mut state, &channel, &tag, now);
+            return Ok(MutateOk {
+                state,
+                persist,
+                pings: Vec::new(),
+            });
         }
         let mut state = state;
         self.reseal_due(&mut state, rng)?;
@@ -711,13 +877,31 @@ impl Engine {
         body: &[u8],
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        let _ = self.require_dek()?;
         let hits = self.handshake_hits(&state, HitChannel::Durable(&channel), &tag, now);
+        if hits.iter().any(|hit| state.failed(hit.cid).is_some()) {
+            return Err(EngineError::WrongPhase);
+        }
         if hits.is_empty() {
             return self.finish_established(state, rng, LiveChannel::Durable(&channel), &tag, body);
         }
         self.reseal_due(&mut state, rng)?;
-        let persist = self.ingest_known_body(&mut state, rng, &hits, body, true)?;
+        let mut opened = false;
+        let mut persist = Vec::new();
+        for hit in &hits {
+            match self.open_and_merge(&mut state, rng, hit, now, body, true) {
+                Ok(recs) => {
+                    opened = true;
+                    persist.extend(recs);
+                    break;
+                }
+                Err(EngineError::UnknownTag) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if !opened {
+            return Err(EngineError::UnknownTag);
+        }
         Ok(MutateOk {
             state,
             persist,
@@ -737,13 +921,29 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
-        self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
         let hits = self.handshake_hits(&state, HitChannel::Ephemeral(&channel), &tag, now);
         if hits.is_empty() {
             return self.finish_established(state, rng, LiveChannel::Eph(&channel), &tag, body);
         }
         self.reseal_due(&mut state, rng)?;
-        let persist = self.ingest_known_body(&mut state, rng, &hits, body, false)?;
+        let mut opened = false;
+        let mut persist = Vec::new();
+        for hit in &hits {
+            match self.open_and_merge(&mut state, rng, hit, now, body, false) {
+                Ok(recs) => {
+                    opened = true;
+                    persist.extend(recs);
+                    break;
+                }
+                Err(EngineError::UnknownTag) => {}
+                Err(e) => {
+                    return Err(e);
+                }
+            }
+        }
+        if !opened {
+            return Err(EngineError::UnknownTag);
+        }
         Ok(MutateOk {
             state,
             persist,
@@ -813,7 +1013,8 @@ impl Engine {
                 bins.insert(bin);
             }
             for bin in bins {
-                if invite_tag(self.suite.hmac(), secret.as_bytes(), bin) == *tag {
+                let invite = invite_tag(self.suite.hmac(), secret.as_bytes(), bin);
+                if invite == *tag {
                     hits.push(HandshakeHit {
                         cid,
                         secret,
@@ -821,6 +1022,40 @@ impl Engine {
                         bin,
                         tag_key,
                     });
+                }
+            }
+            if let (HitChannel::Durable(d), Some(label)) = (channel, sort.persist_label()) {
+                let mut persist_keys = Vec::new();
+                if let Some(intro) = inviter_intro_for(state, cid) {
+                    persist_keys.push(intro.send_tag_key);
+                }
+                if let Some(intro) = invitee_intro_for(state, cid) {
+                    persist_keys.push(intro.send_tag_key);
+                }
+                for persist_key in persist_keys {
+                    let progress_key_tag =
+                        handshake_persist_progress_key(self.suite.hmac(), persist_key, label);
+                    let progress = state.bin_progress.get(&progress_key(d, &progress_key_tag));
+                    let start = catch_up_start(progress, row.party.list_from());
+                    let mut persist_bins: BTreeSet<TimeBin> = BTreeSet::new();
+                    for n in start.as_u64()..=end.as_u64() {
+                        persist_bins.insert(TimeBin::from_u64(n));
+                    }
+                    for bin in listen_bins(w) {
+                        persist_bins.insert(bin);
+                    }
+                    for bin in persist_bins {
+                        if super::live::bin_tag(self.suite.hmac(), persist_key, label, bin) == *tag
+                        {
+                            hits.push(HandshakeHit {
+                                cid,
+                                secret,
+                                sort,
+                                bin,
+                                tag_key: progress_key_tag,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -883,6 +1118,7 @@ impl Engine {
                 self.observe_ephemeral(state, rng, hit.cid, now, &packet)?;
                 return Ok(Vec::new());
             }
+            return Err(EngineError::UnknownTag);
         }
         let opened = match open_at(
             &self.suite,
@@ -922,6 +1158,21 @@ impl Engine {
             } else {
                 chains.recv.entry(actor.clone()).or_insert(start);
             }
+        }
+        let packet_actor = match &opened.packet {
+            PacketPlain::TxFragMore(p) => p.actor_id.as_slice(),
+            PacketPlain::TxFragLast(p) => p.actor_id.as_slice(),
+            PacketPlain::XorAck(p) => p.actor_id.as_slice(),
+            PacketPlain::HealHalfXor(p) => p.actor_id.as_slice(),
+            PacketPlain::HealWant(p) => p.actor_id.as_slice(),
+            PacketPlain::HealHave(p) => p.actor_id.as_slice(),
+            PacketPlain::Typing(p) => p.actor_id.as_slice(),
+            PacketPlain::TypingActive(p) => p.actor_id.as_slice(),
+            PacketPlain::Presence(p) => p.actor_id.as_slice(),
+            PacketPlain::PresenceActive(p) => p.actor_id.as_slice(),
+        };
+        if !packet_actor.is_empty() {
+            return Err(EngineError::MalformedPayload);
         }
         let packet_tx = match &opened.packet {
             PacketPlain::TxFragMore(p) => Some(p.tx_id),
@@ -1017,6 +1268,20 @@ impl Engine {
             #[rustfmt::skip]
             Err(()) => { store_unlock_failed(state, hit.cid); return Ok(Vec::new()); }
         };
+        if self.tx_id(&hit.secret, &durable.payload) != part.tx_id {
+            return Err(EngineError::MalformedPayload);
+        }
+        if durable.conversation_id != hit.cid && state.sort_of(durable.conversation_id).is_some() {
+            return Err(EngineError::MalformedPayload);
+        }
+        let gate_cid = if durable.conversation_id != hit.cid {
+            hit.cid
+        } else {
+            durable.conversation_id
+        };
+        if let Some(extra) = self.handshake_ingest_gate(state, gate_cid, &durable.payload)? {
+            return Ok(extra);
+        }
         if durable.conversation_id != hit.cid {
             rekey_conversation(state, hit.cid, durable.conversation_id);
         }
@@ -1026,27 +1291,50 @@ impl Engine {
                 #[rustfmt::skip]
                 let () = self.ack_completed_last(state, rng, persistent, &opened.packet, durable.conversation_id)?;
                 prune_cached_mks(state);
-                return Ok(Vec::new());
+                let existing = existing.clone();
+                let persist = self.persist_durable(state, state.next_seq, &existing)?;
+                let seq = state.next_seq;
+                state.persist_log.insert(seq, part.tx_id);
+                state.next_seq = state.next_seq.saturating_add(1);
+                return Ok(vec![persist]);
             }
-            return Err(EngineError::Equivocation);
+            state.fail(
+                durable.conversation_id,
+                super::party::HandshakeFailure::Equivocation,
+            );
+            return Ok(Vec::new());
         }
         let cid = durable.conversation_id;
-        if let Some(extra) = self.handshake_ingest_gate(state, cid, &durable.payload)? {
-            return Ok(extra);
+        if let TxPayload::Notice(notice) = &durable.payload
+            && state.is_sync(cid)
+        {
+            self.ensure_device_keys(state, rng, notice.policy)?;
         }
-        if let TxPayload::SyncDek { ct } = &durable.payload {
-            self.hold_sync_dek(state, ct)?;
+        if state.device.keys.is_none() {
+            self.ensure_device_keys(state, rng, Policy::Classic)?;
         }
         let seq = state.next_seq;
-        let persist = self.persist_record(state, seq, &durable)?;
+        let persist = self.persist_durable(state, seq, &durable)?;
         state.persist_log.insert(seq, part.tx_id);
         state.next_seq = state.next_seq.saturating_add(1);
+        let peer_hlc = durable.hlc;
         state.insert_body(part.tx_id, durable)?;
+        state.observe_hlc(peer_hlc);
         self.ack_completed_last(state, rng, persistent, &opened.packet, cid)?;
         prune_cached_mks(state);
         let conversation_id = cid;
         let mut out = vec![persist];
         out.extend(self.try_mint_invitee_intro(state, rng, conversation_id)?);
+        if state.is_inviter(conversation_id) && invitee_intro_for(state, conversation_id).is_some()
+        {
+            let bodies: BTreeSet<Vec<u8>> = state
+                .handshake_holds
+                .iter()
+                .filter(|hold| hold.conversation_id == conversation_id)
+                .map(|hold| hold.write.body.clone())
+                .collect();
+            state.stopped_notice.insert(conversation_id, bodies);
+        }
         out.extend(self.try_mint_inviter_intro(state, rng, conversation_id)?);
         Ok(out)
     }
@@ -1066,10 +1354,29 @@ impl Engine {
                     state.fail(cid, HandshakeFailure::NoticeConflict);
                     return Ok(Some(Vec::new()));
                 }
-                if let Some((uid, iid)) = state.owner(cid)
-                    && let Ok(policy) = self.identity_policy(state, &uid, &iid)
-                    && policy != n.policy
+                if notice_for(state, conversation_id).is_none()
+                    && let Some(ticket) = state.ticket(conversation_id)
+                    && (ticket.persistents != n.persistents || ticket.expires != n.expires)
                 {
+                    return Ok(Some(Vec::new()));
+                }
+                let expected = if let Some((uid, iid)) = state.owner(cid) {
+                    self.identity_policy(state, &uid, &iid).ok()
+                } else if state.is_sync(cid) {
+                    state.device.keys.as_ref().map(|keys| {
+                        let len = keys.enc.public_bytes().len();
+                        if len == super::super::kem::kem_pk_len(Policy::Hybrid) {
+                            Policy::Hybrid
+                        } else if len == super::super::kem::kem_pk_len(Policy::PostQuantum) {
+                            Policy::PostQuantum
+                        } else {
+                            Policy::Classic
+                        }
+                    })
+                } else {
+                    None
+                };
+                if expected.is_some_and(|policy| policy != n.policy) {
                     state.fail(
                         cid,
                         HandshakeFailure::PolicyNotAccepted { policy: n.policy },
@@ -1085,6 +1392,10 @@ impl Engine {
             TxPayload::SyncInviteeIntro(s) => self.gate_invitee_intro(state, cid, &s.intro),
             TxPayload::InviterIntro(i) => self.gate_inviter_intro(state, cid, i),
             TxPayload::SyncInviterIntro(s) => self.gate_inviter_intro(state, cid, &s.intro),
+            TxPayload::Reject => {
+                state.fail(cid, HandshakeFailure::ConfirmationRejected);
+                Ok(None)
+            }
             _ => Ok(None),
         }
     }
@@ -1097,7 +1408,10 @@ impl Engine {
     ) -> Result<Option<Vec<Vec<u8>>>, EngineError> {
         let conversation_id = cid;
         {
-            if invitee_intro_for(state, conversation_id).is_some() {
+            if let Some(existing) = invitee_intro_for(state, conversation_id) {
+                if existing == i {
+                    return Ok(None);
+                }
                 state.fail(cid, HandshakeFailure::DuplicateIntro);
                 return Ok(Some(Vec::new()));
             }
@@ -1132,6 +1446,7 @@ impl Engine {
         }
     }
 
+    #[rustfmt::skip]
     fn gate_inviter_intro(
         &self,
         state: &mut EngineState,
@@ -1140,45 +1455,51 @@ impl Engine {
     ) -> Result<Option<Vec<Vec<u8>>>, EngineError> {
         let conversation_id = cid;
         {
-            if inviter_intro_for(state, conversation_id).is_some() {
-                state.fail(cid, HandshakeFailure::DuplicateIntro);
-                return Ok(Some(Vec::new()));
-            }
-            #[rustfmt::skip]
+            if let Some(existing) = inviter_intro_for(state, conversation_id) {
+                if existing != i {
+                    state.fail(cid, HandshakeFailure::DuplicateIntro);
+                    return Ok(Some(Vec::new())); }
+            } else {
+                #[rustfmt::skip]
                 let Some(notice) = notice_for(state, conversation_id) else { state.fail(cid, HandshakeFailure::IntroVerifyFailed); return Ok(Some(Vec::new())); };
-            if !intro_keys_ok(
-                notice.policy,
-                &i.encryption_pk,
-                &i.signing_pk,
-                None,
-                &i.seed_ct,
-            ) {
-                state.fail(cid, HandshakeFailure::IntroVerifyFailed);
-                return Ok(Some(Vec::new()));
-            }
-            let policy = notice.policy;
-            if !state.is_inviter(cid) {
-                let sk = state.intake_secret(cid);
-                let Some(sk) = sk else {
+                if !intro_keys_ok(
+                    notice.policy,
+                    &i.encryption_pk,
+                    &i.signing_pk,
+                    None,
+                    &i.seed_ct,
+                ) {
                     state.fail(cid, HandshakeFailure::IntroVerifyFailed);
                     return Ok(Some(Vec::new()));
-                };
-                match self.unwrap_shared(policy, &sk, &i.seed_ct) {
-                    Ok(s) => {
-                        let accepted = state
-                            .party_mut(cid)
-                            .and_then(|mut party| {
-                                party.invitee_mut().map(|inv| inv.confirm_peer(s))
-                            })
-                            .unwrap_or(false);
-                        if !accepted {
+                }
+                let policy = notice.policy;
+                if !state.is_inviter(cid) {
+                    let sk = state.intake_secret(cid);
+                    let Some(sk) = sk else {
+                        state.fail(cid, HandshakeFailure::IntroVerifyFailed);
+                        return Ok(Some(Vec::new()));
+                    };
+                    match self.unwrap_shared(policy, &sk, &i.seed_ct) {
+                        Ok(s) => {
+                            let minted = state.party(cid).map(|p| p.kind())
+                                == Some(PhaseKind::InviteeIntroMinted);
+                            if !minted {
+                                let accepted = state
+                                    .party_mut(cid)
+                                    .and_then(|mut party| {
+                                        party.invitee_mut().map(|inv| inv.confirm_peer(s))
+                                    })
+                                    .unwrap_or(false);
+                                if !accepted {
+                                    state.fail(cid, HandshakeFailure::IntroVerifyFailed);
+                                    return Ok(Some(Vec::new()));
+                                }
+                            }
+                        }
+                        Err(()) => {
                             state.fail(cid, HandshakeFailure::IntroVerifyFailed);
                             return Ok(Some(Vec::new()));
                         }
-                    }
-                    Err(()) => {
-                        state.fail(cid, HandshakeFailure::IntroVerifyFailed);
-                        return Ok(Some(Vec::new()));
                     }
                 }
             }

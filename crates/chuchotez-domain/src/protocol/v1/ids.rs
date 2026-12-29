@@ -214,8 +214,17 @@ impl Actor {
             Some("signing") | None => {
                 if bytes.is_empty() {
                     Some(Self::Handshake)
-                } else {
+                } else if [
+                    super::Policy::Classic,
+                    super::Policy::PostQuantum,
+                    super::Policy::Hybrid,
+                ]
+                .into_iter()
+                .any(|policy| bytes.len() == super::sign_pk_len(policy))
+                {
                     Some(Self::signing(bytes))
+                } else {
+                    None
                 }
             }
             _ => None,

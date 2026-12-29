@@ -88,8 +88,16 @@ pub(super) enum DmTx {
     Chat(ChatTx),
     Ratchet(RatchetTx),
     GroupInvite(TxGroupInvite),
-    GroupAccept { group_id: ConversationId },
-    GroupReject { group_id: ConversationId },
+    GroupAccept {
+        group_id: ConversationId,
+        send_tag_key: super::super::TagKey,
+        eph_send_tag_key: super::super::TagKey,
+    },
+    GroupReject {
+        group_id: ConversationId,
+    },
+    GroupRoster(TxGroupRoster),
+    GroupWrap(TxGroupWrap),
 }
 
 /// Transactions on a live group.
@@ -305,8 +313,18 @@ impl DmTx {
         }
         match payload {
             TxPayload::GroupInvite(invite) => Some(Self::GroupInvite(invite)),
-            TxPayload::GroupAccept { group_id } => Some(Self::GroupAccept { group_id }),
+            TxPayload::GroupAccept {
+                group_id,
+                send_tag_key,
+                eph_send_tag_key,
+            } => Some(Self::GroupAccept {
+                group_id,
+                send_tag_key,
+                eph_send_tag_key,
+            }),
             TxPayload::GroupReject { group_id } => Some(Self::GroupReject { group_id }),
+            TxPayload::GroupRoster(roster) => Some(Self::GroupRoster(roster)),
+            TxPayload::GroupWrap(wrap) => Some(Self::GroupWrap(wrap)),
             _ => None,
         }
     }
@@ -316,12 +334,20 @@ impl DmTx {
             Self::Chat(chat) => chat.to_payload(),
             Self::Ratchet(ratchet) => ratchet.to_payload(),
             Self::GroupInvite(invite) => TxPayload::GroupInvite(invite.clone()),
-            Self::GroupAccept { group_id } => TxPayload::GroupAccept {
+            Self::GroupAccept {
+                group_id,
+                send_tag_key,
+                eph_send_tag_key,
+            } => TxPayload::GroupAccept {
                 group_id: *group_id,
+                send_tag_key: *send_tag_key,
+                eph_send_tag_key: *eph_send_tag_key,
             },
             Self::GroupReject { group_id } => TxPayload::GroupReject {
                 group_id: *group_id,
             },
+            Self::GroupRoster(roster) => TxPayload::GroupRoster(roster.clone()),
+            Self::GroupWrap(wrap) => TxPayload::GroupWrap(wrap.clone()),
         }
     }
 }

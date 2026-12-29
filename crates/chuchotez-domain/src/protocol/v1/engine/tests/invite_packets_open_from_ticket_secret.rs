@@ -71,7 +71,9 @@ fn invite_packets_open_from_ticket_secret() {
         .post_handshake_packets(&mut state, &rng, cid, &ticket.secret, tx_id)
         .expect("again");
     assert!(state.send_chain_seq(&cid).expect("seq2") > seq0);
-    let snap = engine.fold(invited.state.clone()).expect("fsnap");
+    let mut fold_state = invited.state.clone();
+    fold_state.cover_last_acks();
+    let snap = engine.fold(fold_state).expect("fsnap");
     let restored = engine.apply_folded(&snap.snapshot).expect("rsnap");
     assert_eq!(
         restored.send_chain_seq(&cid),
@@ -84,6 +86,7 @@ fn invite_packets_open_from_ticket_secret() {
     {
         with_recv.put_recv_chain(cid, Actor::handshake(), chain);
     }
+    with_recv.cover_last_acks();
     let recv_snap = engine.fold(with_recv).expect("frsnap");
     assert!(
         engine
@@ -102,6 +105,7 @@ fn invite_packets_open_from_ticket_secret() {
             tx_id: Some(crate::protocol::v1::Tag::from_bytes([2; 32])),
         },
     );
+    sk.cover_last_acks();
     engine.fold(sk).expect("fskip");
     let mut acked = invited.state.clone();
     acked.put_last_ack(
@@ -129,6 +133,7 @@ fn invite_packets_open_from_ticket_secret() {
                 .collect(),
         },
     );
+    bins.cover_last_acks();
     engine.fold(bins).expect("fbins");
     assert_eq!(
         engine
@@ -209,6 +214,6 @@ fn invite_packets_open_from_ticket_secret() {
         .unwrap_err(),
         EngineError::WrongPhase
     );
-    let dropped = engine.delete_conversation(state, ids).expect("dc");
+    let dropped = engine.delete_conversation(state, &rng, ids).expect("dc");
     assert!(dropped.state.send_chain_seq(&cid).is_none());
 }

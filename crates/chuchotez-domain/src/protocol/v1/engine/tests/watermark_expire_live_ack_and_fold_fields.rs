@@ -129,10 +129,13 @@ fn watermark_expire_live_ack_and_fold_fields() {
     .expect("join");
     let b_xor =
         seal_packet(&engine.suite, &rng, &mk(engine.suite.hmac(), &chain), &xor).expect("sx");
-    let live = engine
-        .ingest_ephemeral_packet(ingested.state.clone(), &rng, eph, w.tag, &b_xor)
-        .expect("live");
-    assert_eq!(live.state.last_acks_snapshot(), before);
+    assert_eq!(
+        engine
+            .ingest_ephemeral_packet(ingested.state.clone(), &rng, eph, w.tag, &b_xor)
+            .unwrap_err(),
+        EngineError::UnknownTag
+    );
+    assert_eq!(ingested.state.last_acks_snapshot(), before);
     let typing = PacketPlain::Typing(PacketTyping {
         actor_id: Vec::new(),
         packet_seq: 0,
@@ -172,7 +175,11 @@ fn watermark_expire_live_ack_and_fold_fields() {
     engine.fold(ghost).expect("ghost");
     let mut empty_actors = ingested.state.clone();
     empty_actors.put_last_ack(cid, Actor::handshake(), Default::default());
-    engine.fold(empty_actors).expect("emptyack");
+    assert_eq!(
+        engine.fold(empty_actors).unwrap_err(),
+        EngineError::WrongPhase,
+        "fold waits until a Persistent ack names the handshake txs"
+    );
     let mut orphan = ingested.state.clone();
     orphan.persist_log.insert(
         crate::protocol::v1::PersistSeq::from_u64(999),
@@ -237,6 +244,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("last_acks".into(), Json::Number(1)),
                 ]),
                 0
@@ -250,6 +258,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("persist_log".into(), Json::Number(1)),
                 ]),
                 0
@@ -263,6 +272,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("last_acks".into(), Json::Array(vec![Json::Number(1)])),
                 ]),
                 0
@@ -276,6 +286,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("persist_log".into(), Json::Array(vec![Json::Number(1)])),
                 ]),
                 0
@@ -290,6 +301,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "last_acks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -309,6 +321,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "last_acks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -328,6 +341,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "last_acks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -348,6 +362,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "persist_log".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -367,6 +382,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "persist_log".into(),
                         Json::Array(vec![Json::Object(vec![("seq".into(), Json::Number(1))])])
@@ -384,6 +400,7 @@ fn watermark_expire_live_ack_and_fold_fields() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(0)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "tickets".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -403,6 +420,8 @@ fn watermark_expire_live_ack_and_fold_fields() {
             &engine,
             Json::Object(vec![
                 ("next_seq".into(), Json::Number(0)),
+                ("type".into(), Json::String("v1-engine-snapshot".into())),
+                ("fold_seq".into(), Json::Number(0)),
                 (
                     "users".into(),
                     Json::Array(vec![Json::Object(vec![

@@ -3,7 +3,7 @@
 #[cfg(test)]
 use super::super::Actor;
 use super::super::kem::KeyPair;
-use super::super::payload::{ConversationSort, DurableBody, Ticket};
+use super::super::payload::{ConversationSort, DurableBody, Hlc, Ticket};
 use super::super::sign::SigningKeyPair;
 use super::super::{
     ConversationId, DeviceId, DisplayName, DurableChannel, FragIndex, IdentityId, PersistSeq,
@@ -21,6 +21,13 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct BinKey {
     pub(super) channel: DurableChannel,
     pub(super) tag_key: TagKey,
+}
+
+/// Handshake packet kept so an hour roll can post it at the new tag.
+#[derive(Clone, Debug)]
+pub(super) struct HandshakeHold {
+    pub(super) conversation_id: ConversationId,
+    pub(super) write: DurableWrite,
 }
 
 /// Watermark and completed TimeBins for one invite-tag list.
@@ -123,6 +130,7 @@ pub(super) struct Identity {
     pub(super) name: Option<DisplayName>,
     pub(super) pic: Option<ProfilePic>,
     pub(super) conversations: BTreeMap<ConversationId, IdentityNode>,
+    pub(super) deleted: bool,
 }
 
 /// One user: identities keyed by `IdentityId`.
@@ -202,10 +210,21 @@ pub struct EngineState {
     tx_place: BTreeMap<Tag, TxPlace>,
     /// Next persist-record sequence number.
     pub(super) next_seq: PersistSeq,
+    /// Next fold nonce counter. Survives `applyFolded` so a reloaded Engine
+    /// does not reuse an `FD01` nonce.
+    pub(super) fold_seq: u64,
     /// Last `tick` Unix seconds.
     pub(super) ticked: Option<UnixSeconds>,
+    /// Local hybrid logical clock for mint and ingest.
+    pub(super) hlc: Hlc,
     /// Outstanding durable 512-byte writes.
     pub(super) writes: Vec<DurableWrite>,
+    /// Inviter intro writes held until the notice packet set is acked.
+    pub(super) pending_intro_writes: Vec<DurableWrite>,
+    /// Last handshake packets, kept so an hour roll can post them again.
+    pub(super) handshake_holds: Vec<HandshakeHold>,
+    /// Notice packet bodies whose writes stop after the invitee intro.
+    pub(super) stopped_notice: BTreeMap<ConversationId, BTreeSet<Vec<u8>>>,
     /// Outstanding ephemeral 512-byte writes.
     pub(super) eph_writes: Vec<EphemeralWrite>,
     /// Outstanding blob puts.
@@ -295,6 +314,49 @@ impl EngineState {
     #[must_use]
     pub fn tx_count(&self) -> usize {
         self.body_pairs().len()
+    }
+
+    /// Next mint timestamp. Same wall increments `counter`.
+    pub(super) fn mint_hlc(&mut self, now: UnixSeconds) -> Hlc {
+        let wall = now
+            .as_u64()
+            .saturating_mul(super::super::limits::WALL_MS_PER_SEC);
+        let hlc = if wall > self.hlc.wall_ms {
+            Hlc {
+                wall_ms: wall,
+                counter: 0,
+            }
+        } else {
+            Hlc {
+                wall_ms: self.hlc.wall_ms,
+                counter: self.hlc.counter.saturating_add(1),
+            }
+        };
+        self.hlc = hlc;
+        hlc
+    }
+
+    /// Fold a peer timestamp into the local clock.
+    pub(super) fn observe_hlc(&mut self, peer: Hlc) {
+        if peer.wall_ms > self.hlc.wall_ms
+            || (peer.wall_ms == self.hlc.wall_ms && peer.counter > self.hlc.counter)
+        {
+            self.hlc = peer;
+        } else if peer.wall_ms == self.hlc.wall_ms && peer.counter == self.hlc.counter {
+            self.hlc.counter = self.hlc.counter.saturating_add(1);
+        }
+    }
+
+    /// Rebuild the local clock from stored bodies after `applyFolded`.
+    pub(super) fn restore_hlc(&mut self) {
+        self.hlc = Hlc::default();
+        for body in self.bodies() {
+            if body.hlc.wall_ms > self.hlc.wall_ms
+                || (body.hlc.wall_ms == self.hlc.wall_ms && body.hlc.counter > self.hlc.counter)
+            {
+                self.hlc = body.hlc;
+            }
+        }
     }
 
     pub(super) fn ensure_user(&mut self, user: UserId) -> &mut User {
@@ -942,13 +1004,34 @@ impl EngineState {
     #[cfg(test)]
     pub(crate) fn cover_last_acks(&mut self) {
         let mut by_cid: BTreeMap<ConversationId, BTreeSet<Tag>> = BTreeMap::new();
+        let engine_ids: BTreeSet<Tag> = self
+            .body_pairs()
+            .into_iter()
+            .filter(|(_, body)| super::helpers::is_engine_payload(&body.payload))
+            .map(|(id, _)| id)
+            .collect();
         for (id, body) in self.body_pairs() {
             by_cid.entry(body.conversation_id).or_default().insert(id);
         }
+        for (cid, node) in &self.device.conversations {
+            if matches!(
+                node.kind,
+                super::party::DeviceConversation::Synchronization { .. }
+            ) {
+                by_cid
+                    .entry(*cid)
+                    .or_default()
+                    .extend(engine_ids.iter().copied());
+            }
+        }
         let apply = |cid: ConversationId, chains: &mut PacketChains| {
             if let Some(ids) = by_cid.get(&cid) {
-                for set in chains.last_acks.values_mut() {
-                    *set = ids.clone();
+                if chains.last_acks.is_empty() {
+                    chains.last_acks.insert(Actor::handshake(), ids.clone());
+                } else {
+                    for set in chains.last_acks.values_mut() {
+                        *set = ids.clone();
+                    }
                 }
             }
         };

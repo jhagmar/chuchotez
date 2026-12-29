@@ -14,6 +14,9 @@ impl CanonicalJson for Rfc8785 {
     }
 
     fn decode(&self, bytes: &[u8]) -> Result<Json, CanonicalJsonError> {
+        if bytes.len() > chuchotez_domain::v1::PERSIST_MAX_UNCOMPRESSED {
+            return Err(CanonicalJsonError::Invalid);
+        }
         let text = core::str::from_utf8(bytes).map_err(|_| CanonicalJsonError::Invalid)?;
         let mut p = Parser {
             rest: text,
@@ -22,6 +25,9 @@ impl CanonicalJson for Rfc8785 {
         let value = p.value()?;
         p.skip_ws();
         if !p.rest.is_empty() {
+            return Err(CanonicalJsonError::Invalid);
+        }
+        if self.encode(&value) != bytes {
             return Err(CanonicalJsonError::Invalid);
         }
         Ok(value)
@@ -33,7 +39,7 @@ fn write_json(value: &Json, out: &mut String) {
         Json::Null => out.push_str("null"),
         Json::Bool(true) => out.push_str("true"),
         Json::Bool(false) => out.push_str("false"),
-        Json::Number(n) => out.push_str(&n.to_string()),
+        Json::Number(n) => out.push_str(&es_number(*n)),
         Json::String(s) => write_string(s, out),
         Json::Array(items) => {
             out.push('[');
@@ -60,6 +66,10 @@ fn write_json(value: &Json, out: &mut String) {
             out.push('}');
         }
     }
+}
+
+fn es_number(n: u64) -> String {
+    format!("{:.0}", n as f64)
 }
 
 fn utf16_cmp(a: &str, b: &str) -> core::cmp::Ordering {
@@ -236,6 +246,9 @@ impl<'a> Parser<'a> {
             }
             self.rest = &self.rest[1..];
             let value = self.value()?;
+            if members.iter().any(|(existing, _)| existing == &key) {
+                return Err(CanonicalJsonError::Invalid);
+            }
             members.push((key, value));
             self.skip_ws();
             if self.rest.starts_with(',') {
@@ -324,7 +337,11 @@ mod tests {
             Json::String("\"\\\u{0008}\u{000c}\n\r\t\u{0001}".into())
         );
         assert_eq!(
-            port.decode(br#""\/""#).expect("slash"),
+            port.decode(br#""\/""#).unwrap_err(),
+            CanonicalJsonError::Invalid
+        );
+        assert_eq!(
+            port.decode(br#""/""#).expect("slash"),
             Json::String("/".into())
         );
         assert_eq!(
@@ -406,6 +423,50 @@ mod tests {
         }
         assert_eq!(
             port.decode(nested_obj.as_bytes()).unwrap_err(),
+            CanonicalJsonError::Invalid
+        );
+    }
+
+    #[test]
+    fn rfc_8785_encodes_sorted_members() {
+        let port = Rfc8785;
+        let value = Json::Object(vec![
+            ("b".into(), Json::Number(2)),
+            ("a".into(), Json::Number(1)),
+        ]);
+        assert_eq!(port.encode(&value), br#"{"a":1,"b":2}"#);
+    }
+
+    #[test]
+    fn decode_refuses_an_oversize_input() {
+        let port = Rfc8785;
+        let huge = vec![b'0'; 1_048_577];
+        assert_eq!(port.decode(&huge).unwrap_err(), CanonicalJsonError::Invalid);
+    }
+
+    #[test]
+    fn rfc8785_numbers_use_ecmascript_tostring() {
+        let port = Rfc8785;
+        assert_eq!(
+            port.encode(&Json::Number(9_007_199_254_740_993)),
+            b"9007199254740992",
+            "RFC 8785 serializes numbers with ECMAScript NumberToString"
+        );
+    }
+
+    #[test]
+    fn parse_inverts_canonical() {
+        let port = Rfc8785;
+        assert_eq!(
+            port.decode(b"{ \"a\": 1 }").unwrap_err(),
+            CanonicalJsonError::Invalid
+        );
+        assert_eq!(
+            port.decode(br#"{"b":1,"a":2}"#).unwrap_err(),
+            CanonicalJsonError::Invalid
+        );
+        assert_eq!(
+            port.decode(br#"{"a":1,"a":2}"#).unwrap_err(),
             CanonicalJsonError::Invalid
         );
     }

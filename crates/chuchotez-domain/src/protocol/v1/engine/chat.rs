@@ -1,8 +1,8 @@
 //! Established chat bounds, history, typing, presence, and wake pings.
 
 use super::super::payload::{TxPayload, TxText};
-use super::super::unicode::is_combining;
-use super::super::{ConversationId, EngineError, Tag, UnixSeconds, Wake};
+use super::super::unicode::is_nfc;
+use super::super::{Actor, ConversationId, EngineError, Tag, UnixSeconds, Wake};
 use super::Engine;
 use super::helpers::{invitee_intro_for, inviter_intro_for};
 use super::live::local_material;
@@ -51,9 +51,9 @@ impl Engine {
     pub(super) fn chat_text(&self, value: &str) -> Result<(), EngineError> {
         let chars = value.chars().count();
         if value.is_empty()
-            || value.len() > 16_384
-            || chars > 4096
-            || value.chars().any(is_combining)
+            || value.len() > super::super::limits::CHAT_UTF8_MAX
+            || chars > super::super::limits::CHAT_CHAR_MAX
+            || !is_nfc(value)
         {
             return Err(EngineError::MalformedPayload);
         }
@@ -61,7 +61,10 @@ impl Engine {
     }
 
     pub(super) fn chat_emoji(&self, emoji: &str) -> Result<(), EngineError> {
-        if emoji.is_empty() || emoji.len() > 32 || emoji.chars().any(is_combining) {
+        if emoji.is_empty()
+            || emoji.len() > super::super::limits::EMOJI_MAX_LEN
+            || !super::super::unicode::is_nfc(emoji)
+        {
             return Err(EngineError::MalformedPayload);
         }
         Ok(())
@@ -72,7 +75,17 @@ impl Engine {
         state: &EngineState,
         cid: ConversationId,
     ) -> Option<UnixSeconds> {
-        let secs = latest_disappear(state, cid).unwrap_or_else(|| self.defaults.disappear_after());
+        let secs = if super::group::group_live(state, cid).is_some() {
+            latest_disappear(state, cid).unwrap_or(None)
+        } else {
+            local_wire(self, state, cid)
+                .map(|prefs| prefs.disappear_after)
+                .unwrap_or_else(|| {
+                    self.get_defaults(state)
+                        .ok()
+                        .and_then(|defaults| defaults.disappear_after())
+                })
+        };
         let now = state.ticked?;
         secs.map(|secs| now.saturating_add(secs))
     }
@@ -114,19 +127,47 @@ impl Engine {
         &self,
         state: &mut EngineState,
         cid: ConversationId,
+        actor: Actor,
         composing: bool,
         at: UnixSeconds,
     ) {
-        state.established_mut(cid).expect("row").typing = Some(TypingNote { composing, at });
+        state
+            .established_mut(cid)
+            .expect("row")
+            .typing
+            .insert(actor, TypingNote { composing, at });
     }
 
+    #[cfg(test)]
     pub(super) fn note_presence(
         &self,
         state: &mut EngineState,
         cid: ConversationId,
         at: UnixSeconds,
     ) {
-        state.established_mut(cid).expect("row").presence_at = Some(at);
+        let actor = super::live::local_material(self, state, cid).map(|(actor, _)| actor);
+        if let Some(chains) = state.established_mut(cid) {
+            if let Some(actor) = actor {
+                chains.presence.insert(actor, at);
+            }
+            chains.presence_at = Some(at);
+        }
+    }
+
+    pub(super) fn note_presence_from(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        actor_id: &[u8],
+        at: UnixSeconds,
+    ) {
+        let actor = typing_actor(state, cid, actor_id);
+        if let Some(chains) = state.established_mut(cid) {
+            if let Some(actor) = actor {
+                chains.presence.insert(actor, at);
+            }
+            chains.presence_at = Some(at);
+        }
     }
 
     pub(super) fn note_packet_signal(
@@ -138,21 +179,33 @@ impl Engine {
     ) {
         match packet {
             super::super::payload::PacketPlain::Typing(packet) => {
-                self.note_typing(state, cid, packet.composing, now);
+                if let Some(actor) = typing_actor(state, cid, &packet.actor_id) {
+                    self.note_typing(state, cid, actor, packet.composing, now);
+                }
             }
             super::super::payload::PacketPlain::TypingActive(packet) => {
-                self.note_typing(
-                    state,
-                    cid,
-                    packet.composing,
-                    UnixSeconds::from_u64(packet.last_active),
-                );
+                if let Some(actor) = typing_actor(state, cid, &packet.actor_id) {
+                    self.note_typing(
+                        state,
+                        cid,
+                        actor,
+                        packet.composing,
+                        UnixSeconds::from_u64(packet.last_active),
+                    );
+                }
             }
-            super::super::payload::PacketPlain::Presence(_) => {
-                self.note_presence(state, cid, now);
+            super::super::payload::PacketPlain::Presence(packet) => {
+                self.note_presence_from(state, cid, &packet.actor_id, now);
             }
             super::super::payload::PacketPlain::PresenceActive(packet) => {
-                self.note_presence(state, cid, UnixSeconds::from_u64(packet.last_active));
+                let at = UnixSeconds::from_u64(packet.last_active);
+                self.note_presence_from(state, cid, &packet.actor_id, at);
+                if let Some(actor) = typing_actor(state, cid, &packet.actor_id)
+                    && let Some(chains) = state.established_mut(cid)
+                    && let Some(note) = chains.typing.get_mut(&actor)
+                {
+                    note.at = at;
+                }
             }
             _ => {}
         }
@@ -161,11 +214,19 @@ impl Engine {
     pub(super) fn dm_view(&self, state: &EngineState, cid: ConversationId) -> DmEstablished {
         let now = state.ticked.unwrap_or(UnixSeconds::from_u64(0));
         let chains = state.established(cid).expect("row");
-        let typing = chains.typing.as_ref().and_then(|note| {
-            (now < note.at.saturating_add(TYPING_SECS)).then_some(TypingView {
-                composing: note.composing,
-                last_active: note.at,
-            })
+        let typing = local_material(self, state, cid).and_then(|(local, _)| {
+            chains
+                .typing
+                .iter()
+                .filter(|(actor, _)| *actor != &local)
+                .map(|(_, note)| note)
+                .max_by_key(|note| note.at.as_u64())
+                .and_then(|note| {
+                    (now < note.at.saturating_add(TYPING_SECS)).then_some(TypingView {
+                        composing: note.composing,
+                        last_active: note.at,
+                    })
+                })
         });
         let presence = chains
             .presence_at
@@ -189,13 +250,17 @@ impl Engine {
             read_up_to: latest_marker(state, cid, true),
             delivered_up_to: latest_marker(state, cid, false),
             local_prefs: local_prefs(self, state, cid),
-            peer_prefs: peer_prefs(&card.prefs),
+            peer_prefs: peer_prefs(
+                &peer_wire(self, state, cid).unwrap_or_else(|| card.prefs.clone()),
+            ),
             messages: history(state, cid, now),
         }
     }
 
     pub(super) fn shows_online(&self, state: &EngineState, cid: ConversationId) -> bool {
-        latest_online(state, cid).unwrap_or_else(|| self.defaults.online_visible())
+        local_wire(self, state, cid)
+            .map(|prefs| prefs.online_visible)
+            .unwrap_or_else(|| self.get_defaults(state).expect("defaults").online_visible())
     }
 }
 
@@ -218,7 +283,7 @@ pub(super) fn local_prefs(
     state: &EngineState,
     cid: ConversationId,
 ) -> QueryLocalPrefs {
-    let wire = latest_wire(state, cid).unwrap_or_else(|| engine.on_wire_prefs());
+    let wire = local_wire(engine, state, cid).unwrap_or_else(|| engine.on_wire_prefs(state));
     let peer = peer_prefs(&wire);
     QueryLocalPrefs {
         read_receipts: peer.read_receipts,
@@ -227,7 +292,10 @@ pub(super) fn local_prefs(
         disappear_after: peer.disappear_after,
         wake_endpoint: peer.wake_endpoint,
         vapid_pk: peer.vapid_pk,
-        notification_privacy: engine.defaults.notification_privacy(),
+        notification_privacy: state
+            .established(cid)
+            .and_then(|chains| chains.notification_privacy)
+            .unwrap_or_else(|| engine.defaults.notification_privacy()),
     }
 }
 
@@ -245,7 +313,7 @@ fn peer_card(engine: &Engine, state: &EngineState, cid: ConversationId) -> PeerC
         profile_pic: None,
         encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()),
         signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(Vec::new()),
-        prefs: engine.on_wire_prefs(),
+        prefs: engine.on_wire_prefs(state),
     };
     let Some(parent) = state.established_parent(cid) else {
         return fallback();
@@ -260,26 +328,76 @@ fn peer_card(engine: &Engine, state: &EngineState, cid: ConversationId) -> PeerC
             .as_ref()
             .is_none_or(|signing| signing.as_slice() != intro.signing_pk.as_bytes())
     {
-        return PeerCard {
+        let card = PeerCard {
             name: intro.name.clone(),
             profile_pic: intro.profile_pic.clone(),
             encryption_pk: intro.encryption_pk.clone(),
             signing_pk: intro.signing_pk.clone(),
             prefs: intro.prefs.clone(),
         };
+        return apply_peer_profile(state, cid, card);
     }
     if let Some(intro) = super::helpers::invitee_intro_for(state, parent) {
-        return PeerCard {
+        let card = PeerCard {
             name: intro.name.clone(),
             profile_pic: intro.profile_pic.clone(),
             encryption_pk: intro.encryption_pk.clone(),
             signing_pk: intro.signing_pk.clone(),
             prefs: intro.prefs.clone(),
         };
+        return apply_peer_profile(state, cid, card);
     }
     fallback()
 }
 
+fn apply_peer_profile(state: &EngineState, cid: ConversationId, mut card: PeerCard) -> PeerCard {
+    let senders = state
+        .established(cid)
+        .map(|chains| chains.chat_senders.clone())
+        .unwrap_or_default();
+    let mut best_name: Option<(u64, u64, [u8; 32], super::super::DisplayName)> = None;
+    let mut best_photo: Option<(u64, u64, [u8; 32], Option<super::super::ProfilePic>)> = None;
+    for (id, tx) in state.body_pairs() {
+        if tx.conversation_id != cid {
+            continue;
+        }
+        let Some(sender) = senders.get(&id) else {
+            continue;
+        };
+        if sender.as_bytes() != card.signing_pk.as_bytes() {
+            continue;
+        }
+        let idb = *id.as_bytes();
+        match &tx.payload {
+            TxPayload::Name { name } => {
+                let replace = best_name.as_ref().is_none_or(|(wall, counter, prev, _)| {
+                    (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
+                });
+                if replace {
+                    best_name = Some((tx.hlc.wall_ms, tx.hlc.counter, idb, name.clone()));
+                }
+            }
+            TxPayload::Photo { profile_pic } => {
+                let replace = best_photo.as_ref().is_none_or(|(wall, counter, prev, _)| {
+                    (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
+                });
+                if replace {
+                    best_photo = Some((tx.hlc.wall_ms, tx.hlc.counter, idb, profile_pic.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some((_, _, _, name)) = best_name {
+        card.name = name;
+    }
+    if let Some((_, _, _, photo)) = best_photo {
+        card.profile_pic = photo;
+    }
+    card
+}
+
+#[cfg(test)]
 fn latest_wire(state: &EngineState, cid: ConversationId) -> Option<super::super::OnWirePrefs> {
     let mut best: Option<(u64, u64, [u8; 32], super::super::OnWirePrefs)> = None;
     for (id, tx) in state.body_pairs() {
@@ -298,6 +416,63 @@ fn latest_wire(state: &EngineState, cid: ConversationId) -> Option<super::super:
         }
     }
     best.map(|(_, _, _, prefs)| prefs)
+}
+
+fn typing_actor(state: &EngineState, cid: ConversationId, actor_id: &[u8]) -> Option<Actor> {
+    let sort = state.sort_of(cid)?;
+    super::helpers::actor_for(sort, actor_id)
+}
+
+fn latest_wire_if(
+    state: &EngineState,
+    cid: ConversationId,
+    keep: impl Fn(&Actor) -> bool,
+) -> Option<super::super::OnWirePrefs> {
+    let senders = state
+        .established(cid)
+        .map(|chains| chains.chat_senders.clone())
+        .unwrap_or_default();
+    let mut best: Option<(u64, u64, [u8; 32], super::super::OnWirePrefs)> = None;
+    for (id, tx) in state.body_pairs() {
+        if tx.conversation_id != cid {
+            continue;
+        }
+        let TxPayload::Prefs(prefs) = &tx.payload else {
+            continue;
+        };
+        let Some(sender) = senders.get(&id) else {
+            continue;
+        };
+        if !keep(sender) {
+            continue;
+        }
+        let idb = *id.as_bytes();
+        let replace = best.as_ref().is_none_or(|(wall, counter, prev, _)| {
+            (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
+        });
+        if replace {
+            best = Some((tx.hlc.wall_ms, tx.hlc.counter, idb, prefs.clone()));
+        }
+    }
+    best.map(|(_, _, _, prefs)| prefs)
+}
+
+fn local_wire(
+    engine: &Engine,
+    state: &EngineState,
+    cid: ConversationId,
+) -> Option<super::super::OnWirePrefs> {
+    let (actor, _) = local_material(engine, state, cid)?;
+    latest_wire_if(state, cid, |sender| sender == &actor)
+}
+
+fn peer_wire(
+    engine: &Engine,
+    state: &EngineState,
+    cid: ConversationId,
+) -> Option<super::super::OnWirePrefs> {
+    let (actor, _) = local_material(engine, state, cid)?;
+    latest_wire_if(state, cid, |sender| sender != &actor)
 }
 
 fn latest_marker(state: &EngineState, cid: ConversationId, read: bool) -> Option<Tag> {
@@ -403,7 +578,13 @@ fn group_member_pings(state: &EngineState, cid: ConversationId) -> Vec<PingTarge
         .collect()
 }
 
-fn latest_disappear(state: &EngineState, cid: ConversationId) -> Option<Option<u64>> {
+pub(super) fn latest_disappear(state: &EngineState, cid: ConversationId) -> Option<Option<u64>> {
+    let owner =
+        super::group::group_live(state, cid).map(|live| live.owner_signing_pk.as_bytes().to_vec());
+    let senders = state
+        .established(cid)
+        .map(|chains| chains.chat_senders.clone())
+        .unwrap_or_default();
     let mut best: Option<(u64, u64, [u8; 32], Option<u64>)> = None;
     for (id, tx) in state.body_pairs() {
         if tx.conversation_id != cid {
@@ -412,6 +593,14 @@ fn latest_disappear(state: &EngineState, cid: ConversationId) -> Option<Option<u
         let TxPayload::Prefs(prefs) = &tx.payload else {
             continue;
         };
+        if let Some(owner) = &owner {
+            let Some(sender) = senders.get(&id) else {
+                continue;
+            };
+            if sender.as_bytes() != owner.as_slice() {
+                continue;
+            }
+        }
         let idb = *id.as_bytes();
         let replace = best.as_ref().is_none_or(|(wall, counter, prev, _)| {
             (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
@@ -423,8 +612,14 @@ fn latest_disappear(state: &EngineState, cid: ConversationId) -> Option<Option<u
     best.map(|(_, _, _, secs)| secs)
 }
 
-fn latest_online(state: &EngineState, cid: ConversationId) -> Option<bool> {
-    let mut best: Option<(u64, u64, [u8; 32], bool)> = None;
+fn peer_wake(engine: &Engine, state: &EngineState, cid: ConversationId) -> Option<Wake> {
+    let parent = state.established_parent(cid)?;
+    let (_, signing) = local_material(engine, state, cid)?;
+    let senders = state
+        .established(cid)
+        .map(|chains| chains.chat_senders.clone())
+        .unwrap_or_default();
+    let mut best: Option<(u64, u64, [u8; 32], Option<Wake>)> = None;
     for (id, tx) in state.body_pairs() {
         if tx.conversation_id != cid {
             continue;
@@ -432,20 +627,23 @@ fn latest_online(state: &EngineState, cid: ConversationId) -> Option<bool> {
         let TxPayload::Prefs(prefs) = &tx.payload else {
             continue;
         };
-        let idb = *id.as_bytes();
-        let replace = best.as_ref().is_none_or(|(wall, counter, prev, _)| {
-            (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
-        });
-        if replace {
-            best = Some((tx.hlc.wall_ms, tx.hlc.counter, idb, prefs.online_visible));
+        let Some(sender) = senders.get(&id) else {
+            continue;
+        };
+        if sender.as_bytes() == signing.as_slice() {
+            continue;
+        }
+        let key = (tx.hlc.wall_ms, tx.hlc.counter, *id.as_bytes());
+        if best
+            .as_ref()
+            .is_none_or(|(wall, counter, prev, _)| key > (*wall, *counter, *prev))
+        {
+            best = Some((key.0, key.1, key.2, prefs.wake.clone()));
         }
     }
-    best.map(|(_, _, _, online)| online)
-}
-
-fn peer_wake(engine: &Engine, state: &EngineState, cid: ConversationId) -> Option<Wake> {
-    let parent = state.established_parent(cid)?;
-    let (_, signing) = local_material(engine, state, cid)?;
+    if let Some((_, _, _, wake)) = best {
+        return wake;
+    }
     if let Some(intro) = inviter_intro_for(state, parent)
         && intro.signing_pk != crate::protocol::v1::SigningPublicKey::from_bytes(signing)
     {
@@ -556,7 +754,6 @@ mod tests {
         use super::super::super::{ConversationId, OnWirePrefs};
         use super::super::state::EngineState;
         use super::latest_disappear;
-        use super::latest_online;
         let cid = ConversationId::from_bytes([4; 32]);
         let other = ConversationId::from_bytes([5; 32]);
         let mut state = EngineState::default();
@@ -641,7 +838,6 @@ mod tests {
             )
             .expect("tx");
         assert_eq!(latest_disappear(&state, cid), Some(Some(9)));
-        assert_eq!(latest_online(&state, cid), Some(false));
         assert!(super::latest_wire(&state, cid).is_some());
         state
             .insert_body(
@@ -823,6 +1019,8 @@ mod tests {
             IdentityNode {
                 kind: IdentityConversation::Group(GroupPhase::Live(Box::new(GroupLive {
                     secret: Secret::from_bytes([5; 32]),
+                    prior_secrets: Vec::new(),
+                    prior_members: Vec::new(),
                     name: DisplayName::try_from("G").expect("n"),
                     photo: None,
                     owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(
@@ -835,6 +1033,7 @@ mod tests {
                     epoch: 0,
                     log: std::collections::BTreeMap::new(),
                     chains: super::super::chains::EstablishedChains::default(),
+                    list_from: crate::protocol::v1::TimeBin::from_u64(0),
                 }))),
             },
         );

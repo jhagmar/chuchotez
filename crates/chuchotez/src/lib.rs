@@ -141,6 +141,15 @@ mod tests {
     }
 
     #[test]
+    fn book_describes_shipped_live_path_and_group_mint() {
+        let book = include_str!("../../../docs/book.md");
+        assert!(
+            !book.contains("Live-path sends and group mint wait on later slices."),
+            "book.md describes shipped live-path sends and group mint"
+        );
+    }
+
+    #[test]
     fn std_engine_ingests_invite_notice() {
         let mut engine = v1::std_engine(sample_defaults());
         let rng = CounterRng(Cell::new(0));
@@ -181,8 +190,12 @@ mod tests {
         let invitee = engine
             .tick(v1::EngineState::new(), 1_700_000_000)
             .expect("itick");
+        let (ie_user, ie_uid) = engine.create_user(invitee.state, &rng).expect("iu");
+        let (ie_id, ie_iid) = engine
+            .create_identity(ie_user.state, &rng, ie_uid, v1::Policy::Classic)
+            .expect("ii");
         let (received, _) = engine
-            .receive_ticket(invitee.state, &rng, user_id, identity_id, &ticket)
+            .receive_ticket(ie_id.state, &rng, ie_uid, ie_iid, &ticket)
             .expect("recv");
         let ingested = engine
             .ingest_list(
@@ -194,7 +207,7 @@ mod tests {
             )
             .expect("ingest");
         let rows = engine
-            .list_conversations(&ingested.state, user_id, identity_id)
+            .list_conversations(&ingested.state, ie_uid, ie_iid)
             .expect("rows");
         let invite_received = matches!(
             rows[0].conversation,

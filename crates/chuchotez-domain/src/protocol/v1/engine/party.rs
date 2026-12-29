@@ -355,17 +355,10 @@ impl InviteePhase {
         }
     }
 
-    /// Inviter intro accepted from `IntroductionMinted` or `IntroductionSent`.
+    /// Inviter intro accepted from `IntroductionSent`.
     pub(super) fn confirm_peer(&mut self, shared_invitee: Secret) -> bool {
         match self {
-            Self::IntroductionMinted {
-                ticket,
-                list_from,
-                policy,
-                intake,
-                shared_inviter,
-            }
-            | Self::IntroductionSent {
+            Self::IntroductionSent {
                 ticket,
                 list_from,
                 policy,
@@ -664,7 +657,7 @@ pub(super) enum GroupPhase {
     /// Owner or accepted member.
     Live(Box<GroupLive>),
     /// Invitee has the wrapped secret and has not accepted.
-    Offer(GroupOffer),
+    Offer(Box<GroupOffer>),
     /// Terminal group failure.
     Failed(GroupEnd),
 }
@@ -673,6 +666,10 @@ pub(super) enum GroupPhase {
 #[derive(Clone, Debug)]
 pub(super) struct GroupLive {
     pub(super) secret: Secret,
+    /// Secrets from earlier epochs, kept so fold can restore pre-kick txs.
+    pub(super) prior_secrets: Vec<Secret>,
+    /// Members who left or were kicked, kept so catch-up can open their earlier packets.
+    pub(super) prior_members: Vec<super::super::payload::GroupMember>,
     pub(super) name: super::super::DisplayName,
     pub(super) photo: Option<super::super::ProfilePic>,
     pub(super) owner_signing_pk: super::super::SigningPublicKey,
@@ -683,6 +680,8 @@ pub(super) struct GroupLive {
     pub(super) epoch: u64,
     pub(super) log: TxLog<LiveGroupTx>,
     pub(super) chains: super::chains::EstablishedChains,
+    /// Hour bin when this group became live. Catch-up lists from here.
+    pub(super) list_from: TimeBin,
 }
 
 /// Incoming group offer.
@@ -692,7 +691,11 @@ pub(super) struct GroupOffer {
     pub(super) name: super::super::DisplayName,
     pub(super) photo: Option<super::super::ProfilePic>,
     pub(super) owner_signing_pk: super::super::SigningPublicKey,
+    pub(super) owner_send_tag_key: super::super::TagKey,
+    pub(super) owner_eph_send_tag_key: super::super::TagKey,
     pub(super) from_conversation_id: super::super::ConversationId,
+    pub(super) persistents: Vec<super::super::DurableChannel>,
+    pub(super) ephemerals: Vec<super::super::EphemeralChannel>,
 }
 
 /// Invite not yet accepted.

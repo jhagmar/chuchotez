@@ -4,7 +4,7 @@ use super::channel::{
     Address, AddressError, DurableChannel, EphemeralChannel, Kind, KindError, parse_address,
     parse_kind,
 };
-use super::unicode::is_combining;
+use super::unicode::{is_combining, is_nfc};
 
 /// UTF-8 byte cap for [`DisplayName`].
 pub const DISPLAY_NAME_MAX_LEN: usize = 64;
@@ -32,6 +32,8 @@ pub enum DisplayNameError {
     Nul,
     /// Contains a combining mark.
     CombiningMark,
+    /// Not Unicode Normalization Form C.
+    NotNfc,
 }
 
 impl core::fmt::Display for DisplayNameError {
@@ -43,6 +45,7 @@ impl core::fmt::Display for DisplayNameError {
             }
             Self::Nul => f.write_str("display name contains NUL"),
             Self::CombiningMark => f.write_str("display name contains a combining mark"),
+            Self::NotNfc => f.write_str("display name is not NFC"),
         }
     }
 }
@@ -76,6 +79,9 @@ impl TryFrom<&str> for DisplayName {
         }
         if value.chars().any(is_combining) {
             return Err(DisplayNameError::CombiningMark);
+        }
+        if !is_nfc(value) {
+            return Err(DisplayNameError::NotNfc);
         }
         Ok(Self(value.to_owned()))
     }
@@ -212,10 +218,10 @@ impl Wake {
         if !endpoint.starts_with("https:") {
             return Err(WakeError::Endpoint);
         }
-        if endpoint
-            .chars()
-            .any(|c| c == ' ' || c == '\0' || !c.is_ascii() || is_combining(c))
-        {
+        if endpoint.chars().any(|c| {
+            let u = u32::from(c);
+            !(0x21..=0x7E).contains(&u)
+        }) {
             return Err(WakeError::Endpoint);
         }
         let p256dh: [u8; 65] = p256dh.try_into().map_err(|_| WakeError::P256dh)?;
@@ -294,6 +300,8 @@ pub enum DefaultsError {
     Kind(KindError),
     /// Address grammar failed.
     Address(AddressError),
+    /// `disappear_after` is `0`.
+    DisappearAfter,
 }
 
 impl core::fmt::Display for DefaultsError {
@@ -302,6 +310,7 @@ impl core::fmt::Display for DefaultsError {
             Self::ChannelBounds => f.write_str("channel bounds"),
             Self::Kind(e) => write!(f, "{e}"),
             Self::Address(e) => write!(f, "{e}"),
+            Self::DisappearAfter => f.write_str("disappear after"),
         }
     }
 }
@@ -335,6 +344,9 @@ impl Defaults {
         notification_privacy: NotificationPrivacy,
     ) -> Result<Self, DefaultsError> {
         check_channel_bounds(&persistents, &ephemerals)?;
+        if disappear_after == Some(0) {
+            return Err(DefaultsError::DisappearAfter);
+        }
         Ok(Self {
             persistents,
             ephemerals,
@@ -493,6 +505,14 @@ mod tests {
             format!("{}", DisplayNameError::CombiningMark),
             "display name contains a combining mark"
         );
+        assert_eq!(
+            DisplayName::try_from("\u{212B}").unwrap_err(),
+            DisplayNameError::NotNfc
+        );
+        assert_eq!(
+            format!("{}", DisplayNameError::NotNfc),
+            "display name is not NFC"
+        );
         let _ = &DisplayNameError::Empty as &dyn std::error::Error;
         let mut webp = vec![0u8; 12];
         webp[0..4].copy_from_slice(b"RIFF");
@@ -644,5 +664,9 @@ mod tests {
         let _ = &DefaultsError::ChannelBounds as &dyn std::error::Error;
         assert!(format!("{}", DefaultsError::Kind(KindError::Empty)).contains("kind"));
         assert!(format!("{}", DefaultsError::Address(AddressError::Empty)).contains("address"));
+        assert_eq!(
+            format!("{}", DefaultsError::DisappearAfter),
+            "disappear after"
+        );
     }
 }

@@ -17,7 +17,7 @@ CI still runs `cargo fmt --all -- --check`. The hook is a local convenience.
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
-cargo clippy --workspace --locked --target wasm32-unknown-unknown -- -D warnings
+cargo clippy --workspace --locked --all-targets --target wasm32-unknown-unknown -- -D warnings
 cargo test --workspace --locked
 python3 scripts/layering.py
 cargo deny check

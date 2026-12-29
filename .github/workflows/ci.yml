@@ -38,7 +38,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --locked --all-targets -- -D warnings
       - name: Clippy wasm32
-        run: cargo clippy --workspace --locked --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy --workspace --locked --all-targets --target wasm32-unknown-unknown -- -D warnings
       - name: Layering
         run: python3 scripts/layering.py
       - name: Deny
@@ -47,6 +47,8 @@ jobs:
         run: cargo test --workspace --locked
       - name: Wasm32
         run: cargo build --workspace --locked --target wasm32-unknown-unknown
+      - name: Wasm32 tests
+        run: cargo test --workspace --locked --target wasm32-unknown-unknown --no-run
       - name: Docs
         run: cargo doc --workspace --locked --no-deps
         env:

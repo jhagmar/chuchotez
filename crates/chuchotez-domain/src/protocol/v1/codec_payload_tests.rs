@@ -105,7 +105,7 @@ fn payload_roundtrips() {
     roundtrip(TxPayload::GroupLeave);
     roundtrip(TxPayload::Notice(TxNotice {
         policy: Policy::Hybrid,
-        intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1, 2, 3]),
+        intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 1216]),
         persistents: vec![ch()],
         ephemerals: vec![eph()],
         expires: UnixSeconds::from_u64(9),
@@ -115,9 +115,9 @@ fn payload_roundtrips() {
         profile_pic: Some(webp()),
         send_tag_key: tk,
         eph_send_tag_key: tk,
-        encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![9]),
-        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![8]),
-        seed_ct: vec![7],
+        encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![9; 32]),
+        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![8; 32]),
+        seed_ct: vec![7; 32],
         prefs: prefs(),
     }));
     roundtrip(TxPayload::InviteeIntro(TxInviteeIntro {
@@ -125,10 +125,10 @@ fn payload_roundtrips() {
         profile_pic: None,
         send_tag_key: tk,
         eph_send_tag_key: tk,
-        encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![9]),
-        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![8]),
-        intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![6]),
-        seed_ct: vec![7],
+        encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![9; 32]),
+        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![8; 32]),
+        intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![6; 32]),
+        seed_ct: vec![7; 32],
         prefs: prefs(),
     }));
     roundtrip(TxPayload::Text(TxText {
@@ -165,11 +165,11 @@ fn payload_roundtrips() {
         expire_at: Some(UnixSeconds::from_u64(9)),
     }));
     roundtrip(TxPayload::Advertise {
-        encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1]),
+        encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 32]),
     });
     roundtrip(TxPayload::Wrap {
         advertise_tx: Tag::from_bytes([0; 32]),
-        kem_ct: vec![2],
+        kem_ct: vec![2; 32],
     });
     roundtrip(TxPayload::Ack { ratchet_ack: tag });
     roundtrip(TxPayload::Name { name: name() });
@@ -180,38 +180,43 @@ fn payload_roundtrips() {
     roundtrip(TxPayload::Prefs(prefs()));
     roundtrip(TxPayload::GroupInvite(TxGroupInvite {
         group_id: ConversationId::from_bytes([5; 32]),
-        owner_signing_pk: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![1]),
+        owner_signing_pk: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![1; 32]),
+        owner_send_tag_key: tk,
+        owner_eph_send_tag_key: tk,
         persistents: vec![ch()],
         ephemerals: Vec::new(),
         name: name(),
         photo: None,
-        invitee_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2]),
-        group_secret_ct: vec![3],
+        invitee_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2; 32]),
+        group_secret_ct: vec![3; 92],
     }));
     roundtrip(TxPayload::GroupAccept {
         group_id: ConversationId::from_bytes([5; 32]),
+        send_tag_key: tk,
+        eph_send_tag_key: tk,
     });
     roundtrip(TxPayload::GroupReject {
         group_id: ConversationId::from_bytes([5; 32]),
     });
     roundtrip(TxPayload::GroupRoster(TxGroupRoster {
+        group_id: ConversationId::from_bytes([5; 32]),
         epoch: 1,
         members: vec![GroupMember {
-            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
-            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2]),
+            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2; 32]),
             send_tag_key: tk,
             eph_send_tag_key: tk,
         }],
-        sig: vec![9],
+        sig: vec![9; 64],
     }));
     roundtrip(TxPayload::GroupWrap(TxGroupWrap {
-        to: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![1]),
-        from: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![2]),
-        kem_ct: vec![3],
+        to: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![1; 32]),
+        from: crate::protocol::v1::sign::SigningPublicKey::from_bytes(vec![2; 32]),
+        kem_ct: vec![3; 32],
         advertise_tx: tag,
     }));
     roundtrip(TxPayload::GroupKick {
-        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
+        signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
     });
     roundtrip(TxPayload::EngineCreateUser {
         user_id: UserId::from_bytes([1; 32]),
@@ -222,9 +227,9 @@ fn payload_roundtrips() {
     roundtrip(TxPayload::EngineCreateIdentity {
         user_id: UserId::from_bytes([1; 32]),
         identity_id: IdentityId::from_bytes([2; 32]),
-        policy: Policy::PostQuantum,
-        encryption: KeyPair::from_parts(vec![1], vec![2]),
-        signing: SigningKeyPair::from_parts(vec![3], vec![4]),
+        policy: Policy::Classic,
+        encryption: KeyPair::from_parts(vec![1; 32], vec![2; 32]),
+        signing: SigningKeyPair::from_parts(vec![3; 32], vec![4; 32]),
     });
     roundtrip(TxPayload::EngineDeleteIdentity {
         user_id: UserId::from_bytes([1; 32]),
@@ -260,7 +265,15 @@ fn payload_roundtrips() {
     roundtrip(TxPayload::EngineKickDevice {
         device_id: DeviceId::from_bytes([9; 32]),
     });
-    roundtrip(TxPayload::SyncDek { ct: vec![1, 2, 3] });
+    roundtrip(TxPayload::SyncDek {
+        ct: vec![
+            1;
+            crate::protocol::v1::kem_ct_len(crate::protocol::v1::Policy::Classic)
+                + 12
+                + 32
+                + 16
+        ],
+    });
     let wake = Wake::try_new(
         "https://push.example/x",
         &[3u8; 65],
@@ -372,7 +385,7 @@ fn payload_roundtrips() {
     for p in [
         TxPayload::Notice(TxNotice {
             policy: Policy::Classic,
-            intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1]),
+            intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 32]),
             persistents: vec![ch()],
             ephemerals: vec![eph()],
             expires: UnixSeconds::from_u64(1),
@@ -382,9 +395,9 @@ fn payload_roundtrips() {
             profile_pic: None,
             send_tag_key: tk,
             eph_send_tag_key: tk,
-            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1]),
-            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2]),
-            seed_ct: vec![3],
+            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 32]),
+            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2; 32]),
+            seed_ct: vec![3; 32],
             prefs: prefs(),
         }),
         TxPayload::InviteeIntro(TxInviteeIntro {
@@ -392,10 +405,10 @@ fn payload_roundtrips() {
             profile_pic: None,
             send_tag_key: tk,
             eph_send_tag_key: tk,
-            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1]),
-            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2]),
-            intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![3]),
-            seed_ct: vec![4],
+            encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![1; 32]),
+            signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2; 32]),
+            intake_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![3; 32]),
+            seed_ct: vec![4; 32],
             prefs: prefs(),
         }),
         TxPayload::Media(TxMedia {
@@ -411,20 +424,22 @@ fn payload_roundtrips() {
         }),
         TxPayload::GroupInvite(TxGroupInvite {
             group_id: ConversationId::from_bytes([5; 32]),
-            owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
+            owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+            owner_send_tag_key: tk,
+            owner_eph_send_tag_key: tk,
             persistents: vec![ch()],
             ephemerals: Vec::new(),
             name: name(),
             photo: None,
-            invitee_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2]),
-            group_secret_ct: vec![3],
+            invitee_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![2; 32]),
+            group_secret_ct: vec![3; 92],
         }),
         TxPayload::EngineCreateIdentity {
             user_id: UserId::from_bytes([1; 32]),
             identity_id: IdentityId::from_bytes([2; 32]),
             policy: Policy::Classic,
-            encryption: KeyPair::from_parts(vec![1], vec![2]),
-            signing: SigningKeyPair::from_parts(vec![3], vec![4]),
+            encryption: KeyPair::from_parts(vec![1; 32], vec![2; 32]),
+            signing: SigningKeyPair::from_parts(vec![3; 32], vec![4; 32]),
         },
         TxPayload::EngineSetDefaults {
             defaults: Defaults::try_new(
@@ -445,14 +460,15 @@ fn payload_roundtrips() {
     let mut roster = payload_to_json(
         &Hex,
         &TxPayload::GroupRoster(TxGroupRoster {
+            group_id: ConversationId::from_bytes([5; 32]),
             epoch: 1,
             members: vec![GroupMember {
-                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
-                encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2]),
+                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+                encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2; 32]),
                 send_tag_key: tk,
                 eph_send_tag_key: tk,
             }],
-            sig: vec![9],
+            sig: vec![9; 64],
         }),
     );
     map_obj(&mut roster, members_to_number);
@@ -460,14 +476,15 @@ fn payload_roundtrips() {
     let mut member_extra = payload_to_json(
         &Hex,
         &TxPayload::GroupRoster(TxGroupRoster {
+            group_id: ConversationId::from_bytes([5; 32]),
             epoch: 1,
             members: vec![GroupMember {
-                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1]),
-                encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2]),
+                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(vec![1; 32]),
+                encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(vec![2; 32]),
                 send_tag_key: tk,
                 eph_send_tag_key: tk,
             }],
-            sig: vec![9],
+            sig: vec![9; 64],
         }),
     );
     map_obj(&mut member_extra, |m| {
@@ -616,4 +633,47 @@ fn payload_roundtrips() {
         }
     });
     assert!(durable_body_from_json(&Hex, &body_j).is_err());
+}
+
+#[test]
+fn payload_from_json_refuses_oversize_text_body() {
+    let body = "a".repeat(16_385);
+    let json = Json::Object(vec![
+        ("type".into(), Json::String("v1-text".into())),
+        ("body".into(), Json::String(body)),
+        ("reply_to".into(), Json::Null),
+        ("expire_at".into(), Json::Null),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &json).is_err(),
+        "TxText.body UTF-8 length is 1..=16384"
+    );
+}
+
+#[test]
+fn payload_from_json_refuses_an_empty_text_body() {
+    let json = Json::Object(vec![
+        ("type".into(), Json::String("v1-text".into())),
+        ("body".into(), Json::String(String::new())),
+        ("reply_to".into(), Json::Null),
+        ("expire_at".into(), Json::Null),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &json).is_err(),
+        "TxText.body UTF-8 length is 1..=16384"
+    );
+}
+
+#[test]
+fn payload_from_json_refuses_oversize_reaction_emoji() {
+    let json = Json::Object(vec![
+        ("type".into(), Json::String("v1-reaction".into())),
+        ("target".into(), Json::String("00".repeat(32))),
+        ("emoji".into(), Json::String("a".repeat(33))),
+        ("add".into(), Json::Bool(true)),
+    ]);
+    assert!(
+        payload_from_json(&Hex, &json).is_err(),
+        "TxReaction.emoji UTF-8 length is 1..=32"
+    );
 }

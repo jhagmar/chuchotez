@@ -3,7 +3,7 @@ use crate::protocol::v1::fixtures::{CounterRng, test_engine};
 use crate::protocol::v1::{AEAD_NONCE_LEN, AeadNonce, EngineError, Json, Policy, UnlockSecret};
 
 #[test]
-fn fold_snapshot_parse_errors() {
+fn fold_snapshot_chain_frag_and_failed_parse_errors() {
     let mut engine = test_engine();
     let rng = CounterRng::new();
     let wrapped = engine
@@ -35,440 +35,6 @@ fn fold_snapshot_parse_errors() {
         snapshot.extend_from_slice(&ct);
         snapshot
     }
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(&engine, Json::Array(Vec::new()), 0))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![("next_seq".into(), Json::String("1".into()))]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("ticked".into(), Json::Bool(true)),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    let with_null_tick = engine
-        .apply_folded(&seal_fold(
-            &engine,
-            Json::Object(vec![
-                ("next_seq".into(), Json::Number(1)),
-                ("ticked".into(), Json::Null),
-            ]),
-            0,
-        ))
-        .expect("nulltick");
-    assert!(with_null_tick.ticked.is_none());
-    let omitted_tick = engine
-        .apply_folded(&seal_fold(
-            &engine,
-            Json::Object(vec![("next_seq".into(), Json::Number(2))]),
-            0,
-        ))
-        .expect("omit");
-    assert!(omitted_tick.ticked.is_none());
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("txs".into(), Json::Array(vec![Json::Number(1)])),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "txs".into(),
-                        Json::Array(vec![Json::Object(vec![("tx_id".into(), Json::Number(1))])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("tickets".into(), Json::Array(vec![Json::Number(1)])),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "tickets".into(),
-                        Json::Array(vec![Json::Object(vec![(
-                            "conversation_id".into(),
-                            Json::Number(1)
-                        )])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("chains".into(), Json::Number(1)),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("chains".into(), Json::Array(vec![Json::Null])),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("recv_chains".into(), Json::Number(1)),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("skipped_mks".into(), Json::Number(1)),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("skipped_mks".into(), Json::Array(vec![Json::Null])),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "skipped_mks".into(),
-                        Json::Array(vec![Json::Object(vec![(
-                            "conversation_id".into(),
-                            Json::Number(1)
-                        ),])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("frags".into(), Json::Number(1)),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("frags".into(), Json::Array(vec![Json::Null])),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("bins".into(), Json::Number(1)),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    ("bins".into(), Json::Array(vec![Json::Null])),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "bins".into(),
-                        Json::Array(vec![Json::Object(vec![("channel".into(), Json::Null)])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "skipped_mks".into(),
-                        Json::Array(vec![Json::Object(vec![
-                            ("conversation_id".into(), Json::String("00".repeat(32))),
-                            ("actor_id".into(), Json::String("00".repeat(32))),
-                            ("mks".into(), Json::Number(1)),
-                        ])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "skipped_mks".into(),
-                        Json::Array(vec![Json::Object(vec![
-                            ("conversation_id".into(), Json::String("00".repeat(32))),
-                            ("actor_id".into(), Json::String("00".repeat(32))),
-                            ("mks".into(), Json::Array(vec![Json::Null])),
-                        ])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "frags".into(),
-                        Json::Array(vec![Json::Object(vec![("tx_id".into(), Json::Number(1))])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "frags".into(),
-                        Json::Array(vec![Json::Object(vec![
-                            ("tx_id".into(), Json::String("00".repeat(32))),
-                            ("conversation_id".into(), Json::String("00".repeat(32))),
-                            ("last_i".into(), Json::Bool(true)),
-                            ("parts".into(), Json::Array(Vec::new())),
-                        ])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "frags".into(),
-                        Json::Array(vec![Json::Object(vec![
-                            ("tx_id".into(), Json::String("00".repeat(32))),
-                            ("conversation_id".into(), Json::String("00".repeat(32))),
-                            ("last_i".into(), Json::Null),
-                            ("parts".into(), Json::Number(1)),
-                        ])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "frags".into(),
-                        Json::Array(vec![Json::Object(vec![
-                            ("tx_id".into(), Json::String("00".repeat(32))),
-                            ("conversation_id".into(), Json::String("00".repeat(32))),
-                            ("last_i".into(), Json::Null),
-                            ("parts".into(), Json::Array(vec![Json::Null])),
-                        ])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "bins".into(),
-                        Json::Array(vec![Json::Object(vec![
-                            (
-                                "channel".into(),
-                                Json::Object(vec![
-                                    ("kind".into(), Json::Number(1)),
-                                    ("address".into(), Json::String("x".into())),
-                                ])
-                            ),
-                            ("tag_key".into(), Json::String("00".repeat(32))),
-                            ("watermark".into(), Json::Null),
-                            ("completed".into(), Json::Array(Vec::new())),
-                        ])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "bins".into(),
-                        Json::Array(vec![Json::Object(vec![
-                            (
-                                "channel".into(),
-                                Json::Object(vec![
-                                    ("kind".into(), Json::String("nostr".into())),
-                                    ("address".into(), Json::Number(1)),
-                                ])
-                            ),
-                            ("tag_key".into(), Json::String("00".repeat(32))),
-                            ("watermark".into(), Json::Null),
-                            ("completed".into(), Json::Array(Vec::new())),
-                        ])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
     let hex32 = "00".repeat(32);
     let z32 = super::super::super::codec::bstr(engine.suite.b64u(), &[0u8; 32]);
     assert_eq!(
@@ -477,78 +43,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
-                    (
-                        "skipped_mks".into(),
-                        Json::Array(vec![Json::Object(vec![
-                            ("conversation_id".into(), z32.clone()),
-                            ("actor_id".into(), z32.clone()),
-                            (
-                                "mks".into(),
-                                Json::Array(vec![Json::Object(vec![
-                                    ("mk".into(), Json::String(hex32.clone())),
-                                    ("expires_at".into(), Json::Bool(true)),
-                                ])])
-                            ),
-                        ])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "skipped_mks".into(),
-                        Json::Array(vec![Json::Object(vec![
-                            ("conversation_id".into(), z32.clone()),
-                            ("actor_id".into(), Json::Number(1)),
-                            ("mks".into(), Json::Array(Vec::new())),
-                        ])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
-                    (
-                        "skipped_mks".into(),
-                        Json::Array(vec![Json::Object(vec![
-                            ("conversation_id".into(), z32.clone()),
-                            ("actor_id".into(), z32.clone()),
-                            (
-                                "mks".into(),
-                                Json::Array(vec![Json::Object(vec![(
-                                    "expires_at".into(),
-                                    Json::Number(1)
-                                )])])
-                            ),
-                        ])])
-                    ),
-                ]),
-                0
-            ))
-            .unwrap_err(),
-        EngineError::MalformedPersist
-    );
-    assert_eq!(
-        engine
-            .apply_folded(&seal_fold(
-                &engine,
-                Json::Object(vec![
-                    ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "skipped_mks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -576,6 +71,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "skipped_mks".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -603,6 +99,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "frags".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -622,6 +119,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "frags".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -649,6 +147,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "frags".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -680,6 +179,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -700,6 +200,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -721,6 +222,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -742,6 +244,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -762,6 +265,8 @@ fn fold_snapshot_parse_errors() {
             &engine,
             Json::Object(vec![
                 ("next_seq".into(), Json::Number(1)),
+                ("type".into(), Json::String("v1-engine-snapshot".into())),
+                ("fold_seq".into(), Json::Number(0)),
                 (
                     "bins".into(),
                     Json::Array(vec![Json::Object(vec![
@@ -781,6 +286,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "bins".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -802,6 +308,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("failed".into(), Json::Bool(true)),
                 ]),
                 0
@@ -815,6 +322,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("owners".into(), Json::Bool(true)),
                 ]),
                 0
@@ -828,6 +336,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("inviters".into(), Json::Bool(true)),
                 ]),
                 0
@@ -841,6 +350,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("intake".into(), Json::Bool(true)),
                 ]),
                 0
@@ -854,6 +364,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("shared_inviter".into(), Json::Bool(true)),
                 ]),
                 0
@@ -867,6 +378,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("established".into(), Json::Bool(true)),
                 ]),
                 0
@@ -880,6 +392,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("shared_invitee".into(), Json::Bool(true)),
                 ]),
                 0
@@ -893,6 +406,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "established".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -913,6 +427,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "established".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -932,6 +447,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "established".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -953,6 +469,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("established".into(), Json::Array(vec![Json::Bool(true)])),
                 ]),
                 0
@@ -966,6 +483,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("shared_inviter".into(), Json::Array(vec![Json::Bool(true)])),
                 ]),
                 0
@@ -979,6 +497,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("intake".into(), Json::Array(vec![Json::Bool(true)])),
                 ]),
                 0
@@ -992,6 +511,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("failed".into(), Json::Array(vec![Json::Bool(true)])),
                 ]),
                 0
@@ -1005,6 +525,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("owners".into(), Json::Array(vec![Json::Bool(true)])),
                 ]),
                 0
@@ -1018,6 +539,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "failed".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -1037,6 +559,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "failed".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -1057,6 +580,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     ("device_enc".into(), Json::Bool(true)),
                 ]),
                 0
@@ -1070,6 +594,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "failed".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -1089,6 +614,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "failed".into(),
                         Json::Array(vec![Json::Object(vec![
@@ -1108,6 +634,7 @@ fn fold_snapshot_parse_errors() {
                 &engine,
                 Json::Object(vec![
                     ("next_seq".into(), Json::Number(1)),
+                    ("type".into(), Json::String("v1-engine-snapshot".into())),
                     (
                         "failed".into(),
                         Json::Array(vec![Json::Object(vec![

@@ -17,10 +17,17 @@ impl Engine {
     pub fn delete_conversation(
         &self,
         mut state: EngineState,
+        rng: &dyn Rng,
         ids: ConversationRef,
     ) -> Result<MutateOk, EngineError> {
         let cid = ids.conversation_id;
-        if let Some(ok) = self.delete_group(state.clone(), &ids) {
+        if matches!(
+            super::group::group_phase(&state, cid),
+            Some(super::party::GroupPhase::Offer(_))
+        ) {
+            return self.reject_group(state, rng, ids);
+        }
+        if let Some(ok) = self.delete_group(state.clone(), rng, &ids) {
             return Ok(ok);
         }
         if state.established_secret(cid).is_some() {
@@ -49,7 +56,6 @@ impl Engine {
         })
     }
 
-    /// Ingest a complete durable `list` snapshot. Completes that TimeBin in
     /// Confirm a handshake fingerprint. Spawns the child conversation.
     pub fn confirm_established(
         &self,
@@ -63,6 +69,9 @@ impl Engine {
             let inviter = state.is_inviter(ids.conversation_id);
             #[rustfmt::skip]
             let mut ok = self.mutate_on(state, &secret, ids.conversation_id, vec![TxPayload::Confirm])?;
+            let confirm_tx = self.tx_id(&secret, &TxPayload::Confirm);
+            #[rustfmt::skip]
+            self.post_handshake_packets(&mut ok.state, _rng, ids.conversation_id, &secret, confirm_tx)?;
             #[rustfmt::skip]
             self.spawn_child(&mut ok.state, ids.conversation_id)?;
             if inviter {
@@ -78,10 +87,36 @@ impl Engine {
                 ok.persist.push(rec);
                 #[rustfmt::skip]
                 self.post_handshake_packets(&mut ok.state, _rng, ids.conversation_id, &secret, tx_id)?;
+                let payloads: Vec<_> = ok
+                    .state
+                    .bodies()
+                    .into_iter()
+                    .filter(|body| {
+                        matches!(
+                            body.payload,
+                            TxPayload::EngineInit
+                                | TxPayload::EngineSetDefaults { .. }
+                                | TxPayload::EngineCreateUser { .. }
+                                | TxPayload::EngineCreateIdentity { .. }
+                                | TxPayload::EngineDeleteUser { .. }
+                                | TxPayload::EngineDeleteIdentity { .. }
+                                | TxPayload::EngineSetDisplayName { .. }
+                                | TxPayload::EngineUnsetDisplayName { .. }
+                                | TxPayload::EngineSetProfilePic { .. }
+                                | TxPayload::EngineSetDeviceName { .. }
+                                | TxPayload::EngineKickDevice { .. }
+                        )
+                    })
+                    .map(|body| body.payload)
+                    .collect();
+                self.fan_engine_to_sync(&mut ok.state, _rng, &payloads)?;
             }
             return Ok(ok);
         }
+        let secret = self.conv_secret(&state, &ids.conversation_id)?;
         let mut ok = self.mint_on(state, _rng, &ids, TxPayload::Confirm)?;
+        let tx_id = self.tx_id(&secret, &TxPayload::Confirm);
+        self.post_handshake_packets(&mut ok.state, _rng, ids.conversation_id, &secret, tx_id)?;
         self.spawn_child(&mut ok.state, ids.conversation_id)?;
         Ok(ok)
     }
@@ -98,11 +133,17 @@ impl Engine {
             let secret = self.conv_secret(&state, &ids.conversation_id)?;
             let mut ok =
                 self.mutate_on(state, &secret, ids.conversation_id, vec![TxPayload::Reject])?;
+            let reject_tx = self.tx_id(&secret, &TxPayload::Reject);
+            #[rustfmt::skip]
+            self.post_handshake_packets(&mut ok.state, _rng, ids.conversation_id, &secret, reject_tx)?;
             ok.state
                 .fail(ids.conversation_id, HandshakeFailure::ConfirmationRejected);
             return Ok(ok);
         }
+        let secret = self.conv_secret(&state, &ids.conversation_id)?;
         let mut ok = self.mint_on(state, _rng, &ids, TxPayload::Reject)?;
+        let tx_id = self.tx_id(&secret, &TxPayload::Reject);
+        self.post_handshake_packets(&mut ok.state, _rng, ids.conversation_id, &secret, tx_id)?;
         ok.state
             .fail(ids.conversation_id, HandshakeFailure::ConfirmationRejected);
         Ok(ok)
@@ -137,6 +178,50 @@ impl Engine {
         self.rephoto_group(state, _rng, ids, profile_pic)
     }
 
+    /// Publish this identity's display name on an established DM.
+    pub fn set_conversation_name(
+        &self,
+        state: EngineState,
+        rng: &dyn Rng,
+        ids: ConversationRef,
+        name: &str,
+    ) -> Result<MutateOk, EngineError> {
+        let name = DisplayName::try_from(name).map_err(|_| EngineError::MalformedDisplayName)?;
+        self.gate_chat(&state, &ids)?;
+        if super::group::group_live(&state, ids.conversation_id).is_some() {
+            return Err(EngineError::WrongPhase);
+        }
+        let payload = TxPayload::Name { name };
+        let secret = self.conv_secret(&state, &ids.conversation_id)?;
+        let ok = self.mint_on(state, rng, &ids, payload.clone())?;
+        self.finish_chat(ok, ids.conversation_id, &secret, &payload)
+    }
+
+    /// Publish this identity's profile picture on an established DM.
+    pub fn set_conversation_photo(
+        &self,
+        state: EngineState,
+        rng: &dyn Rng,
+        ids: ConversationRef,
+        photo: Option<&[u8]>,
+    ) -> Result<MutateOk, EngineError> {
+        let profile_pic = match photo {
+            None => None,
+            Some(bytes) => Some(
+                super::super::ProfilePic::try_from(bytes)
+                    .map_err(|_| EngineError::MalformedPayload)?,
+            ),
+        };
+        self.gate_chat(&state, &ids)?;
+        if super::group::group_live(&state, ids.conversation_id).is_some() {
+            return Err(EngineError::WrongPhase);
+        }
+        let payload = TxPayload::Photo { profile_pic };
+        let secret = self.conv_secret(&state, &ids.conversation_id)?;
+        let ok = self.mint_on(state, rng, &ids, payload.clone())?;
+        self.finish_chat(ok, ids.conversation_id, &secret, &payload)
+    }
+
     /// Send a text message.
     pub fn send_text(
         &self,
@@ -164,15 +249,16 @@ impl Engine {
         reply_to: Option<Tag>,
         caption: Option<&str>,
     ) -> Result<MutateOk, EngineError> {
-        if attachments.is_empty() || attachments.len() > 4 {
+        if attachments.is_empty() || attachments.len() > super::super::limits::MEDIA_ATTACHMENT_MAX
+        {
             return Err(EngineError::MalformedPayload);
         }
         if let Some(caption) = caption {
             self.chat_text(caption)?;
         }
         for att in attachments {
-            self.media_name(&att.mime, 128)?;
-            self.media_name(&att.filename, 256)?;
+            self.media_name(&att.mime, super::super::limits::MIME_MAX_LEN)?;
+            self.media_filename(&att.filename)?;
         }
         self.gate_chat(&state, &ids)?;
         let secret = self.conv_secret(&state, &ids.conversation_id)?;
@@ -243,7 +329,21 @@ impl Engine {
     }
 
     fn media_name(&self, value: &str, max: usize) -> Result<(), EngineError> {
-        if value.is_empty() || value.len() > max || value.chars().any(is_combining) {
+        if value.is_empty()
+            || value.len() > max
+            || value.chars().any(is_combining)
+            || !super::super::unicode::is_nfc(value)
+        {
+            return Err(EngineError::MalformedPayload);
+        }
+        Ok(())
+    }
+
+    fn media_filename(&self, value: &str) -> Result<(), EngineError> {
+        if value.is_empty()
+            || value.len() > super::super::limits::FILENAME_MAX_LEN
+            || !super::super::unicode::is_nfc(value)
+        {
             return Err(EngineError::MalformedPayload);
         }
         Ok(())
@@ -396,10 +496,16 @@ impl Engine {
     pub fn get_conversation(
         &self,
         state: &EngineState,
-        _user_id: UserId,
-        _identity_id: IdentityId,
+        user_id: UserId,
+        identity_id: IdentityId,
         conversation_id: ConversationId,
     ) -> Result<Conversation, EngineError> {
+        match state.scope_of(conversation_id) {
+            Some(super::state::ConversationScope::Identity { user, identity })
+                if user == user_id && identity == identity_id => {}
+            Some(super::state::ConversationScope::Device) => {}
+            _ => return Err(EngineError::UnknownIds),
+        }
         self.conversation_at(state, conversation_id)
             .ok_or(EngineError::UnknownIds)
     }
@@ -410,6 +516,12 @@ impl Engine {
         state: &EngineState,
         ids: &ConversationRef,
     ) -> Result<String, EngineError> {
+        match state.scope_of(ids.conversation_id) {
+            Some(super::state::ConversationScope::Identity { user, identity })
+                if user == ids.user_id && identity == ids.identity_id => {}
+            Some(super::state::ConversationScope::Device) => {}
+            _ => return Err(EngineError::UnknownIds),
+        }
         self.conv_secret(state, &ids.conversation_id)?;
         self.try_fingerprint(state, ids.conversation_id)
             .map(|(digest, _)| digest)
@@ -429,11 +541,12 @@ impl Engine {
             .writes
             .retain(|w| !(w.channel == channel && w.tag == tag && w.body.as_slice() == body));
         if state.writes.len() == before {
-            let Some(index) = state
-                .eph_writes
-                .iter()
-                .position(|w| w.tag == tag && w.body.as_slice() == body)
-            else {
+            let Some(index) = state.eph_writes.iter().position(|w| {
+                w.channel.kind() == channel.kind()
+                    && w.channel.address() == channel.address()
+                    && w.tag == tag
+                    && w.body.as_slice() == body
+            }) else {
                 return Err(EngineError::UnknownWrite);
             };
             state.eph_writes.remove(index);
@@ -448,7 +561,7 @@ impl Engine {
 }
 
 fn media_key(hmac: &dyn HmacSha256, secret: &[u8; 32], hash: &[u8]) -> [u8; 32] {
-    let mut info = b"chuchotez/1/media".to_vec();
+    let mut info = super::super::limits::MEDIA_INFO.to_vec();
     info.extend_from_slice(hash);
     expand(hmac, &HmacSha256Key::from_bytes(*secret), &info).into_bytes()
 }

@@ -145,7 +145,7 @@ pub struct Ticket {
 }
 
 /// Presentation timestamp. Merge ignores `Hlc`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Hlc {
     /// Wall milliseconds.
     pub wall_ms: u64,
@@ -406,6 +406,10 @@ pub enum TxPayload {
     GroupAccept {
         /// Group id.
         group_id: ConversationId,
+        /// Invitee durable send tag key.
+        send_tag_key: super::TagKey,
+        /// Invitee ephemeral send tag key.
+        eph_send_tag_key: super::TagKey,
     },
     /// Group reject.
     GroupReject {
@@ -640,6 +644,10 @@ pub struct TxGroupInvite {
     pub group_id: ConversationId,
     /// Owner signing pk.
     pub owner_signing_pk: super::sign::SigningPublicKey,
+    /// Owner persist tag key.
+    pub owner_send_tag_key: TagKey,
+    /// Owner ephemeral tag key.
+    pub owner_eph_send_tag_key: TagKey,
     /// Persistents.
     pub persistents: Vec<DurableChannel>,
     /// Ephemerals.
@@ -670,6 +678,8 @@ pub struct GroupMember {
 /// Signed roster.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TxGroupRoster {
+    /// Group this roster updates.
+    pub group_id: super::ConversationId,
     /// Epoch.
     pub epoch: u64,
     /// Members.
@@ -722,12 +732,24 @@ pub const VAULT_T: u32 = 2;
 pub const VAULT_P: u32 = 1;
 
 /// Unlock secret.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Eq)]
 pub enum UnlockSecret {
     /// Passphrase.
     Passphrase(String),
     /// WebAuthn PRF output.
     Prf([u8; 32]),
+}
+
+impl PartialEq for UnlockSecret {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Passphrase(a), Self::Passphrase(b)) => {
+                crate::protocol::bytes32::ct_eq_slice(a.as_bytes(), b.as_bytes())
+            }
+            (Self::Prf(a), Self::Prf(b)) => crate::protocol::bytes32::ct_eq(a, b),
+            _ => false,
+        }
+    }
 }
 
 impl core::fmt::Debug for UnlockSecret {
@@ -879,6 +901,22 @@ mod tests {
         assert_eq!(
             ConversationSort::Synchronization.mix_label(),
             Some(b"chuchotez/1/sync-kem-mix".as_slice())
+        );
+        assert_eq!(
+            super::UnlockSecret::Passphrase("passpass".into()),
+            super::UnlockSecret::Passphrase("passpass".into())
+        );
+        assert_ne!(
+            super::UnlockSecret::Passphrase("passpass".into()),
+            super::UnlockSecret::Passphrase("otherpass".into())
+        );
+        assert_eq!(
+            super::UnlockSecret::Prf([1; 32]),
+            super::UnlockSecret::Prf([1; 32])
+        );
+        assert_ne!(
+            super::UnlockSecret::Prf([1; 32]),
+            super::UnlockSecret::Passphrase("passpass".into())
         );
         assert!(ConversationSort::Engine.mix_label().is_none());
         let p = pad(b"hi", PACKET_PAD_LEN).expect("pad");

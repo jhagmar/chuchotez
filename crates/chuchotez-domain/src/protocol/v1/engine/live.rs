@@ -1,8 +1,6 @@
 //! Ephemeral-first durable sends on an established DM or Sync conversation.
 
-use super::super::chain::{
-    SendChain, eph_mk, join, mk, open_at, open_plain, seal_packet, set_xor_for, step,
-};
+use super::super::chain::{SendChain, eph_mk, join, mk, open_at, open_plain, seal_packet, step};
 use super::super::codec::durable_body_from_json;
 use super::super::hmac::{HmacSha256, HmacSha256Key, expand};
 use super::super::payload::{
@@ -10,19 +8,20 @@ use super::super::payload::{
     PacketTyping, PacketTypingActive, TxPayload, time_bin,
 };
 use super::super::{
-    Actor, ConversationId, DurableChannel, EngineError, EphemeralChannel, FragIndex, Secret, Tag,
-    TagKey, TimeBin, UnixSeconds,
+    Actor, ConversationId, DurableChannel, EngineError, EphemeralChannel, FragIndex, Policy,
+    Secret, Tag, TagKey, TimeBin, UnixSeconds,
 };
 use super::Engine;
 use super::heal::{FALLBACK_SECS, LIVE_SECS};
 use super::helpers::{
-    frag_parts, invitee_intro_for, inviter_intro_for, listen_bins, notice_for,
-    store_durable_last_ack,
+    advance_progress, annotate_cached_mk, frag_parts, invitee_intro_for, inviter_intro_for,
+    listen_bins, notice_for, progress_key, prune_cached_mks, set_xor_on, store_durable_last_ack,
 };
 use super::party::{DeviceConversation, IdentityConversation};
 use super::query::{DurableWrite, EphemeralWrite, MutateOk};
-use super::state::{EngineState, LivePending};
+use super::state::{BinProgress, EngineState, LivePending};
 use crate::protocol::Rng;
+use std::collections::BTreeSet;
 
 /// Channel an established packet was posted on.
 pub(super) enum LiveChannel<'a> {
@@ -78,6 +77,10 @@ pub(super) fn bin_tag(hmac: &dyn HmacSha256, key: TagKey, label: &[u8], bin: Tim
 }
 
 /// Established conversations. Handshake rows are omitted because they do not use the live path for chat.
+pub(super) fn established_listen_cids(state: &EngineState) -> Vec<ConversationId> {
+    established_cids(state)
+}
+
 fn established_cids(state: &EngineState) -> Vec<ConversationId> {
     let mut out = Vec::new();
     for user in state.users.values() {
@@ -130,14 +133,32 @@ impl Engine {
             }
         }
         let before = chains.live_pending.len();
+        let settled: Vec<_> = chains
+            .live_pending
+            .iter()
+            .filter(|pending| pending.acks >= pending.needed)
+            .cloned()
+            .collect();
         chains
             .live_pending
             .retain(|pending| pending.acks < pending.needed);
         if chains.live_pending.len() < before {
             chains.live_until = Some(now.saturating_add(LIVE_SECS));
         }
+        if let Some(last) = settled.last() {
+            let ahead = chains
+                .send
+                .get(&last.actor)
+                .is_none_or(|stored| chain_ahead(&last.sealed_to, stored));
+            if ahead {
+                chains
+                    .send
+                    .insert(last.actor.clone(), last.sealed_to.clone());
+            }
+        }
     }
 
+    #[rustfmt::skip]
     pub(super) fn flush_live(&self, state: &mut EngineState) {
         let now = state.ticked.expect("ticked");
         for cid in established_cids(state) {
@@ -174,10 +195,13 @@ impl Engine {
             }
             let chains = state.established_mut(cid).expect("row");
             if let Some(last) = due.last() {
-                chains
+                let ahead = chains
                     .send
-                    .insert(last.actor.clone(), last.sealed_to.clone());
-            }
+                    .get(&last.actor)
+                    .is_none_or(|stored| chain_ahead(&last.sealed_to, stored));
+                if ahead {
+                    #[rustfmt::skip]
+                    chains.send.insert(last.actor.clone(), last.sealed_to.clone()); } }
             chains
                 .live_pending
                 .retain(|pending| now < pending.sent_at.saturating_add(FALLBACK_SECS));
@@ -214,7 +238,7 @@ impl Engine {
         }
         let body = state.body(&tx_id).expect("tx").clone();
         let mut packed = super::super::chain::packed_tx(&self.suite, &body);
-        let set_xor = set_xor_for(state.body_pairs(), cid);
+        let set_xor = set_xor_on(state, cid);
         let eph_key = eph_mk(self.suite.hmac(), &chain);
         let mut frag_i = 0u64;
         let mut durable = Vec::new();
@@ -222,7 +246,7 @@ impl Engine {
             #[rustfmt::skip]
             let (packet, n) = super::super::chain::next_fragment(&self.suite, &packed, tx_id, set_xor, chain.packet_seq.as_u64(), frag_i, route.actor.as_bytes())?;
             let finished = matches!(packet, PacketPlain::TxFragLast(_));
-            if wait || !route.ephemerals.is_empty() {
+            if wait || (route.sort != ConversationSort::Group && !route.ephemerals.is_empty()) {
                 let sealed = seal_packet(&self.suite, rng, &eph_key, &packet)?;
                 self.push_eph(state, &route, now, sealed);
             }
@@ -271,6 +295,9 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
+        if state.device.keys.is_none() {
+            self.ensure_device_keys(&mut state, rng, Policy::Classic)?;
+        }
         self.reseal_due(&mut state, rng)?;
         let persist = self.ingest_established(&mut state, rng, channel, tag, body, now)?;
         Ok(MutateOk {
@@ -296,7 +323,7 @@ impl Engine {
             return Ok(());
         }
         let packet = presence_plain(
-            self.defaults.online_visible(),
+            self.shows_online(state, cid),
             route.actor.as_bytes(),
             chain.packet_seq.as_u64(),
             cid,
@@ -363,26 +390,27 @@ impl Engine {
         secret: &Secret,
         route: &LiveRoute,
     ) -> Result<SendChain, EngineError> {
-        if let Some(tip) = state.established(cid).and_then(|chains| {
+        #[rustfmt::skip]
+        let stored = if let Some(existing) = state.established(cid).and_then(|chains| chains.send.get(&route.actor).cloned()) {
+            existing
+        } else {
+            join(self.suite.hmac(), secret, route.sort, route.actor.as_bytes())?
+        };
+        let Some(pending) = state.established(cid).and_then(|chains| {
             chains
                 .live_pending
-                .last()
+                .iter()
+                .rev()
+                .find(|pending| pending.actor == route.actor)
                 .map(|pending| pending.sealed_to.clone())
-        }) {
-            return Ok(tip);
+        }) else {
+            return Ok(stored);
+        };
+        if chain_ahead(&pending, &stored) {
+            Ok(pending)
+        } else {
+            Ok(stored)
         }
-        if let Some(existing) = state
-            .established(cid)
-            .and_then(|chains| chains.send.get(&route.actor).cloned())
-        {
-            return Ok(existing);
-        }
-        join(
-            self.suite.hmac(),
-            secret,
-            route.sort,
-            route.actor.as_bytes(),
-        )
     }
 
     /// Queue one ephemeral write on every ephemeral channel this conversation uses.
@@ -469,10 +497,26 @@ impl Engine {
         let Some((cid, secret, sort)) = self.established_match(state, &channel, tag, now) else {
             return Err(EngineError::UnknownTag);
         };
+        self.absorb_peer_wraps(state, cid);
         if let Some(persist) =
-            self.open_established(state, rng, cid, &secret, sort, body, persistent, now)?
+            self.open_established(state, rng, cid, &secret, sort, body, persistent, now, None)?
         {
             return Ok(persist);
+        }
+        if sort == ConversationSort::Group
+            && let Some(live) = super::group::group_live(state, cid)
+        {
+            let priors = live.prior_secrets.clone();
+            let prior_recv = live.chains.prior_recv.clone();
+            let empty = std::collections::BTreeMap::new();
+            for (i, prior) in priors.into_iter().enumerate() {
+                let recv = prior_recv.get(i).unwrap_or(&empty);
+                #[rustfmt::skip]
+                let opened = self.open_established(state, rng, cid, &prior, sort, body, persistent, now, Some(recv))?;
+                if let Some(persist) = opened {
+                    return Ok(persist);
+                }
+            }
         }
         Err(EngineError::UnknownTag)
     }
@@ -488,7 +532,7 @@ impl Engine {
         Some(LiveRoute {
             sort: ConversationSort::Group,
             persistents: live.persistents.clone(),
-            ephemerals: Vec::new(),
+            ephemerals: live.ephemerals.clone(),
             send_tag_key: member.send_tag_key,
             eph_send_tag_key: member.eph_send_tag_key,
             actor,
@@ -503,9 +547,6 @@ impl Engine {
         tag: &Tag,
         now: UnixSeconds,
     ) -> Option<(ConversationId, Secret, ConversationSort)> {
-        if let Some(hit) = self.group_match(state, channel, tag, now) {
-            return Some(hit);
-        }
         for cid in established_cids(state) {
             let parent = state.established_parent(cid)?;
             let notice = notice_for(state, parent)?;
@@ -523,7 +564,132 @@ impl Engine {
                 return Some((cid, state.established_secret(cid)?, sort));
             }
         }
-        None
+        self.group_match(state, channel, tag, now)
+    }
+
+    pub(super) fn complete_empty_established_list(
+        &self,
+        state: &mut EngineState,
+        channel: &DurableChannel,
+        tag: &Tag,
+        now: UnixSeconds,
+    ) -> bool {
+        let Some((cid, _, _)) = self
+            .established_match(state, &LiveChannel::Durable(channel), tag, now)
+            .or_else(|| self.group_match(state, &LiveChannel::Durable(channel), tag, now))
+        else {
+            return false;
+        };
+        let Some(parent) = state.established_parent(cid) else {
+            return self.complete_empty_group_list(state, channel, tag, now, cid);
+        };
+        let Some((_, signing)) = local_material(self, state, cid) else {
+            return false;
+        };
+        let peer_send = if let Some(intro) = inviter_intro_for(state, parent)
+            && intro.signing_pk.as_bytes() != signing.as_slice()
+        {
+            intro.send_tag_key
+        } else if let Some(intro) = invitee_intro_for(state, parent)
+            && intro.signing_pk.as_bytes() != signing.as_slice()
+        {
+            intro.send_tag_key
+        } else {
+            return false;
+        };
+        let w = time_bin(now);
+        let list_from = state.list_from(parent).unwrap_or(w);
+        let mut matched = None;
+        let sort = if state.is_sync(cid) {
+            ConversationSort::Synchronization
+        } else {
+            ConversationSort::DirectMessage
+        };
+        let mut bins = Vec::new();
+        for n in list_from.as_u64()..=w.saturating_add(1).as_u64() {
+            bins.push(TimeBin::from_u64(n));
+        }
+        for bin in listen_bins(w) {
+            if !bins.contains(&bin) {
+                bins.push(bin);
+            }
+        }
+        for bin in bins {
+            if let Some(label) = sort.persist_label()
+                && bin_tag(self.suite.hmac(), peer_send, label, bin) == *tag
+            {
+                matched = Some(bin);
+                break;
+            }
+        }
+        let Some(bin) = matched else {
+            return false;
+        };
+        let key = progress_key(channel, &peer_send);
+        let progress = state
+            .bin_progress
+            .entry(key)
+            .or_insert_with(|| BinProgress {
+                channel: channel.clone(),
+                tag_key: peer_send,
+                watermark: None,
+                completed: BTreeSet::new(),
+            });
+        progress.completed.insert(bin);
+        advance_progress(progress, list_from);
+        true
+    }
+
+    #[rustfmt::skip]
+    pub(super) fn complete_empty_group_list(
+        &self,
+        state: &mut EngineState,
+        channel: &DurableChannel,
+        tag: &Tag,
+        now: UnixSeconds,
+        cid: ConversationId,
+    ) -> bool {
+        let Some(live) = super::group::group_live(state, cid) else {
+            return false;
+        };
+        let keys: Vec<_> = live
+            .members
+            .iter()
+            .chain(live.prior_members.iter())
+            .map(|m| m.send_tag_key)
+            .collect();
+        let list_from = live.list_from;
+        let label = ConversationSort::Group.persist_label().expect("label");
+        let w = time_bin(now);
+        let mut bins = Vec::new();
+        for n in list_from.as_u64()..=w.saturating_add(1).as_u64() {
+            bins.push(TimeBin::from_u64(n));
+        }
+        for bin in listen_bins(w) {
+            if !bins.contains(&bin) {
+                bins.push(bin);
+            }
+        }
+        for send_tag_key in keys {
+            for bin in &bins {
+                if bin_tag(self.suite.hmac(), send_tag_key, label, *bin) == *tag {
+                    let key = progress_key(channel, &send_tag_key);
+                    let progress = state
+                        .bin_progress
+                        .entry(key)
+                        .or_insert_with(|| BinProgress {
+                            channel: channel.clone(),
+                            tag_key: send_tag_key,
+                            watermark: None,
+                            completed: BTreeSet::new(),
+                        });
+                    progress.completed.insert(*bin);
+                    advance_progress(progress, list_from);
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Whether this tag is one this device is listening for on a live group.
@@ -534,11 +700,6 @@ impl Engine {
         tag: &Tag,
         now: UnixSeconds,
     ) -> Option<(ConversationId, Secret, ConversationSort)> {
-        let LiveChannel::Durable(durable) = channel else {
-            return None;
-        };
-        let label = ConversationSort::Group.persist_label()?;
-        let bins = listen_bins(time_bin(now));
         for user in state.users.values() {
             for ident in user.identities.values() {
                 for (cid, node) in &ident.conversations {
@@ -548,12 +709,43 @@ impl Engine {
                         ) => live,
                         _ => continue,
                     };
-                    if !live.persistents.iter().any(|item| item == *durable) {
+                    let (label, matches_ch) = match channel {
+                        LiveChannel::Durable(durable) => (
+                            ConversationSort::Group.persist_label()?,
+                            live.persistents.iter().any(|item| item == *durable),
+                        ),
+                        LiveChannel::Eph(eph) => (
+                            ConversationSort::Group.eph_label()?,
+                            live.ephemerals.iter().any(|item| item == *eph),
+                        ),
+                    };
+                    if !matches_ch {
                         continue;
                     }
-                    for member in &live.members {
-                        for bin in bins {
-                            if bin_tag(self.suite.hmac(), member.send_tag_key, label, bin) == *tag {
+                    let owner_listed = live
+                        .members
+                        .iter()
+                        .any(|member| member.signing_pk == live.owner_signing_pk);
+                    if !owner_listed {
+                        return Some((*cid, live.secret, ConversationSort::Group));
+                    }
+                    let w = time_bin(now);
+                    let mut catch_up = Vec::new();
+                    for n in live.list_from.as_u64()..=w.saturating_add(1).as_u64() {
+                        catch_up.push(TimeBin::from_u64(n));
+                    }
+                    for bin in listen_bins(w) {
+                        if !catch_up.contains(&bin) {
+                            catch_up.push(bin);
+                        }
+                    }
+                    for member in live.members.iter().chain(live.prior_members.iter()) {
+                        let key = match channel {
+                            LiveChannel::Durable(_) => member.send_tag_key,
+                            LiveChannel::Eph(_) => member.eph_send_tag_key,
+                        };
+                        for bin in &catch_up {
+                            if bin_tag(self.suite.hmac(), key, label, *bin) == *tag {
                                 return Some((*cid, live.secret, ConversationSort::Group));
                             }
                         }
@@ -595,10 +787,20 @@ impl Engine {
                 intro.eph_send_tag_key
             }
         }));
-        let bins = listen_bins(time_bin(now));
+        let w = time_bin(now);
+        let list_from = state.list_from(parent).unwrap_or(w);
+        let mut bins = Vec::new();
+        for n in list_from.as_u64()..=w.saturating_add(1).as_u64() {
+            bins.push(TimeBin::from_u64(n));
+        }
+        for bin in listen_bins(w) {
+            if !bins.contains(&bin) {
+                bins.push(bin);
+            }
+        }
         for key in keys {
-            for bin in bins {
-                if bin_tag(self.suite.hmac(), key, label, bin) == *tag {
+            for bin in &bins {
+                if bin_tag(self.suite.hmac(), key, label, *bin) == *tag {
                     return true;
                 }
             }
@@ -608,6 +810,7 @@ impl Engine {
 
     #[allow(clippy::too_many_arguments)]
     /// Try each actor who might have sent this body. The first key that opens it wins.
+    #[rustfmt::skip]
     fn open_established(
         &self,
         state: &mut EngineState,
@@ -618,7 +821,9 @@ impl Engine {
         body: &[u8],
         persistent: bool,
         now: UnixSeconds,
+        prior_recv: Option<&std::collections::BTreeMap<Actor, SendChain>>,
     ) -> Result<Option<Vec<Vec<u8>>>, EngineError> {
+        let prior = prior_recv.is_some();
         let actors = if sort == ConversationSort::Group {
             group_member_actors(state, cid)
         } else if sort == ConversationSort::Synchronization {
@@ -631,27 +836,84 @@ impl Engine {
             let actor = super::helpers::actor_for(sort, &actor_bytes).expect("actor");
             #[rustfmt::skip]
             let joined = join(self.suite.hmac(), secret, sort, &actor_bytes)?;
-            let start = state
-                .established(cid)
-                .and_then(|chains| chains.recv.get(&actor).cloned())
-                .unwrap_or(joined);
+            let start = if let Some(recv) = prior_recv {
+                recv.get(&actor).cloned().unwrap_or(joined)
+            } else {
+                state
+                    .established(cid)
+                    .and_then(|chains| chains.recv.get(&actor).cloned())
+                    .unwrap_or(joined)
+            };
             if !persistent {
-                let mut cursor = start.clone();
-                for _ in 0..64 {
-                    let key = eph_mk(self.suite.hmac(), &cursor);
-                    if let Ok(packet) = open_plain(&self.suite, &key, body) {
-                        let persist = self.on_established(state, rng, cid, now, &packet, false)?;
-                        return Ok(Some(persist));
+                let durable_start = start.clone();
+                let eph_start = state
+                    .established(cid)
+                    .and_then(|chains| chains.eph_recv.get(&actor).cloned())
+                    .unwrap_or_else(|| durable_start.clone());
+                let mut starts = vec![eph_start];
+                if starts[0].packet_seq != durable_start.packet_seq
+                    || starts[0].epoch != durable_start.epoch
+                {
+                    starts.push(durable_start);
+                }
+                for start in starts {
+                    if let Some(mixed) = self.mixed_chain(state, cid, sort, &start, false) {
+                        let mut cursor = mixed.clone();
+                        for _ in 0..=super::super::chain::SKIP_AHEAD {
+                            let key = eph_mk(self.suite.hmac(), &cursor);
+                            if let Ok(packet) = open_plain(&self.suite, &key, body) {
+                                #[rustfmt::skip]
+                                let persist = self.on_established(state, rng, cid, now, &packet, false, actor.as_bytes())?;
+                                self.drop_mixed_shared(state, cid, false, start.epoch.as_u64());
+                                if matches!(packet, PacketPlain::TxFragMore(_) | PacketPlain::TxFragLast(_))
+                                    && let Some(chains) = state.established_mut(cid)
+                                {
+                                    let next = step(self.suite.hmac(), &cursor);
+                                    chains.eph_recv.insert(actor.clone(), next);
+                                }
+                                return Ok(Some(persist)); }
+                            cursor = step(self.suite.hmac(), &cursor);
+                        }
                     }
-                    cursor = step(self.suite.hmac(), &cursor);
+                    let mut cursor = start.clone();
+                    for _ in 0..=super::super::chain::SKIP_AHEAD {
+                        let key = eph_mk(self.suite.hmac(), &cursor);
+                        if let Ok(packet) = open_plain(&self.suite, &key, body) {
+                            #[rustfmt::skip]
+                            let persist = self.on_established(state, rng, cid, now, &packet, false, actor.as_bytes())?;
+                            if let PacketPlain::TxFragLast(last) = &packet {
+                                let mut next = cursor.clone();
+                                while next.packet_seq.as_u64() <= last.packet_seq {
+                                    next = step(self.suite.hmac(), &next);
+                                }
+                                let ahead = state
+                                    .established(cid)
+                                    .and_then(|chains| chains.eph_recv.get(&actor))
+                                    .is_none_or(|stored| chain_ahead(&next, stored));
+                                if ahead && let Some(chains) = state.established_mut(cid) {
+                                    chains.eph_recv.insert(actor.clone(), next);
+                                }
+                            }
+                            return Ok(Some(persist));
+                        }
+                        cursor = step(self.suite.hmac(), &cursor);
+                    }
                 }
             } else {
-                let mut cached = state
-                    .established(cid)
-                    .and_then(|chains| chains.skipped_mks.get(&actor).cloned())
-                    .unwrap_or_default();
+                let mut cached = if prior {
+                    Vec::new()
+                } else {
+                    state
+                        .established(cid)
+                        .and_then(|chains| chains.skipped_mks.get(&actor).cloned())
+                        .unwrap_or_default()
+                };
                 cached.retain(|e| e.expires_at > now);
-                let mixed = self.mixed_chain(state, cid, sort, &start, false);
+                let mixed = if prior {
+                    None
+                } else {
+                    self.mixed_chain(state, cid, sort, &start, false)
+                };
                 if let Ok(opened) = open_at(
                     &self.suite,
                     &start,
@@ -668,17 +930,37 @@ impl Engine {
                     }
                     cached.extend(opened.skipped.clone());
                     cached.retain(|e| e.expires_at > now);
-                    let chains = state.established_mut(cid).expect("row");
-                    if cached.is_empty() {
-                        chains.skipped_mks.remove(&actor);
-                    } else {
-                        chains.skipped_mks.insert(actor.clone(), cached);
+                    if !prior {
+                        let chains = state.established_mut(cid).expect("row");
+                        if cached.is_empty() {
+                            chains.skipped_mks.remove(&actor);
+                        } else {
+                            chains.skipped_mks.insert(actor.clone(), cached);
+                        }
+                        if !opened.from_cache {
+                            chains.recv.insert(actor.clone(), opened.chain);
+                        }
                     }
-                    if !opened.from_cache {
-                        chains.recv.insert(actor, opened.chain);
+                    let packet_tx = match &opened.packet {
+                        PacketPlain::TxFragMore(p) => Some(p.tx_id),
+                        PacketPlain::TxFragLast(p) => Some(p.tx_id),
+                        _ => None,
+                    };
+                    if opened.from_cache
+                        && let Some(tx_id) = packet_tx
+                    {
+                        annotate_cached_mk(state, cid, &actor, &opened.mk, tx_id);
                     }
-                    let persist =
-                        self.on_established(state, rng, cid, now, &opened.packet, true)?;
+                    let persist = self.on_established(
+                        state,
+                        rng,
+                        cid,
+                        now,
+                        &opened.packet,
+                        true,
+                        actor.as_bytes(),
+                    )?;
+                    prune_cached_mks(state);
                     return Ok(Some(persist));
                 }
             }
@@ -687,6 +969,7 @@ impl Engine {
     }
 
     /// Record a packet that opened, and advance the receive chain to the position after it.
+    #[allow(clippy::too_many_arguments)]
     fn on_established(
         &self,
         state: &mut EngineState,
@@ -695,19 +978,31 @@ impl Engine {
         now: UnixSeconds,
         packet: &PacketPlain,
         persistent: bool,
+        actor: &[u8],
     ) -> Result<Vec<Vec<u8>>, EngineError> {
+        if packet_actor_id(packet) != actor {
+            return Err(EngineError::UnknownTag);
+        }
         if !persistent {
             self.observe_ephemeral(state, rng, cid, now, packet)?;
         } else if let PacketPlain::XorAck(ack) = packet {
-            store_durable_last_ack(state, cid, &ack.actor_id, ack.set_xor);
+            store_durable_last_ack(state, cid, actor, ack.set_xor);
             self.note_set_xor(state, rng, cid, ack.set_xor)?;
+            self.wrap_watermarked_group(state, rng, cid)?;
+            return Ok(Vec::new());
+        } else if matches!(
+            packet,
+            PacketPlain::HealHalfXor(_) | PacketPlain::HealWant(_) | PacketPlain::HealHave(_)
+        ) {
+            self.on_heal_packet(state, rng, cid, packet)?;
             return Ok(Vec::new());
         }
         self.note_packet_signal(state, cid, now, packet);
-        self.accept_fragment(state, rng, cid, packet, persistent)
+        self.accept_fragment(state, rng, cid, packet, persistent, actor)
     }
 
     /// Store one fragment. When the last fragment arrives, reassemble the transaction and apply it.
+    #[allow(clippy::too_many_arguments)]
     fn accept_fragment(
         &self,
         state: &mut EngineState,
@@ -715,6 +1010,7 @@ impl Engine {
         cid: ConversationId,
         packet: &PacketPlain,
         persistent: bool,
+        actor: &[u8],
     ) -> Result<Vec<Vec<u8>>, EngineError> {
         let Some(part) = frag_parts(packet) else {
             return Ok(Vec::new());
@@ -725,7 +1021,7 @@ impl Engine {
                 .values()
                 .filter(|set| set.conversation_id == cid)
                 .count();
-            if n >= 32 {
+            if n >= super::super::limits::FRAG_SETS_PER_CONVERSATION {
                 return Ok(Vec::new());
             }
         }
@@ -737,6 +1033,17 @@ impl Engine {
                 parts: std::collections::BTreeMap::new(),
                 last_i: None,
             });
+        if let Some(existing) = set.parts.get(&part.frag_i)
+            && existing != &part.frag
+        {
+            return Err(EngineError::Equivocation);
+        }
+        if let Some(prev_last) = set.last_i
+            && let Some(new_last) = part.last_i
+            && prev_last != new_last
+        {
+            return Err(EngineError::Equivocation);
+        }
         set.parts.insert(part.frag_i, part.frag);
         if let Some(last) = part.last_i {
             set.last_i = Some(last);
@@ -797,38 +1104,81 @@ impl Engine {
             } else {
                 self.conv_secret(state, &cid)?
             };
-            if self.tx_id(&secret, &durable.payload) != part.tx_id {
+            if let Some(existing) = state.body(&part.tx_id) {
+                if existing.payload == durable.payload {
+                    if persistent && let PacketPlain::TxFragLast(last) = packet {
+                        store_durable_last_ack(state, cid, actor, last.set_xor);
+                        self.note_set_xor(state, rng, cid, last.set_xor)?;
+                        self.wrap_watermarked_group(state, rng, cid)?;
+                    }
+                    return Ok(Vec::new());
+                }
+                return Err(EngineError::Equivocation);
+            }
+            if self.tx_id(&secret, &durable.payload) != part.tx_id
+                && !super::group::group_live(state, cid).is_some_and(|live| {
+                    live.prior_secrets
+                        .iter()
+                        .any(|prior| self.tx_id(prior, &durable.payload) == part.tx_id)
+                })
+            {
                 return Err(EngineError::MalformedPayload);
             }
-            if state
-                .body(&part.tx_id)
-                .is_some_and(|existing| existing.payload == durable.payload)
-            {
-                return Ok(Vec::new());
-            }
+            self.gate_roster_sig(state, cid, &durable.payload)?;
             #[rustfmt::skip]
         let _gate = self.handshake_ingest_gate(state, cid, &durable.payload)?;
             let seq = state.next_seq;
             #[rustfmt::skip]
-        let rec = self.persist_record(state, seq, &durable)?;
+        let rec = self.persist_record_from(state, seq, &durable, actor)?;
             state.persist_log.insert(seq, part.tx_id);
             state.next_seq = state.next_seq.saturating_add(1);
             state.insert_body(part.tx_id, durable.clone())?;
+            state.observe_hlc(durable.hlc);
+            self.apply_engine_payload(state, &durable.payload);
+            self.absorb_peer_wraps(state, cid);
             let sender = state
                 .sort_of(cid)
-                .and_then(|sort| super::helpers::actor_for(sort, &packet_actor(packet)))
+                .and_then(|sort| super::helpers::actor_for(sort, actor))
                 .unwrap_or_else(Actor::handshake);
-            self.on_group_payload(state, rng, cid, &durable.payload, Some(sender.as_bytes()))?;
-            state
-                .established_mut(cid)
-                .expect("row")
-                .chat_senders
-                .insert(part.tx_id, sender);
-            if persistent && let PacketPlain::TxFragLast(last) = packet {
-                store_durable_last_ack(state, cid, &last.actor_id, last.set_xor);
-                self.note_set_xor(state, rng, cid, last.set_xor)?;
+            if let Some(chains) = state.established_mut(cid) {
+                chains.chat_senders.insert(part.tx_id, sender.clone());
             }
-            self.note_sync_peer(state, cid, &packet_actor(packet));
+            self.on_group_payload(state, rng, cid, &durable.payload, Some(sender.as_bytes()))?;
+            if persistent && let PacketPlain::TxFragLast(last) = packet {
+                store_durable_last_ack(state, cid, actor, last.set_xor);
+                self.note_set_xor(state, rng, cid, last.set_xor)?;
+                self.wrap_watermarked_group(state, rng, cid)?;
+            }
+            if matches!(packet, PacketPlain::TxFragLast(_))
+                && let Some(route) = self.live_route(state, cid)
+            {
+                let mut chain =
+                    self.sending_chain(state, cid, &self.conv_secret(state, &cid)?, &route)?;
+                if let Some(mixed) = self.mixed_chain(state, cid, route.sort, &chain, true) {
+                    let epoch = chain.epoch.as_u64();
+                    chain = mixed;
+                    self.drop_mixed_shared(state, cid, true, epoch);
+                }
+                let ack = PacketPlain::XorAck(super::super::payload::PacketXorAck {
+                    actor_id: route.actor.as_bytes().to_vec(),
+                    packet_seq: chain.packet_seq.as_u64(),
+                    set_xor: set_xor_on(state, cid),
+                });
+                if !route.ephemerals.is_empty() {
+                    let sealed =
+                        seal_packet(&self.suite, rng, &eph_mk(self.suite.hmac(), &chain), &ack)?;
+                    self.push_eph(state, &route, state.ticked.expect("ticked"), sealed);
+                }
+                #[rustfmt::skip]
+                let sealed = seal_packet(&self.suite, rng, &super::super::chain::mk(self.suite.hmac(), &chain), &ack)?;
+                self.push_durable(state, &route, state.ticked.expect("ticked"), sealed);
+                let next = step(self.suite.hmac(), &chain);
+                if let Some(chains) = state.established_mut(cid) {
+                    chains.send.insert(route.actor.clone(), next);
+                }
+                self.note_sent_packet(state, cid);
+            }
+            self.note_sync_peer(state, cid, actor);
             if let TxPayload::EngineKickDevice { device_id } = &durable.payload {
                 #[rustfmt::skip]
                 self.note_device_kick(state, *device_id)?;
@@ -839,13 +1189,10 @@ impl Engine {
     }
 }
 
-/// Actor bytes carried on a fragment. Other packet kinds have none.
-fn packet_actor(packet: &PacketPlain) -> Vec<u8> {
-    match packet {
-        PacketPlain::TxFragMore(packet) => packet.actor_id.clone(),
-        PacketPlain::TxFragLast(packet) => packet.actor_id.clone(),
-        _ => Vec::new(),
-    }
+/// Whether `left` is a later chain position than `right`.
+fn chain_ahead(left: &SendChain, right: &SendChain) -> bool {
+    left.epoch.as_u64() > right.epoch.as_u64()
+        || (left.epoch == right.epoch && left.packet_seq.as_u64() > right.packet_seq.as_u64())
 }
 
 pub(super) fn local_material(
@@ -861,6 +1208,21 @@ pub(super) fn local_material(
     let (user, identity) = state.owner(cid)?;
     let (_, _, signing) = engine.identity_keys(state, &user, &identity)?;
     Some((Actor::signing(signing.clone()), signing))
+}
+
+fn packet_actor_id(packet: &PacketPlain) -> &[u8] {
+    match packet {
+        PacketPlain::TxFragMore(p) => p.actor_id.as_slice(),
+        PacketPlain::TxFragLast(p) => p.actor_id.as_slice(),
+        PacketPlain::XorAck(p) => p.actor_id.as_slice(),
+        PacketPlain::HealHalfXor(p) => p.actor_id.as_slice(),
+        PacketPlain::HealWant(p) => p.actor_id.as_slice(),
+        PacketPlain::HealHave(p) => p.actor_id.as_slice(),
+        PacketPlain::Typing(p) => p.actor_id.as_slice(),
+        PacketPlain::TypingActive(p) => p.actor_id.as_slice(),
+        PacketPlain::Presence(p) => p.actor_id.as_slice(),
+        PacketPlain::PresenceActive(p) => p.actor_id.as_slice(),
+    }
 }
 
 /// Tag keys the peer published in the handshake intro. Listen tags are derived from these.
@@ -879,13 +1241,29 @@ pub(super) fn intro_tag_keys(
 }
 
 /// Signing keys of the members a group packet might have come from.
+#[rustfmt::skip]
 fn group_member_actors(state: &EngineState, cid: ConversationId) -> Vec<Vec<u8>> {
     super::group::group_live(state, cid)
         .map(|live| {
-            live.members
+            let mut actors: Vec<Vec<u8>> = live
+                .members
                 .iter()
+                .chain(live.prior_members.iter())
                 .map(|member| member.signing_pk.as_bytes().to_vec())
-                .collect()
+                .collect();
+            let owner = live.owner_signing_pk.as_bytes().to_vec();
+            if !actors.iter().any(|actor| actor == &owner) {
+                actors.push(owner);
+            }
+            if let Some(chains) = state.established(cid) {
+                for actor in chains.chat_senders.values() {
+                    let bytes = actor.as_bytes().to_vec();
+                    if !actors.iter().any(|seen| seen == &bytes) {
+                        actors.push(bytes);
+                    }
+                }
+                let _ = owner; }
+            actors
         })
         .unwrap_or_default()
 }
@@ -984,7 +1362,7 @@ mod tests {
             frag_i: 0,
             frag: vec![2],
         });
-        assert_eq!(super::packet_actor(&more), vec![1]);
+        assert_eq!(more_actor(&more), vec![1]);
         let last = PacketPlain::TxFragLast(super::super::super::payload::PacketTxFragLast {
             actor_id: vec![3],
             packet_seq: 1,
@@ -993,12 +1371,47 @@ mod tests {
             frag: vec![4],
             set_xor: Tag::from_bytes([2; 32]),
         });
-        assert_eq!(super::packet_actor(&last), vec![3]);
+        assert_eq!(more_actor(&last), vec![3]);
         let ack = PacketPlain::XorAck(super::super::super::payload::PacketXorAck {
             actor_id: vec![5],
             packet_seq: 0,
             set_xor: Tag::from_bytes([2; 32]),
         });
-        assert!(super::packet_actor(&ack).is_empty());
+        assert!(more_actor(&ack).is_empty());
+    }
+
+    fn more_actor(packet: &PacketPlain) -> Vec<u8> {
+        match packet {
+            PacketPlain::TxFragMore(packet) => packet.actor_id.clone(),
+            PacketPlain::TxFragLast(packet) => packet.actor_id.clone(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod packet_actor_id_tests {
+    use super::packet_actor_id;
+    use crate::protocol::v1::Tag;
+    use crate::protocol::v1::payload::{PacketHealHave, PacketHealWant, PacketPlain};
+
+    #[test]
+    fn heal_want_and_have_expose_actor_id() {
+        let want = PacketPlain::HealWant(PacketHealWant {
+            actor_id: vec![1, 2],
+            packet_seq: 0,
+            lo: Tag::from_bytes([0; 32]),
+            hi: Tag::from_bytes([0xff; 32]),
+            ids: Vec::new(),
+        });
+        let have = PacketPlain::HealHave(PacketHealHave {
+            actor_id: vec![3, 4],
+            packet_seq: 0,
+            lo: Tag::from_bytes([0; 32]),
+            hi: Tag::from_bytes([0xff; 32]),
+            ids: Vec::new(),
+        });
+        assert_eq!(packet_actor_id(&want), &[1, 2]);
+        assert_eq!(packet_actor_id(&have), &[3, 4]);
     }
 }

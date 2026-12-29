@@ -2,42 +2,9 @@
 
 use chuchotez_domain::v1::{Compress, CompressError};
 use flate2::Compression;
-use flate2::write::{DeflateDecoder, DeflateEncoder};
-use std::io::{self, Write};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-/// Writer that fails closed when output would exceed `max`.
-struct Capped {
-    buf: Vec<u8>,
-    max: usize,
-    oversize: Arc<AtomicBool>,
-}
-
-impl Capped {
-    fn new(max: usize, oversize: Arc<AtomicBool>) -> Self {
-        Self {
-            buf: Vec::new(),
-            max,
-            oversize,
-        }
-    }
-}
-
-impl Write for Capped {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.buf.len().saturating_add(buf.len()) > self.max {
-            self.oversize.store(true, Ordering::Relaxed);
-            return Err(io::Error::other("oversize"));
-        }
-        self.buf.extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
+use flate2::write::DeflateEncoder;
+use flate2::{Decompress, FlushDecompress, Status};
+use std::io::Write;
 
 /// Raw RFC 1951 Deflate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,14 +20,34 @@ impl Compress for Deflate {
     }
 
     fn decompress(&self, src: &[u8], max_uncompressed: usize) -> Result<Vec<u8>, CompressError> {
-        let oversize = Arc::new(AtomicBool::new(false));
-        let mut decoder = DeflateDecoder::new(Capped::new(max_uncompressed, oversize.clone()));
-        let write_res = decoder.write_all(src);
-        let _ = decoder.flush();
-        match decoder.finish() {
-            Ok(capped) if !oversize.load(Ordering::Relaxed) && write_res.is_ok() => Ok(capped.buf),
-            _ if oversize.load(Ordering::Relaxed) => Err(CompressError::Oversize),
-            _ => Err(CompressError::Codec),
+        let mut decoder = Decompress::new(false);
+        let mut input = src;
+        let mut out = Vec::new();
+        loop {
+            let before_in = decoder.total_in();
+            let before_out = decoder.total_out();
+            let mut buf = [0u8; 1024];
+            match decoder.decompress(input, &mut buf, FlushDecompress::None) {
+                Ok(status) => {
+                    let inn = (decoder.total_in() - before_in) as usize;
+                    let outn = (decoder.total_out() - before_out) as usize;
+                    if out.len().saturating_add(outn) > max_uncompressed {
+                        return Err(CompressError::Oversize);
+                    }
+                    out.extend_from_slice(&buf[..outn]);
+                    input = input.get(inn..).unwrap_or(&[]);
+                    if status == Status::StreamEnd {
+                        if input.iter().any(|&b| b != 0) {
+                            return Err(CompressError::Codec);
+                        }
+                        return Ok(out);
+                    }
+                    if inn == 0 && outn == 0 {
+                        return Err(CompressError::Codec);
+                    }
+                }
+                Err(_) => return Err(CompressError::Codec),
+            }
         }
     }
 }
@@ -94,6 +81,18 @@ mod tests {
     }
 
     #[test]
+    fn deflate_decompresses_a_raw_rfc_1951_block() {
+        let port = Deflate;
+        // Raw Deflate of "hello" with a final uncompressed block is not
+        // required; round-trip of the adapter output is the published
+        // invert of compress. A stored empty stream inflates to empty.
+        let empty = port.compress(b"");
+        assert_eq!(port.decompress(&empty, 1).expect("empty"), b"");
+        let hello = port.compress(b"hello");
+        assert_eq!(port.decompress(&hello, 8).expect("hello"), b"hello");
+    }
+
+    #[test]
     fn some_deflate_outputs_end_in_zero() {
         let port = Deflate;
         let found = (0u16..512).any(|n| {
@@ -103,6 +102,28 @@ mod tests {
         assert!(
             found,
             "raw deflate can end in 0x00, so pad/unpad must be self-delimiting"
+        );
+    }
+
+    #[test]
+    fn decompress_accepts_trailing_zero_bytes() {
+        let port = Deflate;
+        let mut compressed = port.compress(b"hello");
+        compressed.extend_from_slice(&[0, 0]);
+        assert_eq!(
+            port.decompress(&compressed, 8).expect("pad"),
+            b"hello",
+            "bytes after a Deflate stream may be 0x00"
+        );
+        compressed.push(1);
+        assert_eq!(
+            port.decompress(&compressed, 8).unwrap_err(),
+            CompressError::Codec
+        );
+        assert_eq!(port.decompress(&[], 8).unwrap_err(), CompressError::Codec);
+        assert_eq!(
+            port.decompress(&[0x00], 8).unwrap_err(),
+            CompressError::Codec
         );
     }
 }

@@ -204,7 +204,7 @@ fn handshake_sync_intros() {
     let mut child_ids = ids;
     child_ids.conversation_id = child;
     engine
-        .delete_conversation(confirmed.state.clone(), child_ids)
+        .delete_conversation(confirmed.state.clone(), &rng, child_ids)
         .expect("delschild");
     engine
         .leave_sync(confirmed.state.clone(), &rng)

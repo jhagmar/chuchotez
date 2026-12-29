@@ -13,14 +13,30 @@ use super::{Engine, EngineState};
 use crate::protocol::Rng;
 impl Engine {
     /// Constructor or last `TxEngineSetDefaults`.
-    pub fn get_defaults(&self, _state: &EngineState) -> Result<Defaults, EngineError> {
-        Ok(self.defaults.clone())
+    pub fn get_defaults(&self, state: &EngineState) -> Result<Defaults, EngineError> {
+        let mut latest: Option<(u64, u64, [u8; 32], Defaults)> = None;
+        for (id, body) in state.body_pairs() {
+            let TxPayload::EngineSetDefaults { defaults } = body.payload else {
+                continue;
+            };
+            let key = (body.hlc.wall_ms, body.hlc.counter, *id.as_bytes());
+            if latest
+                .as_ref()
+                .is_none_or(|(wall, counter, prev, _)| key > (*wall, *counter, *prev))
+            {
+                latest = Some((key.0, key.1, key.2, defaults));
+            }
+        }
+        Ok(latest
+            .map(|(_, _, _, defaults)| defaults)
+            .unwrap_or_else(|| self.defaults.clone()))
     }
 
     /// Mint `TxEngineSetDefaults`.
     pub fn set_defaults(
         &self,
         state: EngineState,
+        rng: &dyn Rng,
         defaults: Defaults,
     ) -> Result<MutateOk, EngineError> {
         let secret = self.engine_secret()?;
@@ -33,7 +49,7 @@ impl Engine {
             .then_some(TxPayload::EngineInit),
         );
         payloads.push(TxPayload::EngineSetDefaults { defaults });
-        self.mutate(state, None, &secret, payloads)
+        self.mutate(state, Some(rng), &secret, payloads)
     }
 
     /// Mint a user.
@@ -67,9 +83,11 @@ impl Engine {
         policy: Policy,
     ) -> Result<(MutateOk, IdentityId), EngineError> {
         let secret = self.engine_secret()?;
-        if !state.bodies().iter().any(
-            |t| matches!(&t.payload, TxPayload::EngineCreateUser { user_id: u } if u == &user_id),
-        ) {
+        if !state.users.contains_key(&user_id)
+            || !state.bodies().iter().any(
+                |t| matches!(&t.payload, TxPayload::EngineCreateUser { user_id: u } if u == &user_id),
+            )
+        {
             return Err(EngineError::UnknownIds);
         }
         let identity_id = IdentityId::from(rng.random32());
@@ -103,44 +121,81 @@ impl Engine {
     pub fn delete_user(
         &self,
         state: EngineState,
+        rng: &dyn Rng,
         user_id: UserId,
     ) -> Result<MutateOk, EngineError> {
+        if !state.users.contains_key(&user_id) {
+            return Err(EngineError::UnknownIds);
+        }
+        let identities: Vec<_> = state
+            .users
+            .get(&user_id)
+            .map(|user| user.identities.keys().copied().collect())
+            .unwrap_or_default();
+        let mut state = state;
+        let mut persist = Vec::new();
+        for identity_id in identities {
+            let mut left = self.delete_identity(state, rng, user_id, identity_id)?;
+            persist.append(&mut left.persist);
+            state = left.state;
+        }
         let secret = self.engine_secret()?;
-        self.mutate(
+        let mut ok = self.mutate(
             state,
-            None,
+            Some(rng),
             &secret,
             vec![TxPayload::EngineDeleteUser { user_id }],
-        )
-        .map(|mut ok| {
-            ok.state.users.remove(&user_id);
-            ok
-        })
+        )?;
+        ok.persist.extend(persist);
+        ok.state.users.remove(&user_id);
+        Ok(ok)
     }
 
     /// Delete an identity.
     pub fn delete_identity(
         &self,
         state: EngineState,
+        rng: &dyn Rng,
         user_id: UserId,
         identity_id: IdentityId,
     ) -> Result<MutateOk, EngineError> {
         let secret = self.engine_secret()?;
-        self.mutate(
-            state,
-            None,
-            &secret,
-            vec![TxPayload::EngineDeleteIdentity {
-                user_id,
-                identity_id,
-            }],
-        )
-        .map(|mut ok| {
-            if let Some(user) = ok.state.users.get_mut(&user_id) {
-                user.identities.remove(&identity_id);
-            }
-            ok
-        })
+        let groups: Vec<_> = state
+            .identity(user_id, identity_id)
+            .map(|ident| {
+                ident
+                    .conversations
+                    .iter()
+                    .filter_map(|(cid, node)| {
+                        matches!(
+                            node.kind,
+                            super::party::IdentityConversation::Group(
+                                super::party::GroupPhase::Live(_)
+                            )
+                        )
+                        .then_some(*cid)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let mut state = state;
+        let mut persist = Vec::new();
+        for cid in groups {
+            let group_secret = self.conv_secret(&state, &cid)?;
+            let mut left =
+                self.mutate_on(state, &group_secret, cid, vec![TxPayload::GroupLeave])?;
+            #[rustfmt::skip]
+            self.deliver_live(&mut left.state, rng, cid, &group_secret, &[TxPayload::GroupLeave])?;
+            persist.append(&mut left.persist);
+            state = left.state;
+        }
+        #[rustfmt::skip]
+        let mut ok = self.mutate(state, Some(rng), &secret, vec![TxPayload::EngineDeleteIdentity { user_id, identity_id }])?;
+        ok.persist.extend(persist);
+        if let Some(user) = ok.state.users.get_mut(&user_id) {
+            user.identities.remove(&identity_id);
+        }
+        Ok(ok)
     }
 
     /// Set a display name.
@@ -153,6 +208,9 @@ impl Engine {
         name: &str,
     ) -> Result<MutateOk, EngineError> {
         let name = DisplayName::try_from(name).map_err(|_| EngineError::MalformedDisplayName)?;
+        if state.identity(user_id, identity_id).is_none() {
+            return Err(EngineError::UnknownIds);
+        }
         let secret = self.engine_secret()?;
         let mut ok = self.mutate(
             state,
@@ -174,13 +232,14 @@ impl Engine {
     pub fn unset_display_name(
         &self,
         state: EngineState,
+        rng: &dyn Rng,
         user_id: UserId,
         identity_id: IdentityId,
     ) -> Result<MutateOk, EngineError> {
         let secret = self.engine_secret()?;
         let mut ok = self.mutate(
             state,
-            None,
+            Some(rng),
             &secret,
             vec![TxPayload::EngineUnsetDisplayName {
                 user_id,
@@ -193,15 +252,16 @@ impl Engine {
         Ok(ok)
     }
 
-    /// Create a DM invite. Posts sealed `PacketTxFragLast` (and `More`) of the
     /// Set this device name.
     pub fn set_device_name(
         &self,
-        mut state: EngineState,
+        state: EngineState,
         rng: &dyn Rng,
         name: &str,
     ) -> Result<MutateOk, EngineError> {
         let name = DisplayName::try_from(name).map_err(|_| EngineError::MalformedDisplayName)?;
+        let _ = self.require_dek()?;
+        let _ = Self::require_tick(&state)?;
         let secret = self.engine_secret()?;
         let ok = self.mutate(
             state.clone(),
@@ -215,14 +275,6 @@ impl Engine {
                 let extra = self.mint_pending_intros(&mut m.state, rng)?;
                 m.persist.extend(extra);
                 Ok(m)
-            }
-            Err(EngineError::NotTicked) => {
-                state.device.name = Some(name);
-                Ok(MutateOk {
-                    state,
-                    persist: Vec::new(),
-                    pings: Vec::new(),
-                })
             }
             Err(e) => Err(e),
         }
@@ -305,6 +357,58 @@ impl Engine {
         Ok(ok)
     }
 
+    pub(super) fn apply_engine_payload(&self, state: &mut EngineState, payload: &TxPayload) {
+        match payload {
+            TxPayload::EngineCreateUser { user_id } => {
+                state.ensure_user(*user_id);
+            }
+            TxPayload::EngineCreateIdentity {
+                user_id,
+                identity_id,
+                ..
+            } => {
+                state.ensure_identity(*user_id, *identity_id);
+            }
+            TxPayload::EngineDeleteUser { user_id } => {
+                state.users.remove(user_id);
+            }
+            TxPayload::EngineDeleteIdentity {
+                user_id,
+                identity_id,
+            } => {
+                if let Some(user) = state.users.get_mut(user_id) {
+                    user.identities.remove(identity_id);
+                }
+            }
+            TxPayload::EngineSetDisplayName {
+                user_id,
+                identity_id,
+                name,
+            } => {
+                state.ensure_identity(*user_id, *identity_id).name = Some(name.clone());
+            }
+            TxPayload::EngineUnsetDisplayName {
+                user_id,
+                identity_id,
+            } => {
+                if let Some(ident) = state.identity_mut(*user_id, *identity_id) {
+                    ident.name = None;
+                }
+            }
+            TxPayload::EngineSetProfilePic {
+                user_id,
+                identity_id,
+                profile_pic,
+            } => {
+                state.ensure_identity(*user_id, *identity_id).pic = profile_pic.clone();
+            }
+            TxPayload::EngineSetDeviceName { name } => {
+                state.device.name = Some(name.clone());
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn fan_engine_to_sync(
         &self,
         state: &mut EngineState,
@@ -376,7 +480,7 @@ impl Engine {
             let DeviceConversation::Synchronization { secret, chains, .. } = &mut node.kind else {
                 continue;
             };
-            let mut info = b"chuchotez/1/sync-rekey".to_vec();
+            let mut info = super::super::limits::SYNC_REKEY_INFO.to_vec();
             info.extend_from_slice(device_id.as_bytes());
             let next = expand(
                 self.suite.hmac(),
@@ -435,14 +539,24 @@ impl Engine {
 
     /// Open a sync DEK wrap with this device encryption key and hold that DEK.
     pub fn open_sync_dek(&mut self, state: &EngineState, ct: &[u8]) -> Result<(), EngineError> {
-        let policy = state
-            .bodies()
+        if self.dek.is_some() {
+            return Err(EngineError::WrongPhase);
+        }
+        self.hold_sync_dek(state, ct)
+    }
+
+    fn hold_opened_dek(&mut self, state: &EngineState, ct: &[u8]) -> Result<(), EngineError> {
+        let handshake = state
+            .device
+            .conversations
             .iter()
-            .find_map(|tx| match &tx.payload {
-                TxPayload::Notice(notice) => Some(notice.policy),
-                _ => None,
+            .find_map(|(cid, node)| {
+                matches!(node.kind, DeviceConversation::SyncHandshake { .. }).then_some(*cid)
             })
             .ok_or(EngineError::WrongPhase)?;
+        let policy = notice_for(state, handshake)
+            .ok_or(EngineError::WrongPhase)?
+            .policy;
         let sk = state
             .device
             .keys
@@ -461,10 +575,13 @@ impl Engine {
         state: &EngineState,
         ct: &[u8],
     ) -> Result<(), EngineError> {
-        if self.dek.is_some() || !state.has_sync_handshake() {
+        if !state.has_sync_handshake() {
             return Err(EngineError::WrongPhase);
         }
-        self.open_sync_dek(state, ct)
+        if self.dek.is_some() {
+            return Err(EngineError::WrongPhase);
+        }
+        self.hold_opened_dek(state, ct)
     }
 
     /// Set conversation prefs.
@@ -476,6 +593,9 @@ impl Engine {
         prefs: super::super::ConversationPrefs,
     ) -> Result<MutateOk, EngineError> {
         self.gate_chat(&state, &ids)?;
+        if prefs.disappear_after == Some(0) {
+            return Err(EngineError::MalformedPayload);
+        }
         self.group_disappear_blocked(&state, &ids, prefs.disappear_after)?;
         let payload = TxPayload::Prefs(OnWirePrefs {
             read_receipts: prefs.read_receipts,
@@ -485,15 +605,17 @@ impl Engine {
             wake: prefs.wake,
         });
         let mut ok = self.mint_on(state, _rng, &ids, payload.clone())?;
-        if super::group::group_live(&ok.state, ids.conversation_id).is_some() {
-            let secret = self.conv_secret(&ok.state, &ids.conversation_id)?;
-            ok = self.finish_chat(ok, ids.conversation_id, &secret, &payload)?;
+        if let Some(chains) = ok.state.established_mut(ids.conversation_id) {
+            chains.notification_privacy = Some(prefs.notification_privacy);
+            chains.presence_sent = false;
         }
+        let secret = self.conv_secret(&ok.state, &ids.conversation_id)?;
+        ok = self.finish_chat(ok, ids.conversation_id, &secret, &payload)?;
         Ok(ok)
     }
 }
 
-const SYNC_DEK_INFO: &[u8] = b"chuchotez/1/sync-dek";
+const SYNC_DEK_INFO: &[u8] = super::super::limits::SYNC_DEK_INFO;
 
 fn seal_sync_dek(
     engine: &Engine,

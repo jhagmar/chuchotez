@@ -5,6 +5,7 @@ use super::compress::Compress;
 use super::defaults::{Defaults, DisplayName, NotificationPrivacy, OnWirePrefs, ProfilePic, Wake};
 use super::error::EngineError;
 use super::json::CanonicalJson;
+use super::limits::{CHAT_CHAR_MAX, CHAT_UTF8_MAX, EMOJI_MAX_LEN, FILENAME_MAX_LEN, MIME_MAX_LEN};
 use super::payload::{
     DurableBody, GroupMember, Hlc, PACKET_PAD_LEN, PacketHealHalfXor, PacketHealHave,
     PacketHealWant, PacketPlain, PacketPresence, PacketPresenceActive, PacketTxFragLast,
@@ -12,10 +13,34 @@ use super::payload::{
     TxGroupInvite, TxGroupRoster, TxGroupWrap, TxInviteeIntro, TxInviterIntro, TxMedia, TxNotice,
     TxPayload, TxReaction, TxText, VaultHeader, parse_policy, policy_str,
 };
+use super::unicode::is_nfc;
 use super::{
     Base64Url, ConversationId, DeviceId, IdentityId, Json, KeyPair, Secret, SigningKeyPair, Tag,
     TagKey, UnixSeconds, UserId,
 };
+use crate::protocol::Policy;
+
+fn chat_body_ok(value: &str) -> Result<(), ()> {
+    let chars = value.chars().count();
+    if value.is_empty() || value.len() > CHAT_UTF8_MAX || chars > CHAT_CHAR_MAX || !is_nfc(value) {
+        return Err(());
+    }
+    Ok(())
+}
+
+fn emoji_ok(emoji: &str) -> Result<(), ()> {
+    if emoji.is_empty() || emoji.len() > EMOJI_MAX_LEN || !is_nfc(emoji) {
+        return Err(());
+    }
+    Ok(())
+}
+
+fn media_name_ok(value: &str, max: usize) -> Result<(), ()> {
+    if value.is_empty() || value.len() > max || !is_nfc(value) {
+        return Err(());
+    }
+    Ok(())
+}
 
 pub(crate) fn bstr(b64u: &dyn Base64Url, bytes: &[u8]) -> Json {
     Json::String(b64u.encode(bytes))
@@ -82,8 +107,11 @@ fn get_tag(b64u: &dyn Base64Url, members: &[(String, Json)], key: &str) -> Resul
 }
 
 fn extra_ok(members: &[(String, Json)], keys: &[&str]) -> Result<(), ()> {
-    for (k, _) in members {
+    for (i, (k, _)) in members.iter().enumerate() {
         if !keys.contains(&k.as_str()) {
+            return Err(());
+        }
+        if members[..i].iter().any(|(prev, _)| prev == k) {
             return Err(());
         }
     }
@@ -111,9 +139,6 @@ pub(crate) fn ticket_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tic
     let secret_bytes = get_bstr(b64u, m, "secret")?;
     let secret = Secret::from_bytes(secret_bytes.try_into().map_err(|_| ())?);
     let persistents = parse_durable_list(get(m, "persistents")?)?;
-    if persistents.is_empty() || persistents.len() > 4 {
-        return Err(());
-    }
     Ok(Ticket {
         secret,
         persistents,
@@ -125,7 +150,17 @@ pub(crate) fn parse_durable_list(value: &Json) -> Result<Vec<DurableChannel>, ()
     let Json::Array(items) = value else {
         return Err(());
     };
-    items.iter().map(parse_durable).collect()
+    let channels: Vec<DurableChannel> =
+        items.iter().map(parse_durable).collect::<Result<_, _>>()?;
+    if channels.is_empty() || channels.len() > 4 {
+        return Err(());
+    }
+    for (i, channel) in channels.iter().enumerate() {
+        if channels[..i].contains(channel) {
+            return Err(());
+        }
+    }
+    Ok(channels)
 }
 
 fn parse_durable(value: &Json) -> Result<DurableChannel, ()> {
@@ -140,7 +175,19 @@ pub(crate) fn parse_ephemeral_list(value: &Json) -> Result<Vec<EphemeralChannel>
     let Json::Array(items) = value else {
         return Err(());
     };
-    items.iter().map(parse_ephemeral).collect()
+    let channels: Vec<EphemeralChannel> = items
+        .iter()
+        .map(parse_ephemeral)
+        .collect::<Result<_, _>>()?;
+    if channels.len() > 4 {
+        return Err(());
+    }
+    for (i, channel) in channels.iter().enumerate() {
+        if channels[..i].contains(channel) {
+            return Err(());
+        }
+    }
+    Ok(channels)
 }
 
 fn parse_ephemeral(value: &Json) -> Result<EphemeralChannel, ()> {
@@ -363,7 +410,19 @@ pub(crate) fn payload_to_json(b64u: &dyn Base64Url, payload: &TxPayload) -> Json
         TxPayload::Ack { ratchet_ack } => {
             members.push(("ratchet_ack".into(), bstr(b64u, ratchet_ack.as_bytes())));
         }
-        TxPayload::GroupAccept { group_id } | TxPayload::GroupReject { group_id } => {
+        TxPayload::GroupAccept {
+            group_id,
+            send_tag_key,
+            eph_send_tag_key,
+        } => {
+            members.push(("group_id".into(), bstr(b64u, group_id.as_bytes())));
+            members.push(("send_tag_key".into(), bstr(b64u, send_tag_key.as_bytes())));
+            members.push((
+                "eph_send_tag_key".into(),
+                bstr(b64u, eph_send_tag_key.as_bytes()),
+            ));
+        }
+        TxPayload::GroupReject { group_id } => {
             members.push(("group_id".into(), bstr(b64u, group_id.as_bytes())));
         }
         TxPayload::GroupKick { signing_pk } => {
@@ -528,6 +587,14 @@ fn group_invite_fields(b64u: &dyn Base64Url, g: &TxGroupInvite) -> Vec<(String, 
         ("group_id".into(), bstr(b64u, g.group_id.as_bytes())),
         ("owner_signing_pk".into(), bstr(b64u, &g.owner_signing_pk)),
         (
+            "owner_send_tag_key".into(),
+            bstr(b64u, g.owner_send_tag_key.as_bytes()),
+        ),
+        (
+            "owner_eph_send_tag_key".into(),
+            bstr(b64u, g.owner_eph_send_tag_key.as_bytes()),
+        ),
+        (
             "persistents".into(),
             Json::Array(g.persistents.iter().map(durable_json).collect()),
         ),
@@ -550,6 +617,7 @@ fn group_invite_fields(b64u: &dyn Base64Url, g: &TxGroupInvite) -> Vec<(String, 
 
 fn roster_fields(b64u: &dyn Base64Url, r: &TxGroupRoster) -> Vec<(String, Json)> {
     vec![
+        ("group_id".into(), bstr(b64u, r.group_id.as_bytes())),
         ("epoch".into(), Json::Number(r.epoch)),
         (
             "members".into(),
@@ -683,6 +751,7 @@ fn parse_prefs(b64u: &dyn Base64Url, value: &Json) -> Result<OnWirePrefs, ()> {
     )?;
     let disappear = match get(m, "disappear_after")? {
         Json::Null => None,
+        Json::Number(0) => return Err(()),
         Json::Number(n) => Some(*n),
         _ => return Err(()),
     };
@@ -798,6 +867,42 @@ fn take_sign(
     Ok(pk)
 }
 
+fn any_kem_pk(len: usize) -> bool {
+    [Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+        .into_iter()
+        .any(|policy| len == super::kem::kem_pk_len(policy))
+}
+
+fn any_kem_ct(len: usize) -> bool {
+    [Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+        .into_iter()
+        .any(|policy| len == super::kem::kem_ct_len(policy))
+}
+
+fn any_sign_pk(len: usize) -> bool {
+    [Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+        .into_iter()
+        .any(|policy| len == super::sign::sign_pk_len(policy))
+}
+
+fn any_sign_sig(len: usize) -> bool {
+    [Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+        .into_iter()
+        .any(|policy| len == super::sign::sign_sig_len(policy))
+}
+
+fn group_secret_ct_ok(len: usize) -> bool {
+    [Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+        .into_iter()
+        .any(|policy| {
+            len == super::kem::kem_ct_len(policy) + super::payload::PACKET_NONCE_LEN + 32 + 16
+        })
+}
+
+fn sync_dek_ct_ok(len: usize) -> bool {
+    group_secret_ct_ok(len)
+}
+
 fn parse_intro(
     b64u: &dyn Base64Url,
     m: &[(String, Json)],
@@ -818,7 +923,7 @@ fn parse_intro(
         keys.push("device_id");
     }
     extra_ok(m, &keys)?;
-    Ok(TxInviterIntro {
+    let intro = TxInviterIntro {
         name: parse_name(get_str(m, "name")?)?,
         profile_pic: parse_pic(b64u, get(m, "profile_pic")?)?,
         send_tag_key: id32(get_bstr(b64u, m, "send_tag_key")?, TagKey::from_bytes)?,
@@ -827,7 +932,14 @@ fn parse_intro(
         signing_pk: take_sign(b64u, m, "signing_pk")?,
         seed_ct: get_bstr(b64u, m, "seed_ct")?,
         prefs: parse_prefs(b64u, get(m, "prefs")?)?,
-    })
+    };
+    if !any_kem_pk(intro.encryption_pk.as_bytes().len())
+        || !any_sign_pk(intro.signing_pk.as_bytes().len())
+        || !any_kem_ct(intro.seed_ct.len())
+    {
+        return Err(());
+    }
+    Ok(intro)
 }
 
 fn parse_invitee(
@@ -851,7 +963,7 @@ fn parse_invitee(
         keys.push("device_id");
     }
     extra_ok(m, &keys)?;
-    Ok(TxInviteeIntro {
+    let intro = TxInviteeIntro {
         name: parse_name(get_str(m, "name")?)?,
         profile_pic: parse_pic(b64u, get(m, "profile_pic")?)?,
         send_tag_key: id32(get_bstr(b64u, m, "send_tag_key")?, TagKey::from_bytes)?,
@@ -861,7 +973,15 @@ fn parse_invitee(
         intake_pk: take_enc(b64u, m, "intake_pk")?,
         seed_ct: get_bstr(b64u, m, "seed_ct")?,
         prefs: parse_prefs(b64u, get(m, "prefs")?)?,
-    })
+    };
+    if !any_kem_pk(intro.encryption_pk.as_bytes().len())
+        || !any_sign_pk(intro.signing_pk.as_bytes().len())
+        || !any_kem_pk(intro.intake_pk.as_bytes().len())
+        || !any_kem_ct(intro.seed_ct.len())
+    {
+        return Err(());
+    }
+    Ok(intro)
 }
 
 fn parse_media(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxMedia, ()> {
@@ -880,14 +1000,22 @@ fn parse_media(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxMedia, ()
             "expire_at",
         ],
     )?;
+    let mime = get_str(m, "mime")?;
+    let filename = get_str(m, "filename")?;
+    media_name_ok(mime, MIME_MAX_LEN)?;
+    media_name_ok(filename, FILENAME_MAX_LEN)?;
+    let caption = parse_opt_str(get(m, "caption")?)?;
+    if let Some(caption) = caption.as_deref() {
+        chat_body_ok(caption)?;
+    }
     Ok(TxMedia {
-        mime: get_str(m, "mime")?.into(),
-        filename: get_str(m, "filename")?.into(),
+        mime: mime.into(),
+        filename: filename.into(),
         hash: id32(get_bstr(b64u, m, "hash")?, Tag::from_bytes)?,
         kind: Kind::try_from(get_str(m, "kind")?).map_err(|_| ())?,
         address: Address::try_from(get_str(m, "address")?).map_err(|_| ())?,
         tag: get_tag(b64u, m, "tag")?,
-        caption: parse_opt_str(get(m, "caption")?)?,
+        caption,
         reply_to: parse_opt_tag(b64u, get(m, "reply_to")?)?,
         expire_at: parse_opt_u64(get(m, "expire_at")?)?.map(UnixSeconds::from_u64),
     })
@@ -900,6 +1028,8 @@ fn parse_group_invite(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGr
             "type",
             "group_id",
             "owner_signing_pk",
+            "owner_send_tag_key",
+            "owner_eph_send_tag_key",
             "persistents",
             "ephemerals",
             "name",
@@ -908,20 +1038,33 @@ fn parse_group_invite(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGr
             "group_secret_ct",
         ],
     )?;
-    Ok(TxGroupInvite {
+    let invite = TxGroupInvite {
         group_id: id32(get_bstr(b64u, m, "group_id")?, ConversationId::from_bytes)?,
         owner_signing_pk: take_sign(b64u, m, "owner_signing_pk")?,
+        owner_send_tag_key: id32(get_bstr(b64u, m, "owner_send_tag_key")?, TagKey::from_bytes)?,
+        owner_eph_send_tag_key: id32(
+            get_bstr(b64u, m, "owner_eph_send_tag_key")?,
+            TagKey::from_bytes,
+        )
+        .map_err(|_| ())?,
         persistents: parse_durable_list(get(m, "persistents")?)?,
         ephemerals: parse_ephemeral_list(get(m, "ephemerals")?)?,
         name: parse_name(get_str(m, "name")?)?,
         photo: parse_pic(b64u, get(m, "photo")?)?,
         invitee_signing_pk: take_sign(b64u, m, "invitee_signing_pk")?,
         group_secret_ct: get_bstr(b64u, m, "group_secret_ct")?,
-    })
+    };
+    if !any_sign_pk(invite.owner_signing_pk.as_bytes().len())
+        || !any_sign_pk(invite.invitee_signing_pk.as_bytes().len())
+        || !group_secret_ct_ok(invite.group_secret_ct.len())
+    {
+        return Err(());
+    }
+    Ok(invite)
 }
 
 fn parse_roster(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGroupRoster, ()> {
-    extra_ok(m, &["type", "epoch", "members", "sig"])?;
+    extra_ok(m, &["type", "group_id", "epoch", "members", "sig"])?;
     let Json::Array(items) = get(m, "members")? else {
         return Err(());
     };
@@ -937,17 +1080,31 @@ fn parse_roster(b64u: &dyn Base64Url, m: &[(String, Json)]) -> Result<TxGroupRos
                 "eph_send_tag_key",
             ],
         )?;
-        members.push(GroupMember {
+        let member = GroupMember {
             signing_pk: take_sign(b64u, im, "signing_pk")?,
             encryption_pk: take_enc(b64u, im, "encryption_pk")?,
             send_tag_key: id32(get_bstr(b64u, im, "send_tag_key")?, TagKey::from_bytes)?,
             eph_send_tag_key: id32(get_bstr(b64u, im, "eph_send_tag_key")?, TagKey::from_bytes)?,
-        });
+        };
+        if !any_sign_pk(member.signing_pk.as_bytes().len())
+            || !any_kem_pk(member.encryption_pk.as_bytes().len())
+        {
+            return Err(());
+        }
+        members.push(member);
+    }
+    if members.is_empty() || members.len() > super::limits::GROUP_MEMBER_CAP {
+        return Err(());
+    }
+    let sig = get_bstr(b64u, m, "sig")?;
+    if !any_sign_sig(sig.len()) {
+        return Err(());
     }
     Ok(TxGroupRoster {
+        group_id: id32(get_bstr(b64u, m, "group_id")?, ConversationId::from_bytes)?,
         epoch: get_u64(m, "epoch")?,
         members,
-        sig: get_bstr(b64u, m, "sig")?,
+        sig,
     })
 }
 
@@ -967,9 +1124,14 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
                     "expires",
                 ],
             )?;
+            let policy = parse_policy(get_str(m, "policy")?).ok_or(())?;
+            let intake_pk = take_enc(b64u, m, "intake_pk")?;
+            if intake_pk.as_bytes().len() != super::kem::kem_pk_len(policy) {
+                return Err(());
+            }
             Ok(TxPayload::Notice(TxNotice {
-                policy: parse_policy(get_str(m, "policy")?).ok_or(())?,
-                intake_pk: take_enc(b64u, m, "intake_pk")?,
+                policy,
+                intake_pk,
                 persistents: parse_durable_list(get(m, "persistents")?)?,
                 ephemerals: parse_ephemeral_list(get(m, "ephemerals")?)?,
                 expires: UnixSeconds::from_u64(get_u64(m, "expires")?),
@@ -999,17 +1161,21 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         }
         "v1-text" => {
             extra_ok(m, &["type", "body", "reply_to", "expire_at"])?;
+            let body = get_str(m, "body")?;
+            chat_body_ok(body)?;
             Ok(TxPayload::Text(TxText {
-                body: get_str(m, "body")?.into(),
+                body: body.into(),
                 reply_to: parse_opt_tag(b64u, get(m, "reply_to")?)?,
                 expire_at: parse_opt_u64(get(m, "expire_at")?)?.map(UnixSeconds::from_u64),
             }))
         }
         "v1-edit" => {
             extra_ok(m, &["type", "target", "body"])?;
+            let body = get_str(m, "body")?;
+            chat_body_ok(body)?;
             Ok(TxPayload::Edit(TxEdit {
                 target: get_tag(b64u, m, "target")?,
-                body: get_str(m, "body")?.into(),
+                body: body.into(),
             }))
         }
         "v1-remove" => {
@@ -1020,9 +1186,11 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         }
         "v1-reaction" => {
             extra_ok(m, &["type", "target", "emoji", "add"])?;
+            let emoji = get_str(m, "emoji")?;
+            emoji_ok(emoji)?;
             Ok(TxPayload::Reaction(TxReaction {
                 target: get_tag(b64u, m, "target")?,
-                emoji: get_str(m, "emoji")?.into(),
+                emoji: emoji.into(),
                 add: get_bool(m, "add")?,
             }))
         }
@@ -1041,15 +1209,24 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         "v1-media" => Ok(TxPayload::Media(parse_media(b64u, m)?)),
         "v1-advertise" => {
             extra_ok(m, &["type", "encaps_pk"])?;
-            Ok(TxPayload::Advertise {
-                encaps_pk: take_enc(b64u, m, "encaps_pk")?,
-            })
+            let encaps_pk = take_enc(b64u, m, "encaps_pk")?;
+            if ![Policy::Classic, Policy::PostQuantum, Policy::Hybrid]
+                .into_iter()
+                .any(|policy| encaps_pk.len() == super::kem::kem_pk_len(policy))
+            {
+                return Err(());
+            }
+            Ok(TxPayload::Advertise { encaps_pk })
         }
         "v1-wrap" => {
             extra_ok(m, &["type", "advertise_tx", "kem_ct"])?;
+            let kem_ct = get_bstr(b64u, m, "kem_ct")?;
+            if !any_kem_ct(kem_ct.len()) {
+                return Err(());
+            }
             Ok(TxPayload::Wrap {
                 advertise_tx: get_tag(b64u, m, "advertise_tx")?,
-                kem_ct: get_bstr(b64u, m, "kem_ct")?,
+                kem_ct,
             })
         }
         "v1-ack" => {
@@ -1076,9 +1253,11 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         )?)),
         "v1-group-invite" => Ok(TxPayload::GroupInvite(parse_group_invite(b64u, m)?)),
         "v1-group-accept" => {
-            extra_ok(m, &["type", "group_id"])?;
+            extra_ok(m, &["type", "group_id", "send_tag_key", "eph_send_tag_key"])?;
             Ok(TxPayload::GroupAccept {
                 group_id: id32(get_bstr(b64u, m, "group_id")?, ConversationId::from_bytes)?,
+                send_tag_key: id32(get_bstr(b64u, m, "send_tag_key")?, TagKey::from_bytes)?,
+                eph_send_tag_key: id32(get_bstr(b64u, m, "eph_send_tag_key")?, TagKey::from_bytes)?,
             })
         }
         "v1-group-reject" => {
@@ -1090,12 +1269,19 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         "v1-group-roster" => Ok(TxPayload::GroupRoster(parse_roster(b64u, m)?)),
         "v1-group-wrap" => {
             extra_ok(m, &["type", "to", "from", "kem_ct", "advertise_tx"])?;
-            Ok(TxPayload::GroupWrap(TxGroupWrap {
+            let wrap = TxGroupWrap {
                 to: crate::protocol::v1::SigningPublicKey::from_bytes(get_bstr(b64u, m, "to")?),
                 from: crate::protocol::v1::SigningPublicKey::from_bytes(get_bstr(b64u, m, "from")?),
                 kem_ct: get_bstr(b64u, m, "kem_ct")?,
                 advertise_tx: get_tag(b64u, m, "advertise_tx")?,
-            }))
+            };
+            if !any_sign_pk(wrap.to.as_bytes().len())
+                || !any_sign_pk(wrap.from.as_bytes().len())
+                || !any_kem_ct(wrap.kem_ct.len())
+            {
+                return Err(());
+            }
+            Ok(TxPayload::GroupWrap(wrap))
         }
         "v1-group-leave" => {
             extra_ok(m, &["type"])?;
@@ -1103,9 +1289,11 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         }
         "v1-group-kick" => {
             extra_ok(m, &["type", "signing_pk"])?;
-            Ok(TxPayload::GroupKick {
-                signing_pk: take_sign(b64u, m, "signing_pk")?,
-            })
+            let signing_pk = take_sign(b64u, m, "signing_pk")?;
+            if !any_sign_pk(signing_pk.as_bytes().len()) {
+                return Err(());
+            }
+            Ok(TxPayload::GroupKick { signing_pk })
         }
         "v1-engine-init" => {
             extra_ok(m, &["type"])?;
@@ -1135,12 +1323,22 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
                     "signing",
                 ],
             )?;
+            let policy = parse_policy(get_str(m, "policy")?).ok_or(())?;
+            let encryption = parse_keypair(b64u, get(m, "encryption")?)?;
+            let signing = parse_sign_pair(b64u, get(m, "signing")?)?;
+            if encryption.public_bytes().len() != super::kem::kem_pk_len(policy)
+                || encryption.secret_bytes().len() != super::kem::kem_sk_len(policy)
+                || signing.public_bytes().len() != super::sign::sign_pk_len(policy)
+                || signing.secret_bytes().len() != super::sign::sign_sk_len(policy)
+            {
+                return Err(());
+            }
             Ok(TxPayload::EngineCreateIdentity {
                 user_id: id32(get_bstr(b64u, m, "user_id")?, UserId::from_bytes)?,
                 identity_id: id32(get_bstr(b64u, m, "identity_id")?, IdentityId::from_bytes)?,
-                policy: parse_policy(get_str(m, "policy")?).ok_or(())?,
-                encryption: parse_keypair(b64u, get(m, "encryption")?)?,
-                signing: parse_sign_pair(b64u, get(m, "signing")?)?,
+                policy,
+                encryption,
+                signing,
             })
         }
         "v1-engine-delete-user" => {
@@ -1193,9 +1391,11 @@ pub(crate) fn payload_from_json(b64u: &dyn Base64Url, value: &Json) -> Result<Tx
         }
         "v1-sync-dek" => {
             extra_ok(m, &["type", "ct"])?;
-            Ok(TxPayload::SyncDek {
-                ct: get_bstr(b64u, m, "ct")?,
-            })
+            let ct = get_bstr(b64u, m, "ct")?;
+            if !sync_dek_ct_ok(ct.len()) {
+                return Err(());
+            }
+            Ok(TxPayload::SyncDek { ct })
         }
         _ => Err(()),
     }
@@ -1584,6 +1784,9 @@ pub(crate) fn durable_body_from_json(
     })
 }
 
+#[cfg(test)]
+#[path = "codec_audit_flaws.rs"]
+mod codec_audit_flaws;
 #[cfg(test)]
 #[path = "codec_packet_tests.rs"]
 mod packet_tests;

@@ -181,7 +181,8 @@ impl KeyPair {
 
 impl PartialEq for KeyPair {
     fn eq(&self, other: &Self) -> bool {
-        self.public == other.public && self.secret == other.secret
+        self.public == other.public
+            && crate::protocol::bytes32::ct_eq_slice(&self.secret, &other.secret)
     }
 }
 

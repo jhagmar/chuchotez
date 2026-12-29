@@ -8,9 +8,9 @@ use super::super::payload::{
 use super::super::sign::sign_sig_len;
 use super::super::{
     AeadKey, AeadNonce, ConversationId, DisplayName, EngineError, IdentityId, KemSeed, Policy,
-    ProfilePic, Secret, TagKey, UserId,
+    ProfilePic, Secret, SigningPublicKey, Tag, TagKey, UserId,
 };
-use super::helpers::{invitee_intro_for, inviter_intro_for};
+use super::helpers::{invitee_intro_for, inviter_intro_for, tx_watermarked};
 use super::party::{GroupLive, GroupOffer, GroupPending, GroupPhase, IdentityConversation};
 use super::query::{
     Conversation, ConversationRef, GroupMemberView, GroupPendingView, GroupQuery, MutateOk,
@@ -19,7 +19,7 @@ use super::state::{EngineState, IdentityNode};
 use super::{Engine, GroupEstablishedView, GroupOfferView};
 use crate::protocol::Rng;
 
-const GROUP_SECRET_INFO: &[u8] = b"chuchotez/1/group-secret";
+const GROUP_SECRET_INFO: &[u8] = super::super::limits::GROUP_SECRET_INFO;
 
 type IdentityKeys = (Policy, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 
@@ -39,6 +39,7 @@ impl Engine {
         if contact_conversation_ids.is_empty() || contact_conversation_ids.len() > 31 {
             return Err(EngineError::MemberCap);
         }
+        let _ = Self::require_tick(&state)?;
         let ids = ConversationRef {
             user_id,
             identity_id,
@@ -65,6 +66,7 @@ impl Engine {
             }
             peers.push((peer.0, peer.1, *dm));
         }
+        let defaults = self.get_defaults(&state)?;
         let group_id = ConversationId::from(rng.random32());
         let secret = Secret::from(rng.random32());
         let owner = GroupMember {
@@ -90,8 +92,10 @@ impl Engine {
                 TxPayload::GroupInvite(TxGroupInvite {
                     group_id,
                     owner_signing_pk: super::super::SigningPublicKey::from_bytes(sign_pk.clone()),
-                    persistents: self.defaults.persistents().to_vec(),
-                    ephemerals: self.defaults.ephemerals().to_vec(),
+                    owner_send_tag_key: owner.send_tag_key,
+                    owner_eph_send_tag_key: owner.eph_send_tag_key,
+                    persistents: defaults.persistents().to_vec(),
+                    ephemerals: defaults.ephemerals().to_vec(),
                     name: name.clone(),
                     photo: photo.clone(),
                     invitee_signing_pk: signing_pk.clone(),
@@ -106,33 +110,43 @@ impl Engine {
             IdentityNode {
                 kind: IdentityConversation::Group(GroupPhase::Live(Box::new(GroupLive {
                     secret,
+                    prior_secrets: Vec::new(),
+                    prior_members: Vec::new(),
                     name,
                     photo,
                     owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
-                    persistents: self.defaults.persistents().to_vec(),
-                    ephemerals: self.defaults.ephemerals().to_vec(),
+                    persistents: defaults.persistents().to_vec(),
+                    ephemerals: defaults.ephemerals().to_vec(),
                     members: vec![owner],
                     pending,
                     epoch: 0,
                     log: std::collections::BTreeMap::new(),
                     chains: super::chains::EstablishedChains::default(),
+                    list_from: super::super::payload::time_bin(Self::require_tick(&state)?),
                 }))),
             },
         );
-        let mut ok = MutateOk {
-            state,
-            persist: Vec::new(),
-            pings: Vec::new(),
-        };
+        let mut persist = Vec::new();
+        let mut pings = Vec::new();
         for (dm, payload) in payloads_by_dm {
             let dm_ids = ConversationRef {
                 user_id,
                 identity_id,
                 conversation_id: dm,
             };
-            ok = self.mint_on(ok.state, rng, &dm_ids, payload)?;
+            let minted = self.mint_on(state, rng, &dm_ids, payload)?;
+            persist.extend(minted.persist);
+            pings.extend(self.fill_ping(&minted.state, dm));
+            state = minted.state;
         }
-        Ok((ok, group_id))
+        Ok((
+            MutateOk {
+                state,
+                persist,
+                pings,
+            },
+            group_id,
+        ))
     }
 
     /// Invite another contact into a group.
@@ -157,7 +171,7 @@ impl Engine {
             Some(GroupPhase::Live(_)) => return Err(EngineError::NotOwner),
             _ => return Err(EngineError::WrongPhase),
         };
-        if live.members.len() + live.pending.len() >= 32 {
+        if live.members.len() + live.pending.len() >= super::super::limits::GROUP_MEMBER_CAP {
             return Err(EngineError::MemberCap);
         }
         if live.pending.iter().any(|p| p.signing_pk == peer.0)
@@ -167,9 +181,16 @@ impl Engine {
         }
         #[rustfmt::skip]
         let group_secret_ct = seal_group_secret(self, rng, policy, &peer.1, live.secret.as_bytes())?;
+        let owner = live
+            .members
+            .iter()
+            .find(|member| member.signing_pk == live.owner_signing_pk)
+            .expect("owner member");
         let payload = TxPayload::GroupInvite(TxGroupInvite {
             group_id: ids.conversation_id,
             owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
+            owner_send_tag_key: owner.send_tag_key,
+            owner_eph_send_tag_key: owner.eph_send_tag_key,
             persistents: live.persistents.clone(),
             ephemerals: live.ephemerals.clone(),
             name: live.name.clone(),
@@ -188,6 +209,8 @@ impl Engine {
                 photo: row.photo.clone(),
             });
         }
+        ok.pings
+            .extend(self.fill_ping(&ok.state, contact_conversation_id));
         Ok(ok)
     }
 
@@ -202,35 +225,61 @@ impl Engine {
             Some(GroupPhase::Offer(offer)) => offer.clone(),
             _ => return Err(EngineError::WrongPhase),
         };
+        if state.display_name(ids.identity_id).is_none() {
+            return Err(EngineError::WrongPhase);
+        }
         let (_, enc_pk, sign_pk, _, _) =
             self.identity_secret(&state, &ids.user_id, &ids.identity_id)?;
+        let send_tag_key = TagKey::from(rng.random32());
+        let eph_send_tag_key = TagKey::from(rng.random32());
         let payload = TxPayload::GroupAccept {
             group_id: ids.conversation_id,
+            send_tag_key,
+            eph_send_tag_key,
         };
         #[rustfmt::skip]
         let mut ok = self.mint_on(state, rng, &ConversationRef { conversation_id: offer.from_conversation_id, ..ids }, payload)?;
+        ok.pings
+            .extend(self.fill_ping(&ok.state, offer.from_conversation_id));
         let member = GroupMember {
             signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk.clone()),
             encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(enc_pk),
-            send_tag_key: TagKey::from(rng.random32()),
-            eph_send_tag_key: TagKey::from(rng.random32()),
+            send_tag_key,
+            eph_send_tag_key,
         };
-        if let Some(phase) = group_phase_mut(&mut ok.state, ids.conversation_id) {
-            *phase = GroupPhase::Live(Box::new(GroupLive {
-                secret: offer.secret,
-                name: offer.name,
-                photo: offer.photo,
-                owner_signing_pk: offer.owner_signing_pk,
-                persistents: self.defaults.persistents().to_vec(),
-                ephemerals: self.defaults.ephemerals().to_vec(),
-                members: vec![member],
-                pending: Vec::new(),
-                epoch: 0,
-                log: std::collections::BTreeMap::new(),
-                chains: super::chains::EstablishedChains::default(),
-            }));
-        }
-        let _ = sign_pk;
+        let owner_encryption_pk = dm_peer(&ok.state, offer.from_conversation_id, &sign_pk)
+            .map(|(_, encryption_pk)| encryption_pk)
+            .unwrap_or_else(|| crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()));
+        let list_from = super::super::payload::time_bin(ok.state.ticked.expect("ticked"));
+        let phase = group_phase_mut(&mut ok.state, ids.conversation_id).expect("offer");
+        *phase = GroupPhase::Live(Box::new(GroupLive {
+            secret: offer.secret,
+            prior_secrets: Vec::new(),
+            prior_members: Vec::new(),
+            name: offer.name,
+            photo: offer.photo,
+            owner_signing_pk: offer.owner_signing_pk.clone(),
+            persistents: if offer.persistents.is_empty() {
+                self.defaults.persistents().to_vec()
+            } else {
+                offer.persistents
+            },
+            ephemerals: offer.ephemerals,
+            members: vec![
+                GroupMember {
+                    signing_pk: offer.owner_signing_pk,
+                    encryption_pk: owner_encryption_pk,
+                    send_tag_key: offer.owner_send_tag_key,
+                    eph_send_tag_key: offer.owner_eph_send_tag_key,
+                },
+                member,
+            ],
+            pending: Vec::new(),
+            epoch: 0,
+            log: std::collections::BTreeMap::new(),
+            chains: super::chains::EstablishedChains::default(),
+            list_from,
+        }));
         Ok(ok)
     }
 
@@ -250,6 +299,8 @@ impl Engine {
         };
         #[rustfmt::skip]
         let mut ok = self.mint_on(state, rng, &ConversationRef { conversation_id: offer.from_conversation_id, ..ids }, payload)?;
+        ok.pings
+            .extend(self.fill_ping(&ok.state, offer.from_conversation_id));
         if let Some(phase) = group_phase_mut(&mut ok.state, ids.conversation_id) {
             *phase = GroupPhase::Failed(super::query::GroupEnd::OfferRejected);
         }
@@ -266,6 +317,7 @@ impl Engine {
     ) -> Result<MutateOk, EngineError> {
         match group_phase(&state, ids.conversation_id) {
             Some(GroupPhase::Offer(_)) => {
+                self.require_ids(&state, &ids)?;
                 let _ = state.drop_conversation(ids.conversation_id);
                 return Ok(MutateOk {
                     state,
@@ -290,16 +342,30 @@ impl Engine {
         }) {
             return Err(EngineError::WrongPhase);
         }
+        if group_live(&state, ids.conversation_id).is_some_and(|live| {
+            !live.members.iter().any(|member| {
+                member.signing_pk == crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk)
+            })
+        }) {
+            return Err(EngineError::WrongPhase);
+        }
         let payload = TxPayload::GroupKick {
             signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk.to_vec()),
         };
         let mut ok = self.mint_on(state, rng, &ids, payload)?;
+        let (_, _, local_signing, _, _) =
+            self.identity_secret(&ok.state, &ids.user_id, &ids.identity_id)?;
         let live = live_mut(&mut ok.state, ids.conversation_id).expect("live");
-        live.members.retain(|m| {
-            m.signing_pk != crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk)
-        });
+        depart_member(
+            live,
+            &crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk),
+        );
         live.epoch = live.epoch.saturating_add(1);
+        #[rustfmt::skip]
+        rekey_after_drop(self.suite.hmac(), live, &crate::protocol::v1::SigningPublicKey::from_bytes(signing_pk), Some(local_signing.as_slice()))?;
         self.post_roster(&mut ok.state, rng, ids)?;
+        ok.pings
+            .extend(self.fill_ping(&ok.state, ids.conversation_id));
         Ok(ok)
     }
 
@@ -317,6 +383,8 @@ impl Engine {
             return Err(EngineError::WrongPhase);
         }
         let mut ok = self.mint_on(state, rng, &ids, TxPayload::GroupLeave)?;
+        ok.pings
+            .extend(self.fill_ping(&ok.state, ids.conversation_id));
         if let Some(phase) = group_phase_mut(&mut ok.state, ids.conversation_id) {
             *phase = GroupPhase::Failed(super::query::GroupEnd::Left);
         }
@@ -360,6 +428,7 @@ impl Engine {
     pub(super) fn delete_group(
         &self,
         state: EngineState,
+        rng: &dyn Rng,
         ids: &ConversationRef,
     ) -> Option<MutateOk> {
         if !matches!(
@@ -368,19 +437,7 @@ impl Engine {
         ) {
             return None;
         }
-        let secret = self.conv_secret(&state, &ids.conversation_id).ok()?;
-        let mut ok = self
-            .mutate_on(
-                state,
-                &secret,
-                ids.conversation_id,
-                vec![TxPayload::GroupLeave],
-            )
-            .ok()?;
-        if let Some(phase) = group_phase_mut(&mut ok.state, ids.conversation_id) {
-            *phase = GroupPhase::Failed(super::query::GroupEnd::Left);
-        }
-        Some(ok)
+        self.leave_group(state, rng, *ids).ok()
     }
 
     pub(super) fn on_group_payload(
@@ -391,12 +448,749 @@ impl Engine {
         payload: &TxPayload,
         sender: Option<&[u8]>,
     ) -> Result<(), EngineError> {
+        let group_cid = self.group_cid_for(state, cid, payload);
         match payload {
-            TxPayload::GroupInvite(invite) => self.note_invite(state, invite),
-            TxPayload::GroupAccept { group_id } => self.note_accept(state, rng, *group_id, sender),
-            TxPayload::GroupRoster(roster) => self.note_roster(state, cid, roster),
+            TxPayload::GroupInvite(invite) => self.note_invite(state, invite, sender),
+            TxPayload::GroupAccept {
+                group_id,
+                send_tag_key,
+                eph_send_tag_key,
+            } => self.note_accept(
+                state,
+                rng,
+                *group_id,
+                sender,
+                *send_tag_key,
+                *eph_send_tag_key,
+            ),
+            TxPayload::GroupRoster(roster) => {
+                self.note_roster(state, group_cid, roster)?;
+                let unused = state
+                    .established(group_cid)
+                    .map(|chains| chains.ratchet.unused.len())
+                    .unwrap_or(0);
+                if unused == 0
+                    && let Some((user, identity)) = self.owner_ids(state, group_cid)
+                {
+                    #[rustfmt::skip]
+                    self.mint_group_advertise(state, rng, ConversationRef { user_id: user, identity_id: identity, conversation_id: group_cid })?;
+                }
+                Ok(())
+            }
+            TxPayload::GroupLeave => self.note_leave(state, group_cid, sender),
+            TxPayload::GroupKick { signing_pk } => {
+                self.note_kick(state, group_cid, signing_pk, sender)?;
+                if group_live(state, group_cid).is_some()
+                    && let Some((user, identity)) = self.owner_ids(state, group_cid)
+                {
+                    let ids = ConversationRef {
+                        user_id: user,
+                        identity_id: identity,
+                        conversation_id: group_cid,
+                    };
+                    self.post_group_wraps(state, rng, ids)?;
+                    self.mint_group_advertise(state, rng, ids)?;
+                }
+                Ok(())
+            }
+            TxPayload::GroupReject { group_id } => self.note_reject(state, *group_id, sender),
+            TxPayload::GroupWrap(wrap) => self.note_wrap(state, group_cid, wrap, sender),
+            TxPayload::Advertise { .. } => {
+                self.wrap_member_advertise(state, rng, group_cid, sender)
+            }
+            TxPayload::Name { name } => {
+                self.note_group_name(state, group_cid, name, sender);
+                Ok(())
+            }
+            TxPayload::Photo { profile_pic } => {
+                self.note_group_photo(state, group_cid, profile_pic, sender);
+                Ok(())
+            }
             _ => Ok(()),
         }
+    }
+
+    fn note_group_name(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        name: &DisplayName,
+        sender: Option<&[u8]>,
+    ) {
+        let Some(live) = group_live(state, cid) else {
+            return;
+        };
+        if sender.is_some_and(|pk| pk != live.owner_signing_pk.as_bytes()) {
+            return;
+        }
+        if let Some(live) = live_mut(state, cid) {
+            live.name = name.clone();
+        }
+    }
+
+    fn note_group_photo(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        photo: &Option<ProfilePic>,
+        sender: Option<&[u8]>,
+    ) {
+        let Some(live) = group_live(state, cid) else {
+            return;
+        };
+        if sender.is_some_and(|pk| pk != live.owner_signing_pk.as_bytes()) {
+            return;
+        }
+        if let Some(live) = live_mut(state, cid) {
+            live.photo = photo.clone();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn apply_group_payload(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        payload: &TxPayload,
+    ) -> Result<(), EngineError> {
+        self.apply_group_payload_from(state, cid, payload, None)
+    }
+
+    pub(super) fn apply_group_payload_from(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        payload: &TxPayload,
+        sender: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        let group_cid = self.group_cid_for(state, cid, payload);
+        match payload {
+            TxPayload::GroupInvite(invite) => self.note_invite(state, invite, sender),
+            TxPayload::GroupAccept {
+                group_id,
+                send_tag_key,
+                eph_send_tag_key,
+            } => self.apply_accept(
+                state,
+                cid,
+                *group_id,
+                sender,
+                *send_tag_key,
+                *eph_send_tag_key,
+            ),
+            TxPayload::GroupRoster(roster) => self.note_roster(state, group_cid, roster),
+            TxPayload::GroupLeave => {
+                self.note_leave(state, group_cid, sender)?;
+                if let Some(pk) = sender
+                    && let Some((user, identity)) = self.owner_ids(state, group_cid)
+                    && let Ok((_, _, local, _, _)) = self.identity_secret(state, &user, &identity)
+                    && local == pk
+                    && let Some(phase) = group_phase_mut(state, group_cid)
+                {
+                    *phase = GroupPhase::Failed(super::query::GroupEnd::Left);
+                }
+                Ok(())
+            }
+            TxPayload::GroupKick { signing_pk } => {
+                self.note_kick(state, group_cid, signing_pk, sender)
+            }
+            TxPayload::GroupReject { group_id } => {
+                if matches!(group_phase(state, *group_id), Some(GroupPhase::Offer(_)))
+                    && let Some(phase) = group_phase_mut(state, *group_id)
+                {
+                    *phase = GroupPhase::Failed(super::query::GroupEnd::OfferRejected);
+                    return Ok(());
+                }
+                self.note_reject(state, *group_id, sender)
+            }
+            TxPayload::GroupWrap(wrap) => self.note_wrap(state, group_cid, wrap, sender),
+            TxPayload::Name { name } => {
+                self.note_group_name(state, group_cid, name, sender);
+                Ok(())
+            }
+            TxPayload::Photo { profile_pic } => {
+                self.note_group_photo(state, group_cid, profile_pic, sender);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn apply_accept(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        group_id: ConversationId,
+        sender: Option<&[u8]>,
+        send_tag_key: TagKey,
+        eph_send_tag_key: TagKey,
+    ) -> Result<(), EngineError> {
+        if matches!(group_phase(state, group_id), Some(GroupPhase::Offer(_))) {
+            return self.apply_local_accept(state, group_id, send_tag_key, eph_send_tag_key);
+        }
+        if let Some(pk) = sender {
+            return self.note_accept_applied_from(
+                state,
+                group_id,
+                pk,
+                send_tag_key,
+                eph_send_tag_key,
+            );
+        }
+        let _ = cid;
+        self.note_accept_applied(state, group_id, send_tag_key, eph_send_tag_key)
+    }
+
+    #[rustfmt::skip]
+    pub(super) fn apply_local_accept(
+        &self,
+        state: &mut EngineState,
+        group_id: ConversationId,
+        send_tag_key: TagKey,
+        eph_send_tag_key: TagKey,
+    ) -> Result<(), EngineError> {
+        let Some(GroupPhase::Offer(offer)) = group_phase(state, group_id).cloned() else {
+            return Ok(());
+        };
+        if let Some((user, identity)) = self.owner_ids(state, group_id) {
+            let (_, enc_pk, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
+            let member = GroupMember {
+                signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk.clone()),
+                encryption_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(enc_pk),
+                send_tag_key,
+                eph_send_tag_key,
+            };
+            let owner_encryption_pk = dm_peer(state, offer.from_conversation_id, &sign_pk)
+                .map(|(_, encryption_pk)| encryption_pk)
+                .unwrap_or_else(|| crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()));
+            let list_from = super::super::payload::time_bin(state.ticked.expect("ticked"));
+            let phase = group_phase_mut(state, group_id).expect("offer");
+            *phase = GroupPhase::Live(Box::new(GroupLive {
+                secret: offer.secret,
+                prior_secrets: Vec::new(),
+                prior_members: Vec::new(),
+                name: offer.name,
+                photo: offer.photo,
+                owner_signing_pk: offer.owner_signing_pk.clone(),
+                persistents: if offer.persistents.is_empty() {
+                    self.defaults.persistents().to_vec()
+                } else {
+                    offer.persistents
+                },
+                ephemerals: offer.ephemerals,
+                members: vec![
+                    GroupMember {
+                        signing_pk: offer.owner_signing_pk,
+                        encryption_pk: owner_encryption_pk,
+                        send_tag_key: offer.owner_send_tag_key,
+                        eph_send_tag_key: offer.owner_eph_send_tag_key,
+                    },
+                    member,
+                ],
+                pending: Vec::new(),
+                epoch: 0,
+                log: std::collections::BTreeMap::new(),
+                chains: super::chains::EstablishedChains::default(),
+                list_from, })); }
+        Ok(())
+    }
+
+    fn note_accept_applied_from(
+        &self,
+        state: &mut EngineState,
+        group_id: ConversationId,
+        sender: &[u8],
+        send_tag_key: TagKey,
+        eph_send_tag_key: TagKey,
+    ) -> Result<(), EngineError> {
+        let Some(live) = group_live(state, group_id) else {
+            return Ok(());
+        };
+        let Some(pending) = live
+            .pending
+            .iter()
+            .find(|p| p.signing_pk.as_bytes() == sender)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        if live
+            .members
+            .iter()
+            .any(|member| member.signing_pk == pending.signing_pk)
+        {
+            return Ok(());
+        }
+        let member = GroupMember {
+            signing_pk: pending.signing_pk.clone(),
+            encryption_pk: pending.encryption_pk.clone(),
+            send_tag_key,
+            eph_send_tag_key,
+        };
+        let live = live_mut(state, group_id).expect("live");
+        live.pending.retain(|p| p.signing_pk != pending.signing_pk);
+        live.members.push(member);
+        live.epoch = live.epoch.saturating_add(1);
+        Ok(())
+    }
+
+    #[rustfmt::skip]
+    fn group_cid_for(
+        &self,
+        state: &EngineState,
+        cid: ConversationId,
+        payload: &TxPayload,
+    ) -> ConversationId {
+        if group_live(state, cid).is_some() {
+            return cid;
+        }
+        if let TxPayload::GroupRoster(roster) = payload {
+            if group_phase(state, roster.group_id).is_some() {
+                return roster.group_id;
+            }
+            return cid;
+        }
+        let TxPayload::GroupWrap(wrap) = payload else {
+            return cid;
+        };
+        for user in state.users.values() {
+            for ident in user.identities.values() {
+                for (group_id, node) in &ident.conversations {
+                    let IdentityConversation::Group(GroupPhase::Live(live)) = &node.kind else {
+                        continue;
+                    };
+                    if live.owner_signing_pk != wrap.from
+                        && !live
+                            .members
+                            .iter()
+                            .any(|member| member.signing_pk == wrap.from)
+                    {
+                        continue;
+                    }
+                    if let Some(chains) = state.established(*group_id) && chains.ratchet.unused.iter().any(|sk| sk.tx_id == wrap.advertise_tx) { return *group_id; }
+                }
+            }
+        }
+        cid
+    }
+
+    fn note_wrap(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        wrap: &TxGroupWrap,
+        sender: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        let Some((user, identity)) = self.owner_ids(state, cid) else {
+            return Ok(());
+        };
+        let Some(live) = group_live(state, cid) else {
+            return Ok(());
+        };
+        if wrap.from != live.owner_signing_pk
+            && !live
+                .members
+                .iter()
+                .any(|member| member.signing_pk == wrap.from)
+        {
+            return Ok(());
+        }
+        if sender.is_some_and(|pk| pk != wrap.from.as_bytes()) {
+            return Ok(());
+        }
+        let (policy, _, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
+        if wrap.to.as_bytes() != sign_pk.as_slice() {
+            return Ok(());
+        }
+        if wrap.kem_ct.len() != super::super::kem::kem_ct_len(policy) {
+            return Ok(());
+        }
+        let unused = state
+            .established(cid)
+            .map(|c| c.ratchet.unused.clone())
+            .unwrap_or_default();
+        let Some(unused_sk) = unused.iter().find(|sk| sk.tx_id == wrap.advertise_tx) else {
+            return Ok(());
+        };
+        let sk = unused_sk.sk.clone();
+        let Ok(shared) = self.suite.kem().unwrap(policy, &sk, &wrap.kem_ct) else {
+            return Ok(());
+        };
+        if shared.len() != super::super::kem::KEM_SHARED_LEN {
+            return Ok(());
+        }
+        let mut bytes = [0u8; 32];
+        bytes.copy_from_slice(&shared);
+        let wrap_tx = state
+            .body_pairs()
+            .into_iter()
+            .find_map(|(id, body)| match &body.payload {
+                TxPayload::GroupWrap(found) if found == wrap && body.conversation_id == cid => {
+                    Some(id)
+                }
+                _ => None,
+            });
+        if let Some(chains) = state.established_mut(cid)
+            && let Some(wrap_tx) = wrap_tx
+        {
+            chains
+                .ratchet
+                .unused
+                .retain(|sk| sk.tx_id != wrap.advertise_tx);
+            chains.ratchet.known.push(super::chains::KnownShared {
+                wrap_tx,
+                shared: crate::protocol::v1::Secret::from_bytes(bytes),
+                ct_hash: super::ratchet::digest_tag(self, &wrap.kem_ct),
+                from_us: false,
+                encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(Vec::new()),
+            });
+        }
+        Ok(())
+    }
+
+    #[rustfmt::skip]
+    pub(super) fn note_kick(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        signing_pk: &SigningPublicKey,
+        sender: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        let Some(live) = group_live(state, cid) else {
+            return Ok(());
+        };
+        if let Some(pk) = sender
+            && pk != live.owner_signing_pk.as_bytes()
+        {
+            return Ok(());
+        }
+        if signing_pk.as_bytes() == live.owner_signing_pk.as_bytes() {
+            return Ok(());
+        }
+        let local = self
+            .owner_ids(state, cid)
+            .and_then(|(user, identity)| self.identity_secret(state, &user, &identity).ok())
+            .map(|(_, _, sign, _, _)| sign);
+        if local
+            .as_ref()
+            .is_some_and(|sign| sign.as_slice() == signing_pk.as_bytes())
+        {
+            if let Some(phase) = group_phase_mut(state, cid) {
+                *phase = GroupPhase::Failed(super::query::GroupEnd::Kicked);
+            }
+            return Ok(());
+        }
+        if let Some(live) = live_mut(state, cid) {
+            let present = live
+                .members
+                .iter()
+                .any(|member| member.signing_pk == *signing_pk);
+            depart_member(live, signing_pk);
+            if present {
+                rekey_after_drop(self.suite.hmac(), live, signing_pk, local.as_deref())?;
+            } }
+        Ok(())
+    }
+
+    pub(super) fn mint_group_advertise(
+        &self,
+        state: &mut EngineState,
+        rng: &dyn Rng,
+        ids: ConversationRef,
+    ) -> Result<(), EngineError> {
+        if group_live(state, ids.conversation_id).is_none() {
+            return Ok(());
+        }
+        let secret = self.conv_secret(state, &ids.conversation_id)?;
+        let (policy, _, _, _, _) = self.identity_secret(state, &ids.user_id, &ids.identity_id)?;
+        let seed = KemSeed::from_pair(rng.random32(), rng.random32());
+        let keys = self
+            .suite
+            .kem()
+            .generate(policy, &seed)
+            .map_err(|_| EngineError::MalformedPayload)?;
+        let advertise = TxPayload::Advertise {
+            encaps_pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(
+                keys.public_bytes().to_vec(),
+            ),
+        };
+        let (advertise_tx, advertise_body, _) =
+            self.merge_tx(state, &secret, ids.conversation_id, advertise)?;
+        let chains = state
+            .established_mut(ids.conversation_id)
+            .expect("live group");
+        chains.ratchet.minted.insert(advertise_tx);
+        if chains.ratchet.unused.len() >= 8 {
+            chains.ratchet.unused.remove(0);
+        }
+        chains.ratchet.unused.push(super::chains::UnusedSk {
+            tx_id: advertise_tx,
+            pk: crate::protocol::v1::EncryptionPublicKey::from_bytes(keys.public_bytes().to_vec()),
+            sk: keys.secret_bytes().to_vec(),
+        });
+        self.remember_sender(state, ids.conversation_id, advertise_tx);
+        self.post_live(
+            state,
+            rng,
+            ids.conversation_id,
+            &secret,
+            advertise_tx,
+            &advertise_body.payload,
+        )
+    }
+
+    pub(super) fn latest_member_advertise(
+        &self,
+        state: &EngineState,
+        gid: ConversationId,
+        signing_pk: &SigningPublicKey,
+    ) -> Option<(Tag, crate::protocol::v1::EncryptionPublicKey)> {
+        let senders = state.established(gid)?.chat_senders.clone();
+        let mut best: Option<(u64, u64, Tag, crate::protocol::v1::EncryptionPublicKey)> = None;
+        for (id, body) in state.body_pairs() {
+            if body.conversation_id != gid {
+                continue;
+            }
+            let TxPayload::Advertise { encaps_pk } = &body.payload else {
+                continue;
+            };
+            let Some(sender) = senders.get(&id) else {
+                continue;
+            };
+            if sender.as_bytes() != signing_pk.as_bytes() {
+                continue;
+            }
+            let key = (body.hlc.wall_ms, body.hlc.counter);
+            if best
+                .as_ref()
+                .is_none_or(|(wall, counter, _, _)| key > (*wall, *counter))
+            {
+                best = Some((key.0, key.1, id, encaps_pk.clone()));
+            }
+        }
+        best.map(|(_, _, id, pk)| (id, pk))
+    }
+
+    pub(super) fn wrap_already_posted(
+        &self,
+        state: &EngineState,
+        gid: ConversationId,
+        to: &SigningPublicKey,
+        advertise_tx: Tag,
+    ) -> bool {
+        let Some(live) = group_live(state, gid) else {
+            return false;
+        };
+        let secret = live.secret;
+        state.body_pairs().into_iter().any(|(id, body)| {
+            body.conversation_id == gid
+                && matches!(
+                    &body.payload,
+                    TxPayload::GroupWrap(wrap)
+                        if wrap.to == *to && wrap.advertise_tx == advertise_tx
+                )
+                && self.tx_id(&secret, &body.payload) == id
+        })
+    }
+
+    pub(super) fn wrap_member_advertise(
+        &self,
+        state: &mut EngineState,
+        rng: &dyn Rng,
+        gid: ConversationId,
+        sender: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        let Some(pk) = sender else {
+            return Ok(());
+        };
+        let Some(live) = group_live(state, gid) else {
+            return Ok(());
+        };
+        let (user, identity) = self.owner_ids(state, gid).expect("owner");
+        let (_, _, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
+        if live.owner_signing_pk.as_bytes() != sign_pk.as_slice() {
+            return Ok(());
+        }
+        let Some(member) = live
+            .members
+            .iter()
+            .find(|member| member.signing_pk.as_bytes() == pk)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        self.post_group_wrap(state, rng, gid, &member)
+    }
+
+    pub(super) fn wrap_watermarked_group(
+        &self,
+        state: &mut EngineState,
+        rng: &dyn Rng,
+        cid: ConversationId,
+    ) -> Result<(), EngineError> {
+        let Some((user, identity)) = state.owner(cid) else {
+            return Ok(());
+        };
+        let Some(live) = group_live(state, cid) else {
+            return Ok(());
+        };
+        let Ok((_, _, sign_pk, _, _)) = self.identity_secret(state, &user, &identity) else {
+            return Ok(());
+        };
+        if live.owner_signing_pk.as_bytes() != sign_pk.as_slice() {
+            return Ok(());
+        }
+        self.post_group_wraps(
+            state,
+            rng,
+            ConversationRef {
+                user_id: user,
+                identity_id: identity,
+                conversation_id: cid,
+            },
+        )
+    }
+
+    pub(super) fn post_group_wraps(
+        &self,
+        state: &mut EngineState,
+        rng: &dyn Rng,
+        ids: ConversationRef,
+    ) -> Result<(), EngineError> {
+        let Some(live) = group_live(state, ids.conversation_id) else {
+            return Ok(());
+        };
+        if let Some((user, identity)) = self.owner_ids(state, ids.conversation_id)
+            && let Ok((_, _, sign_pk, _, _)) = self.identity_secret(state, &user, &identity)
+        {
+            let local = crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk);
+            let others: Vec<_> = live
+                .members
+                .iter()
+                .filter(|member| member.signing_pk != local)
+                .cloned()
+                .collect();
+            for member in others {
+                self.post_group_wrap(state, rng, ids.conversation_id, &member)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[rustfmt::skip]
+    pub(super) fn post_group_wrap(
+        &self,
+        state: &mut EngineState,
+        rng: &dyn Rng,
+        gid: ConversationId,
+        member: &GroupMember,
+    ) -> Result<(), EngineError> {
+        let Some((advertise_tx, encaps_pk)) =
+            self.latest_member_advertise(state, gid, &member.signing_pk)
+        else {
+            return Ok(());
+        };
+        if self.wrap_already_posted(state, gid, &member.signing_pk, advertise_tx) {
+            return Ok(());
+        }
+        if !tx_watermarked(state, advertise_tx) {
+            return Ok(());
+        }
+        let live = group_live(state, gid).expect("live");
+        let secret = live.secret;
+        let (user, identity) = self.owner_ids(state, gid).expect("owner");
+        let (policy, _, sign_pk, _, _) = self.identity_secret(state, &user, &identity)?;
+        if encaps_pk.len() != super::super::kem::kem_pk_len(policy) {
+            return Ok(());
+        }
+        let seed = KemSeed::from_pair(rng.random32(), rng.random32());
+        let (shared, kem_ct) = self
+            .suite
+            .kem()
+            .wrap(policy, encaps_pk.as_bytes(), &seed)
+            .map_err(|_| EngineError::MalformedPayload)?;
+        if shared.len() != super::super::kem::KEM_SHARED_LEN {
+            return Err(EngineError::MalformedPayload);
+        }
+        let mut bytes = [0u8; 32];
+        bytes.copy_from_slice(&shared);
+        let wrap = TxPayload::GroupWrap(TxGroupWrap {
+            to: member.signing_pk.clone(),
+            from: crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk),
+            kem_ct: kem_ct.clone(),
+            advertise_tx,
+        });
+        let (tx_id, body, _) = self.merge_tx(state, &secret, gid, wrap.clone())?;
+        self.remember_sender(state, gid, tx_id);
+        if let Some(chains) = state.established_mut(gid) {
+            chains.ratchet.minted.insert(tx_id);
+            chains.ratchet.known.push(super::chains::KnownShared {
+                wrap_tx: tx_id,
+                shared: Secret::from_bytes(bytes),
+                ct_hash: super::ratchet::digest_tag(self, &kem_ct),
+                from_us: true,
+                encaps_pk: encaps_pk.clone(),
+            });
+        }
+        self.post_live(state, rng, gid, &secret, tx_id, &body.payload)?;
+        if let Some(dm) = self.dm_with_peer(state, user, identity, member.signing_pk.as_bytes()) {
+            let dm_secret = self.conv_secret(state, &dm)?;
+            let (dm_wrap, _, _) = self.merge_tx(state, &dm_secret, dm, wrap.clone())?;
+            #[rustfmt::skip]
+            self.post_live(state, rng, dm, &dm_secret, dm_wrap, &wrap)?; }
+        Ok(())
+    }
+
+    pub(super) fn note_reject(
+        &self,
+        state: &mut EngineState,
+        group_id: ConversationId,
+        sender: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        let Some(live) = live_mut(state, group_id) else {
+            return Ok(());
+        };
+        if let Some(pk) = sender {
+            live.pending
+                .retain(|pending| pending.signing_pk.as_bytes() != pk);
+        } else if let Some(pending) = live.pending.first().cloned() {
+            live.pending
+                .retain(|row| row.signing_pk != pending.signing_pk);
+        }
+        Ok(())
+    }
+
+    pub(super) fn note_accept_applied(
+        &self,
+        state: &mut EngineState,
+        group_id: ConversationId,
+        send_tag_key: TagKey,
+        eph_send_tag_key: TagKey,
+    ) -> Result<(), EngineError> {
+        let Some(live) = group_live(state, group_id) else {
+            return Ok(());
+        };
+        let Some(pending) = live.pending.first().cloned() else {
+            return Ok(());
+        };
+        if live
+            .members
+            .iter()
+            .any(|member| member.signing_pk == pending.signing_pk)
+        {
+            return Ok(());
+        }
+        let member = GroupMember {
+            signing_pk: pending.signing_pk.clone(),
+            encryption_pk: pending.encryption_pk.clone(),
+            send_tag_key,
+            eph_send_tag_key,
+        };
+        let live = live_mut(state, group_id).expect("live");
+        live.pending.retain(|p| p.signing_pk != pending.signing_pk);
+        live.members.push(member);
+        live.epoch = live.epoch.saturating_add(1);
+        Ok(())
     }
 
     pub(super) fn group_view(
@@ -412,38 +1206,63 @@ impl Engine {
                 owner_signing_pk: offer.owner_signing_pk.clone(),
                 from_conversation_id: offer.from_conversation_id,
             }),
-            GroupPhase::Live(live) => GroupQuery::GroupEstablished(GroupEstablishedView {
-                name: live.name.clone(),
-                photo: live.photo.clone(),
-                owner_signing_pk: live.owner_signing_pk.clone(),
-                members: live
-                    .members
-                    .iter()
-                    .map(|m| GroupMemberView {
-                        signing_pk: m.signing_pk.clone(),
-                        encryption_pk: m.encryption_pk.clone(),
-                        name: live.name.clone(),
-                        photo: live.photo.clone(),
-                        typing: None,
-                        presence: None,
-                    })
-                    .collect(),
-                pending: live
-                    .pending
-                    .iter()
-                    .map(|p| GroupPendingView {
-                        signing_pk: p.signing_pk.clone(),
-                        from_conversation_id: p.from_conversation_id,
-                        name: p.name.clone(),
-                        photo: p.photo.clone(),
-                    })
-                    .collect(),
-                persistents: live.persistents.clone(),
-                ephemerals: live.ephemerals.clone(),
-                last_active: state.established(cid).and_then(|chains| chains.presence_at),
-                local_prefs: super::chat::local_prefs(self, state, cid),
-                messages: self.dm_view(state, cid).messages,
-            }),
+            GroupPhase::Live(live) => {
+                let now = state
+                    .ticked
+                    .unwrap_or(super::super::UnixSeconds::from_u64(0));
+                let typing_of = |signing: &[u8]| {
+                    live.chains
+                        .typing
+                        .get(&crate::protocol::v1::Actor::signing(signing.to_vec()))
+                        .and_then(|note| {
+                            (now.as_u64() < note.at.as_u64().saturating_add(6)).then_some(
+                                super::query::TypingView {
+                                    composing: note.composing,
+                                    last_active: note.at,
+                                },
+                            )
+                        })
+                };
+                let presence_of = |signing: &[u8]| {
+                    live.chains
+                        .presence
+                        .get(&crate::protocol::v1::Actor::signing(signing.to_vec()))
+                        .copied()
+                        .map(|at| super::query::PresenceView { last_active: at })
+                };
+                GroupQuery::GroupEstablished(GroupEstablishedView {
+                    name: live.name.clone(),
+                    photo: live.photo.clone(),
+                    owner_signing_pk: live.owner_signing_pk.clone(),
+                    members: live
+                        .members
+                        .iter()
+                        .map(|m| GroupMemberView {
+                            signing_pk: m.signing_pk.clone(),
+                            encryption_pk: m.encryption_pk.clone(),
+                            name: self.member_name(state, cid, &m.signing_pk, &live.name),
+                            photo: self.member_photo(state, cid, &m.signing_pk),
+                            typing: typing_of(m.signing_pk.as_bytes()),
+                            presence: presence_of(m.signing_pk.as_bytes()),
+                        })
+                        .collect(),
+                    pending: live
+                        .pending
+                        .iter()
+                        .map(|p| GroupPendingView {
+                            signing_pk: p.signing_pk.clone(),
+                            from_conversation_id: p.from_conversation_id,
+                            name: p.name.clone(),
+                            photo: p.photo.clone(),
+                        })
+                        .collect(),
+                    persistents: live.persistents.clone(),
+                    ephemerals: live.ephemerals.clone(),
+                    last_active: state.established(cid).and_then(|chains| chains.presence_at),
+                    local_prefs: super::chat::local_prefs(self, state, cid),
+                    messages: self.dm_view(state, cid).messages,
+                })
+            }
             GroupPhase::Failed(reason) => GroupQuery::GroupFailed(*reason),
         }))
     }
@@ -454,12 +1273,13 @@ impl Engine {
         ids: &ConversationRef,
         disappear_after: Option<u64>,
     ) -> Result<(), EngineError> {
-        if disappear_after.is_none() {
-            return Ok(());
-        }
         let Some(live) = group_live(state, ids.conversation_id) else {
             return Ok(());
         };
+        let current = super::chat::latest_disappear(state, ids.conversation_id).unwrap_or(None);
+        if disappear_after == current {
+            return Ok(());
+        }
         let (_, _, sign_pk, _, _) = self.identity_secret(state, &ids.user_id, &ids.identity_id)?;
         if live.owner_signing_pk == crate::protocol::v1::SigningPublicKey::from_bytes(sign_pk) {
             Ok(())
@@ -484,7 +1304,11 @@ impl Engine {
         &self,
         state: &mut EngineState,
         invite: &TxGroupInvite,
+        sender: Option<&[u8]>,
     ) -> Result<(), EngineError> {
+        if sender.is_some_and(|pk| pk != invite.owner_signing_pk.as_bytes()) {
+            return Ok(());
+        }
         let Some((user, identity)) = self.identity_for_signing(state, &invite.invitee_signing_pk)
         else {
             return Ok(());
@@ -500,15 +1324,19 @@ impl Engine {
             identity,
             invite.group_id,
             IdentityNode {
-                kind: IdentityConversation::Group(GroupPhase::Offer(GroupOffer {
+                kind: IdentityConversation::Group(GroupPhase::Offer(Box::new(GroupOffer {
                     secret: Secret::from_bytes(secret),
                     name: invite.name.clone(),
                     photo: invite.photo.clone(),
                     owner_signing_pk: invite.owner_signing_pk.clone(),
+                    owner_send_tag_key: invite.owner_send_tag_key,
+                    owner_eph_send_tag_key: invite.owner_eph_send_tag_key,
                     from_conversation_id: self
                         .dm_with_peer(state, user, identity, &invite.owner_signing_pk)
                         .unwrap_or(invite.group_id),
-                })),
+                    persistents: invite.persistents.clone(),
+                    ephemerals: invite.ephemerals.clone(),
+                }))),
             },
         );
         Ok(())
@@ -520,6 +1348,8 @@ impl Engine {
         rng: &dyn Rng,
         group_id: ConversationId,
         sender: Option<&[u8]>,
+        send_tag_key: TagKey,
+        eph_send_tag_key: TagKey,
     ) -> Result<(), EngineError> {
         let Some(live) = group_live(state, group_id) else {
             return Ok(());
@@ -543,8 +1373,8 @@ impl Engine {
         let member = GroupMember {
             signing_pk: pending.signing_pk.clone(),
             encryption_pk: pending.encryption_pk.clone(),
-            send_tag_key: TagKey::from(rng.random32()),
-            eph_send_tag_key: TagKey::from(rng.random32()),
+            send_tag_key,
+            eph_send_tag_key,
         };
         let live = live_mut(state, group_id).expect("live");
         live.pending.retain(|p| p.signing_pk != pending.signing_pk);
@@ -562,22 +1392,66 @@ impl Engine {
         )
     }
 
+    fn note_leave(
+        &self,
+        state: &mut EngineState,
+        cid: ConversationId,
+        sender: Option<&[u8]>,
+    ) -> Result<(), EngineError> {
+        let Some(pk) = sender else {
+            return Ok(());
+        };
+        if let Some(live) = live_mut(state, cid) {
+            depart_member(
+                live,
+                &crate::protocol::v1::SigningPublicKey::from_bytes(pk.to_vec()),
+            );
+        }
+        Ok(())
+    }
+
+    #[rustfmt::skip]
     fn note_roster(
         &self,
         state: &mut EngineState,
         cid: ConversationId,
         roster: &TxGroupRoster,
     ) -> Result<(), EngineError> {
+        if roster.group_id != cid {
+            return Ok(());
+        }
         let Some((user, identity)) = self.owner_ids(state, cid) else {
             return Ok(());
         };
-        let (owner_signing_pk, secret, name, photo, log) = match group_phase(state, cid) {
+        let (
+            owner_signing_pk,
+            secret,
+            name,
+            photo,
+            log,
+            mut persistents,
+            mut ephemerals,
+            pending,
+            chains,
+            list_from,
+            prior_secrets,
+            prior_members,
+            from_offer,
+        ) = match group_phase(state, cid) {
             Some(GroupPhase::Live(live)) => (
                 live.owner_signing_pk.clone(),
                 live.secret,
                 live.name.clone(),
                 live.photo.clone(),
                 live.log.clone(),
+                live.persistents.clone(),
+                live.ephemerals.clone(),
+                live.pending.clone(),
+                live.chains.clone(),
+                live.list_from,
+                live.prior_secrets.clone(),
+                live.prior_members.clone(),
+                false,
             ),
             Some(GroupPhase::Offer(offer)) => (
                 offer.owner_signing_pk.clone(),
@@ -585,6 +1459,14 @@ impl Engine {
                 offer.name.clone(),
                 offer.photo.clone(),
                 std::collections::BTreeMap::new(),
+                offer.persistents.clone(),
+                offer.ephemerals.clone(),
+                Vec::new(),
+                super::chains::EstablishedChains::default(),
+                super::super::payload::time_bin(state.ticked.expect("ticked")),
+                Vec::new(),
+                Vec::new(),
+                true,
             ),
             _ => return Ok(()),
         };
@@ -605,23 +1487,37 @@ impl Engine {
             }
             return Ok(());
         }
-        let (persistents, ephemerals, pending, chains) = match group_phase(state, cid) {
-            Some(GroupPhase::Live(live)) => (
-                live.persistents.clone(),
-                live.ephemerals.clone(),
-                live.pending.clone(),
-                live.chains.clone(),
-            ),
-            _ => (
-                self.defaults.persistents().to_vec(),
-                self.defaults.ephemerals().to_vec(),
-                Vec::new(),
-                super::chains::EstablishedChains::default(),
-            ),
-        };
+        if from_offer && persistents.is_empty() {
+            let defaults = self.get_defaults(state)?;
+            persistents = defaults.persistents().to_vec();
+            if ephemerals.is_empty() {
+                ephemerals = defaults.ephemerals().to_vec();
+            }
+        }
+        let mut prior_members = prior_members;
+        let mut dropped = Vec::new();
+        if let Some(GroupPhase::Live(live)) = group_phase(state, cid) {
+            for member in &live.members {
+                if !roster
+                    .members
+                    .iter()
+                    .any(|kept| kept.signing_pk == member.signing_pk)
+                {
+                    dropped.push(member.signing_pk.clone());
+                    if !prior_members
+                        .iter()
+                        .any(|kept| kept.signing_pk == member.signing_pk)
+                    {
+                        prior_members.push(member.clone());
+                    }
+                }
+            }
+        }
         if let Some(phase) = group_phase_mut(state, cid) {
             *phase = GroupPhase::Live(Box::new(GroupLive {
                 secret,
+                prior_secrets,
+                prior_members,
                 name,
                 photo,
                 owner_signing_pk,
@@ -632,11 +1528,19 @@ impl Engine {
                 epoch: roster.epoch,
                 log,
                 chains,
+                list_from,
             }));
         }
+        if let Some(live) = live_mut(state, cid) {
+            for signing_pk in dropped {
+                #[rustfmt::skip]
+                rekey_after_drop(self.suite.hmac(), live, &signing_pk, Some(sign_pk.as_slice()))?;
+            }
+            let _ = live.epoch; }
         Ok(())
     }
 
+    #[rustfmt::skip]
     pub(super) fn post_roster(
         &self,
         state: &mut EngineState,
@@ -653,6 +1557,7 @@ impl Engine {
         let (policy, _, _, _, sign_sk) =
             self.identity_secret(state, &ids.user_id, &ids.identity_id)?;
         let mut roster = TxGroupRoster {
+            group_id: ids.conversation_id,
             epoch,
             members: members.clone(),
             sig: vec![0; sign_sig_len(policy)],
@@ -664,16 +1569,37 @@ impl Engine {
             .sign(policy, &sign_sk, &bytes, &rng.random32())
             .map_err(|_| EngineError::MalformedPayload)?;
         #[rustfmt::skip]
-        let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupRoster(roster))?;
+        let (roster_tx, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupRoster(roster))?;
         #[rustfmt::skip]
-        self.post_live(state, rng, ids.conversation_id, &secret, tx_id, &body.payload)?;
-        for member in members.into_iter().filter(|m| m.signing_pk != owner_pk) {
-            #[rustfmt::skip]
-            let kem_ct = seal_group_secret(self, rng, policy, &member.encryption_pk, secret.as_bytes())?;
-            #[rustfmt::skip]
-            let (tx_id, body, _) = self.merge_tx(state, &secret, ids.conversation_id, TxPayload::GroupWrap(TxGroupWrap { to: member.signing_pk, from: owner_pk.clone(), kem_ct, advertise_tx: tx_id }))?;
-            #[rustfmt::skip]
-            self.post_live(state, rng, ids.conversation_id, &secret, tx_id, &body.payload)?;
+        self.post_live(state, rng, ids.conversation_id, &secret, roster_tx, &body.payload)?;
+        let others: Vec<_> = members
+            .into_iter()
+            .filter(|m| m.signing_pk != owner_pk)
+            .collect();
+        if others.is_empty() {
+            return Ok(());
+        }
+        let roster_payload = state.body(&roster_tx).expect("roster").payload.clone();
+        for member in &others {
+            if let Some(dm) = self.dm_with_peer(
+                state,
+                ids.user_id,
+                ids.identity_id,
+                member.signing_pk.as_bytes(),
+            ) {
+                let dm_secret = self.conv_secret(state, &dm)?;
+                let (dm_roster, _, _) =
+                    self.merge_tx(state, &dm_secret, dm, roster_payload.clone())?;
+                #[rustfmt::skip]
+                self.post_live(state, rng, dm, &dm_secret, dm_roster, &roster_payload)?; }
+        }
+        self.post_group_wraps(state, rng, ids)?;
+        let unused = state
+            .established(ids.conversation_id)
+            .map(|chains| chains.ratchet.unused.len())
+            .unwrap_or(0);
+        if unused == 0 {
+            self.mint_group_advertise(state, rng, ids)?;
         }
         Ok(())
     }
@@ -681,6 +1607,24 @@ impl Engine {
     fn roster_bytes(&self, roster: &TxGroupRoster) -> Result<Vec<u8>, EngineError> {
         let json = payload_to_json(self.suite.b64u(), &TxPayload::GroupRoster(roster.clone()));
         Ok(self.suite.canonical_json().encode(&json))
+    }
+
+    pub(super) fn gate_roster_sig(
+        &self,
+        state: &EngineState,
+        cid: ConversationId,
+        payload: &TxPayload,
+    ) -> Result<(), EngineError> {
+        let TxPayload::GroupRoster(roster) = payload else {
+            return Ok(());
+        };
+        let group_cid = self.group_cid_for(state, cid, payload);
+        let owner = match group_phase(state, group_cid) {
+            Some(GroupPhase::Live(live)) => live.owner_signing_pk.as_bytes(),
+            Some(GroupPhase::Offer(offer)) => offer.owner_signing_pk.as_bytes(),
+            _ => return Ok(()),
+        };
+        self.verify_roster(owner, roster)
     }
 
     fn verify_roster(&self, owner_pk: &[u8], roster: &TxGroupRoster) -> Result<(), EngineError> {
@@ -771,9 +1715,142 @@ impl Engine {
     fn owner_ids(&self, state: &EngineState, cid: ConversationId) -> Option<(UserId, IdentityId)> {
         state.owner(cid)
     }
+
+    #[rustfmt::skip]
+    pub(super) fn member_name(
+        &self,
+        state: &EngineState,
+        cid: ConversationId,
+        signing_pk: &crate::protocol::v1::SigningPublicKey,
+        fallback: &DisplayName,
+    ) -> DisplayName {
+        if let Some((user, identity)) = state.owner(cid)
+            && let Ok((_, _, local, _, _)) = self.identity_secret(state, &user, &identity)
+            && local == signing_pk.as_bytes()
+            && let Some(name) = state.display_name(identity)
+        {
+            return name.clone();
+        }
+        let mut resolved = fallback.clone();
+        if let Some((user, identity)) = state.owner(cid)
+            && let Some(dm) = self.dm_with_peer(state, user, identity, signing_pk.as_bytes())
+        {
+            let senders = state
+                .established(dm)
+                .map(|chains| chains.chat_senders.clone())
+                .unwrap_or_default();
+            let mut best: Option<(u64, u64, [u8; 32], DisplayName)> = None;
+            for (id, tx) in state.body_pairs() {
+                if tx.conversation_id != dm {
+                    continue;
+                }
+                let Some(sender) = senders.get(&id) else {
+                    continue;
+                };
+                if sender.as_bytes() != signing_pk.as_bytes() {
+                    continue;
+                }
+                let TxPayload::Name { name } = &tx.payload else {
+                    continue;
+                };
+                let idb = *id.as_bytes();
+                let replace = best.as_ref().is_none_or(|(wall, counter, prev, _)| {
+                    (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
+                });
+                if replace {
+                    best = Some((tx.hlc.wall_ms, tx.hlc.counter, idb, name.clone()));
+                }
+            }
+            if let Some((_, _, _, name)) = best {
+                resolved = name;
+            } else if let Some(parent) = state.established_parent(dm) {
+                let mut found = None;
+                if let Some(intro) = invitee_intro_for(state, parent)
+                    && intro.signing_pk == *signing_pk
+                {
+                    found = Some(intro.name.clone());
+                }
+                if found.is_none()
+                    && let Some(intro) = inviter_intro_for(state, parent)
+                    && intro.signing_pk == *signing_pk
+                {
+                    found = Some(intro.name.clone());
+                }
+                if let Some(name) = found {
+                    resolved = name;
+                } }
+        }
+        resolved
+    }
+
+    #[rustfmt::skip]
+    fn member_photo(
+        &self,
+        state: &EngineState,
+        cid: ConversationId,
+        signing_pk: &crate::protocol::v1::SigningPublicKey,
+    ) -> Option<crate::protocol::v1::ProfilePic> {
+        if let Some((user, identity)) = state.owner(cid)
+            && let Ok((_, _, local, _, _)) = self.identity_secret(state, &user, &identity)
+            && local == signing_pk.as_bytes()
+        {
+            return state.profile_pic(identity);
+        }
+        let mut resolved = None;
+        if let Some((user, identity)) = state.owner(cid)
+            && let Some(dm) = self.dm_with_peer(state, user, identity, signing_pk.as_bytes())
+        {
+            let senders = state
+                .established(dm)
+                .map(|chains| chains.chat_senders.clone())
+                .unwrap_or_default();
+            let mut best: Option<(u64, u64, [u8; 32], Option<crate::protocol::v1::ProfilePic>)> =
+                None;
+            for (id, tx) in state.body_pairs() {
+                if tx.conversation_id != dm {
+                    continue;
+                }
+                let Some(sender) = senders.get(&id) else {
+                    continue;
+                };
+                if sender.as_bytes() != signing_pk.as_bytes() {
+                    continue;
+                }
+                let TxPayload::Photo { profile_pic } = &tx.payload else {
+                    continue;
+                };
+                let idb = *id.as_bytes();
+                let replace = best.as_ref().is_none_or(|(wall, counter, prev, _)| {
+                    (tx.hlc.wall_ms, tx.hlc.counter, idb) > (*wall, *counter, *prev)
+                });
+                if replace {
+                    best = Some((tx.hlc.wall_ms, tx.hlc.counter, idb, profile_pic.clone()));
+                }
+            }
+            if let Some((_, _, _, photo)) = best {
+                resolved = photo;
+            } else if let Some(parent) = state.established_parent(dm) {
+                let mut found = None;
+                if let Some(intro) = invitee_intro_for(state, parent)
+                    && intro.signing_pk == *signing_pk
+                {
+                    found = Some(intro.profile_pic.clone());
+                }
+                if found.is_none()
+                    && let Some(intro) = inviter_intro_for(state, parent)
+                    && intro.signing_pk == *signing_pk
+                {
+                    found = Some(intro.profile_pic.clone());
+                }
+                if found.is_some() {
+                    resolved = found.flatten();
+                } }
+        }
+        resolved
+    }
 }
 
-fn group_phase(state: &EngineState, cid: ConversationId) -> Option<&GroupPhase> {
+pub(super) fn group_phase(state: &EngineState, cid: ConversationId) -> Option<&GroupPhase> {
     for user in state.users.values() {
         for ident in user.identities.values() {
             if let Some(IdentityConversation::Group(phase)) =
@@ -815,6 +1892,52 @@ pub(super) fn group_phase_mut(
         }
     }
     None
+}
+
+#[rustfmt::skip]
+fn rekey_after_drop(
+    hmac: &dyn super::super::hmac::HmacSha256,
+    live: &mut GroupLive,
+    signing_pk: &SigningPublicKey,
+    local: Option<&[u8]>,
+) -> Result<(), EngineError> {
+    let mut info = super::super::limits::GROUP_REKEY_INFO.to_vec();
+    info.extend_from_slice(signing_pk.as_bytes());
+    live.prior_secrets.push(live.secret);
+    live.secret = Secret::from_bytes(
+        expand(
+            hmac,
+            &HmacSha256Key::from_bytes(*live.secret.as_bytes()),
+            &info,
+        )
+        .into_bytes(),
+    );
+    live.chains.prior_recv.push(live.chains.recv.clone());
+    live.chains.send.clear();
+    live.chains.recv.clear();
+    if let Some(sign) = local {
+        let chain = super::super::chain::join(hmac, &live.secret, super::super::payload::ConversationSort::Group, sign)?;
+        live.chains
+            .send
+            .insert(crate::protocol::v1::Actor::signing(sign.to_vec()), chain); }
+    Ok(())
+}
+
+fn depart_member(live: &mut GroupLive, signing_pk: &SigningPublicKey) {
+    if let Some(index) = live
+        .members
+        .iter()
+        .position(|member| member.signing_pk == *signing_pk)
+    {
+        let member = live.members.remove(index);
+        if !live
+            .prior_members
+            .iter()
+            .any(|kept| kept.signing_pk == member.signing_pk)
+        {
+            live.prior_members.push(member);
+        }
+    }
 }
 
 pub(super) fn group_live(state: &EngineState, cid: ConversationId) -> Option<&GroupLive> {
@@ -938,6 +2061,14 @@ pub(super) fn group_json(
             ("secret".into(), bstr(offer.secret.as_bytes())),
             ("name".into(), Json::String(offer.name.as_str().into())),
             ("owner".into(), bstr(&offer.owner_signing_pk)),
+            (
+                "owner_send_tag_key".into(),
+                bstr(offer.owner_send_tag_key.as_bytes()),
+            ),
+            (
+                "owner_eph_send_tag_key".into(),
+                bstr(offer.owner_eph_send_tag_key.as_bytes()),
+            ),
             ("from".into(), bstr(offer.from_conversation_id.as_bytes())),
             (
                 "photo".into(),
@@ -946,12 +2077,51 @@ pub(super) fn group_json(
                     None => Json::Null,
                 },
             ),
+            (
+                "persistents".into(),
+                Json::Array(
+                    offer
+                        .persistents
+                        .iter()
+                        .map(super::super::codec::durable_json)
+                        .collect(),
+                ),
+            ),
+            (
+                "ephemerals".into(),
+                Json::Array(
+                    offer
+                        .ephemerals
+                        .iter()
+                        .map(super::super::codec::ephemeral_json)
+                        .collect(),
+                ),
+            ),
         ]),
         GroupPhase::Live(live) => Json::Object(vec![
             ("secret".into(), bstr(live.secret.as_bytes())),
+            (
+                "prior_secrets".into(),
+                Json::Array(
+                    live.prior_secrets
+                        .iter()
+                        .map(|secret| bstr(secret.as_bytes()))
+                        .collect(),
+                ),
+            ),
+            (
+                "prior_members".into(),
+                Json::Array(
+                    live.prior_members
+                        .iter()
+                        .map(|member| member_json(b64u, member))
+                        .collect(),
+                ),
+            ),
             ("name".into(), Json::String(live.name.as_str().into())),
             ("owner".into(), bstr(&live.owner_signing_pk)),
             ("epoch".into(), Json::Number(live.epoch)),
+            ("list_from".into(), Json::Number(live.list_from.as_u64())),
             (
                 "photo".into(),
                 match &live.photo {
@@ -1035,7 +2205,7 @@ pub(super) fn parse_group(
     let owner = decode_vec(b64u, field("owner")?)?;
     if m.iter().any(|(k, _)| k == "offer") {
         let from = ConversationId::from_bytes(decode32(b64u, field("from")?)?);
-        return Ok(GroupPhase::Offer(GroupOffer {
+        return Ok(GroupPhase::Offer(Box::new(GroupOffer {
             secret,
             name,
             photo: match optional_field(m, "photo") {
@@ -1046,8 +2216,23 @@ pub(super) fn parse_group(
                 ),
             },
             owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(owner),
+            owner_send_tag_key: super::super::TagKey::from_bytes(decode32(
+                b64u,
+                field("owner_send_tag_key")?,
+            )?),
+            owner_eph_send_tag_key: super::super::TagKey::from_bytes(decode32(
+                b64u,
+                field("owner_eph_send_tag_key")?,
+            )?),
             from_conversation_id: from,
-        }));
+            persistents: super::super::codec::parse_durable_list(field("persistents")?)
+                .map_err(|_| EngineError::MalformedPersist)?,
+            ephemerals: match optional_field(m, "ephemerals") {
+                Some(value) => super::super::codec::parse_ephemeral_list(value)
+                    .map_err(|_| EngineError::MalformedPersist)?,
+                None => Vec::new(),
+            },
+        })));
     }
     let epoch = match field("epoch")? {
         Json::Number(n) => *n,
@@ -1055,6 +2240,25 @@ pub(super) fn parse_group(
     };
     Ok(GroupPhase::Live(Box::new(GroupLive {
         secret,
+        prior_secrets: match optional_field(m, "prior_secrets") {
+            Some(Json::Array(items)) => {
+                let mut out = Vec::new();
+                for item in items {
+                    let bytes = decode_vec(b64u, item)?;
+                    let arr: [u8; 32] = bytes
+                        .try_into()
+                        .map_err(|_| EngineError::MalformedPersist)?;
+                    out.push(Secret::from_bytes(arr));
+                }
+                out
+            }
+            Some(_) => return Err(EngineError::MalformedPersist),
+            None => Vec::new(),
+        },
+        prior_members: match optional_field(m, "prior_members") {
+            Some(value) => parse_members(b64u, value)?,
+            None => Vec::new(),
+        },
         name,
         photo: match optional_field(m, "photo") {
             Some(Json::Null) | None => None,
@@ -1064,11 +2268,8 @@ pub(super) fn parse_group(
             ),
         },
         owner_signing_pk: crate::protocol::v1::SigningPublicKey::from_bytes(owner),
-        persistents: match optional_field(m, "persistents") {
-            Some(value) => super::super::codec::parse_durable_list(value)
-                .map_err(|_| EngineError::MalformedPersist)?,
-            None => Vec::new(),
-        },
+        persistents: super::super::codec::parse_durable_list(field("persistents")?)
+            .map_err(|_| EngineError::MalformedPersist)?,
         ephemerals: match optional_field(m, "ephemerals") {
             Some(value) => super::super::codec::parse_ephemeral_list(value)
                 .map_err(|_| EngineError::MalformedPersist)?,
@@ -1085,6 +2286,11 @@ pub(super) fn parse_group(
         epoch,
         log: std::collections::BTreeMap::new(),
         chains: super::chains::EstablishedChains::default(),
+        list_from: match optional_field(m, "list_from") {
+            Some(Json::Number(n)) => super::super::TimeBin::from_u64(*n),
+            Some(_) => return Err(EngineError::MalformedPersist),
+            None => super::super::TimeBin::from_u64(0),
+        },
     })))
 }
 
@@ -1286,7 +2492,21 @@ mod tests {
                     ("secret".into(), Json::String(b64.encode(&[1; 32]))),
                     ("name".into(), Json::String("G".into())),
                     ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    (
+                        "owner_send_tag_key".into(),
+                        Json::String(b64.encode(&[4; 32])),
+                    ),
+                    (
+                        "owner_eph_send_tag_key".into(),
+                        Json::String(b64.encode(&[5; 32])),
+                    ),
                     ("from".into(), Json::String(b64.encode(&[3; 32]))),
+                    (
+                        "persistents".into(),
+                        Json::Array(vec![super::super::super::codec::durable_json(
+                            &crate::protocol::v1::fixtures::sample_durable(),
+                        )]),
+                    ),
                 ])
             )
             .is_ok()
@@ -1299,6 +2519,14 @@ mod tests {
                     ("secret".into(), Json::String(b64.encode(&[1; 32]))),
                     ("name".into(), Json::String("G".into())),
                     ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    (
+                        "owner_send_tag_key".into(),
+                        Json::String(b64.encode(&[4; 32])),
+                    ),
+                    (
+                        "owner_eph_send_tag_key".into(),
+                        Json::String(b64.encode(&[5; 32])),
+                    ),
                     ("from".into(), Json::String(b64.encode(&[3; 32]))),
                     ("photo".into(), Json::String(b64.encode(&[1]))),
                 ])
@@ -1313,8 +2541,22 @@ mod tests {
                     ("secret".into(), Json::String(b64.encode(&[1; 32]))),
                     ("name".into(), Json::String("G".into())),
                     ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    (
+                        "owner_send_tag_key".into(),
+                        Json::String(b64.encode(&[4; 32])),
+                    ),
+                    (
+                        "owner_eph_send_tag_key".into(),
+                        Json::String(b64.encode(&[5; 32])),
+                    ),
                     ("from".into(), Json::String(b64.encode(&[3; 32]))),
                     ("photo".into(), Json::Null),
+                    (
+                        "persistents".into(),
+                        Json::Array(vec![super::super::super::codec::durable_json(
+                            &crate::protocol::v1::fixtures::sample_durable(),
+                        )]),
+                    ),
                 ])
             )
             .is_ok()
@@ -1331,6 +2573,22 @@ mod tests {
             )
             .is_err()
         );
+        assert!(
+            parse_group(
+                b64,
+                &Json::Object(vec![
+                    ("secret".into(), Json::String(b64.encode(&[1; 32]))),
+                    ("name".into(), Json::String("G".into())),
+                    ("owner".into(), Json::String(b64.encode(&[2; 32]))),
+                    ("epoch".into(), Json::Number(1)),
+                    ("list_from".into(), Json::Bool(true)),
+                ])
+            )
+            .is_err()
+        );
+        let persistents = Json::Array(vec![super::super::super::codec::durable_json(
+            &crate::protocol::v1::fixtures::sample_durable(),
+        )]);
         let bare = parse_group(
             b64,
             &Json::Object(vec![
@@ -1338,6 +2596,7 @@ mod tests {
                 ("name".into(), Json::String("G".into())),
                 ("owner".into(), Json::String(b64.encode(&[2; 32]))),
                 ("epoch".into(), Json::Number(1)),
+                ("persistents".into(), persistents.clone()),
             ]),
         )
         .expect("bare");
@@ -1346,7 +2605,7 @@ mod tests {
             super::GroupPhase::Live(ref live)
                 if live.members.is_empty()
                     && live.photo.is_none()
-                    && live.persistents.is_empty()
+                    && live.persistents.len() == 1
                     && live.ephemerals.is_empty()
                     && live.pending.is_empty()
         ));
@@ -1357,6 +2616,9 @@ mod tests {
                 ("owner".into(), Json::String(b64.encode(&[2; 32]))),
                 ("epoch".into(), Json::Number(1)),
             ];
+            if extra.iter().all(|(k, _)| k != "persistents") {
+                members.push(("persistents".into(), persistents.clone()));
+            }
             members.extend(extra);
             Json::Object(members)
         };
@@ -1379,6 +2641,27 @@ mod tests {
             .is_err()
         );
         assert!(parse_group(b64, &row(vec![("pending".into(), Json::Null)])).is_err());
+        assert!(parse_group(b64, &row(vec![("prior_secrets".into(), Json::Null)])).is_err());
+        assert!(
+            parse_group(
+                b64,
+                &row(vec![(
+                    "prior_secrets".into(),
+                    Json::Array(vec![Json::String(b64.encode(&[1; 8]))])
+                )])
+            )
+            .is_err()
+        );
+        assert!(
+            parse_group(
+                b64,
+                &row(vec![(
+                    "prior_secrets".into(),
+                    Json::Array(vec![Json::String(b64.encode(&[7; 32]))])
+                )])
+            )
+            .is_ok()
+        );
         assert!(
             parse_group(
                 b64,

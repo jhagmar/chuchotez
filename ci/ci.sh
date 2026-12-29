@@ -19,7 +19,7 @@ tar -C /src \
 
 cargo fmt --all -- --check
 cargo clippy --workspace --locked --all-targets -- -D warnings
-cargo clippy --workspace --locked --target wasm32-unknown-unknown -- -D warnings
+cargo clippy --workspace --locked --all-targets --target wasm32-unknown-unknown -- -D warnings
 python3 scripts/layering.py
 cargo deny check
 cargo test --workspace --locked

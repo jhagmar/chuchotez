@@ -4,7 +4,8 @@ use super::super::chain::set_xor_for;
 use super::super::hmac::{HmacSha256, HmacSha256Key, expand};
 use super::super::kem::{KEM_SHARED_LEN, kem_ct_len, kem_pk_len};
 use super::super::payload::{
-    ConversationSort, PacketPlain, Ticket, TxInviteeIntro, TxInviterIntro, TxNotice, TxPayload,
+    ConversationSort, DurableBody, PacketPlain, Ticket, TxInviteeIntro, TxInviterIntro, TxNotice,
+    TxPayload,
 };
 use super::super::sign::sign_pk_len;
 use super::super::{
@@ -194,7 +195,7 @@ pub(super) fn handshake_tag_key(hmac: &dyn HmacSha256, secret: &[u8; 32]) -> Tag
         expand(
             hmac,
             &HmacSha256Key::from_bytes(*secret),
-            b"chuchotez/1/handshake-invite",
+            super::super::limits::HANDSHAKE_INVITE_INFO,
         )
         .into_bytes(),
     )
@@ -206,7 +207,7 @@ pub(super) fn invite_tag(hmac: &dyn HmacSha256, secret: &[u8; 32], bin: TimeBin)
             hmac,
             &HmacSha256Key::from_bytes(*secret),
             &[
-                b"chuchotez/1/handshake-invite".as_slice(),
+                super::super::limits::HANDSHAKE_INVITE_INFO,
                 &bin.as_u64().to_be_bytes(),
             ]
             .concat(),
@@ -220,6 +221,23 @@ pub(super) fn progress_key(channel: &DurableChannel, tag_key: &TagKey) -> BinKey
         channel: channel.clone(),
         tag_key: *tag_key,
     }
+}
+
+pub(super) fn handshake_persist_progress_key(
+    hmac: &dyn HmacSha256,
+    send_tag_key: TagKey,
+    label: &[u8],
+) -> TagKey {
+    let mut info = label.to_vec();
+    info.extend_from_slice(send_tag_key.as_bytes());
+    TagKey::from_bytes(
+        expand(
+            hmac,
+            &HmacSha256Key::from_bytes(*send_tag_key.as_bytes()),
+            &info,
+        )
+        .into_bytes(),
+    )
 }
 
 pub(super) fn bin_complete(progress: Option<&BinProgress>, bin: TimeBin) -> bool {
@@ -475,6 +493,45 @@ pub(super) fn actor_for(
     }
 }
 
+pub(super) fn is_engine_payload(payload: &TxPayload) -> bool {
+    matches!(
+        payload,
+        TxPayload::EngineInit
+            | TxPayload::EngineSetDefaults { .. }
+            | TxPayload::EngineCreateUser { .. }
+            | TxPayload::EngineCreateIdentity { .. }
+            | TxPayload::EngineDeleteUser { .. }
+            | TxPayload::EngineDeleteIdentity { .. }
+            | TxPayload::EngineSetDisplayName { .. }
+            | TxPayload::EngineUnsetDisplayName { .. }
+            | TxPayload::EngineSetProfilePic { .. }
+            | TxPayload::EngineSetDeviceName { .. }
+            | TxPayload::EngineKickDevice { .. }
+    )
+}
+
+pub(super) fn in_ack_set(
+    state: &EngineState,
+    conversation_id: ConversationId,
+    body: &DurableBody,
+) -> bool {
+    if body.conversation_id == conversation_id {
+        return true;
+    }
+    state.sort_of(conversation_id) == Some(ConversationSort::Synchronization)
+        && is_engine_payload(&body.payload)
+}
+
+pub(super) fn set_xor_on(state: &EngineState, conversation_id: ConversationId) -> Tag {
+    let pairs = state.body_pairs().into_iter().map(|(id, mut body)| {
+        if in_ack_set(state, conversation_id, &body) {
+            body.conversation_id = conversation_id;
+        }
+        (id, body)
+    });
+    set_xor_for(pairs, conversation_id)
+}
+
 pub(super) fn conversation_tx_ids(
     state: &EngineState,
     conversation_id: ConversationId,
@@ -482,7 +539,7 @@ pub(super) fn conversation_tx_ids(
     state
         .body_pairs()
         .into_iter()
-        .filter(|(_, body)| body.conversation_id == conversation_id)
+        .filter(|(_, body)| in_ack_set(state, conversation_id, body))
         .map(|(id, _)| id)
         .collect()
 }
@@ -493,7 +550,7 @@ pub(super) fn watermark_of(state: &EngineState, conversation_id: ConversationId)
     };
     let mut iter = chains.last_acks.values().filter(|set| !set.is_empty());
     let Some(first) = iter.next() else {
-        return conversation_tx_ids(state, conversation_id);
+        return BTreeSet::new();
     };
     iter.fold(first.clone(), |acc, set| {
         acc.intersection(set).copied().collect()
@@ -501,9 +558,24 @@ pub(super) fn watermark_of(state: &EngineState, conversation_id: ConversationId)
 }
 
 pub(super) fn tx_watermarked(state: &EngineState, tx_id: Tag) -> bool {
-    state
-        .body(&tx_id)
-        .is_some_and(|body| watermark_of(state, body.conversation_id).contains(&tx_id))
+    state.body(&tx_id).is_some_and(|body| {
+        if is_engine_payload(&body.payload)
+            && let Some(sync) = established_sync_cid(state)
+        {
+            return watermark_of(state, sync).contains(&tx_id);
+        }
+        watermark_of(state, body.conversation_id).contains(&tx_id)
+    })
+}
+
+fn established_sync_cid(state: &EngineState) -> Option<ConversationId> {
+    state.device.conversations.iter().find_map(|(cid, node)| {
+        matches!(
+            node.kind,
+            super::party::DeviceConversation::Synchronization { .. }
+        )
+        .then_some(*cid)
+    })
 }
 
 pub(super) fn payload_expire_at(payload: &TxPayload) -> Option<UnixSeconds> {
@@ -523,6 +595,17 @@ pub(super) fn persist_outside_watermark(state: &EngineState) -> bool {
         if payload_expire_at(&body.payload).is_some_and(|expires| expires <= now) {
             return false;
         }
+        let ack_cid = if is_engine_payload(&body.payload) {
+            established_sync_cid(state).unwrap_or(body.conversation_id)
+        } else {
+            body.conversation_id
+        };
+        if state
+            .established(ack_cid)
+            .is_some_and(|chains| chains.last_acks.values().all(BTreeSet::is_empty))
+        {
+            return true;
+        }
         !tx_watermarked(state, *tx_id)
     })
 }
@@ -533,7 +616,7 @@ pub(super) fn store_durable_last_ack(
     actor_id: &[u8],
     set_xor: Tag,
 ) {
-    if set_xor_for(state.body_pairs(), conversation_id) != set_xor {
+    if set_xor_on(state, conversation_id) != set_xor {
         return;
     }
     let Some(sort) = state.sort_of(conversation_id) else {

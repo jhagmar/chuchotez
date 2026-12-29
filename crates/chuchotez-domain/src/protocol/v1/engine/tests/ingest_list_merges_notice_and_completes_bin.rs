@@ -1,9 +1,8 @@
 use super::super::{ConversationRef, EngineState};
+use super::support::bare_invitee;
 use crate::protocol::v1::fixtures::{CounterRng, test_engine};
 use crate::protocol::v1::payload::{DurableBody, Hlc, TxPayload};
-use crate::protocol::v1::{
-    Actor, ConversationId, EngineError, IdentityId, Policy, UnixSeconds, UnlockSecret, UserId,
-};
+use crate::protocol::v1::{EngineError, Policy, UnlockSecret};
 
 #[test]
 fn ingest_list_merges_notice_and_completes_bin() {
@@ -13,7 +12,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
         ConversationSort, PacketPlain, PacketTxFragLast, PacketTxFragMore, PacketXorAck,
         TICKET_MAX_UNCOMPRESSED,
     };
-    use super::super::{Conversation, FailedReason, Handshake, HandshakeInvitee, HandshakeInviter};
+    use super::super::{Conversation, FailedReason, Handshake, HandshakeInvitee};
     use crate::protocol::v1::Tag;
     let mut engine = test_engine();
     let rng = CounterRng::new();
@@ -59,12 +58,13 @@ fn ingest_list_merges_notice_and_completes_bin() {
     let invitee_tick = engine
         .tick(EngineState::new(), 1_700_000_000)
         .expect("itick");
+    let (invitee, ie_uid, ie_iid) = bare_invitee(&engine, &rng, invitee_tick.state);
     let (received, placeholder) = engine
-        .receive_ticket(invitee_tick.state, &rng, uid, iid, &ticket_s)
+        .receive_ticket(invitee, &rng, ie_uid, ie_iid, &ticket_s)
         .expect("recv");
     assert!(matches!(
         engine
-            .get_conversation(&received.state, uid, iid, placeholder)
+            .get_conversation(&received.state, ie_uid, ie_iid, placeholder)
             .expect("q0"),
         Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::TicketReceived))
     ));
@@ -73,7 +73,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
         .expect("empty");
     assert!(matches!(
         engine
-            .get_conversation(&empty.state, uid, iid, placeholder)
+            .get_conversation(&empty.state, ie_uid, ie_iid, placeholder)
             .expect("q1"),
         Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::TicketReceived))
     ));
@@ -94,7 +94,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
         .expect("ing");
     assert!(!ingested.persist().is_empty());
     let rows = engine
-        .list_conversations(&ingested.state, uid, iid)
+        .list_conversations(&ingested.state, ie_uid, ie_iid)
         .expect("rows");
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].conversation_id, cid);
@@ -115,7 +115,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
             &bodies,
         )
         .expect("dup");
-    assert!(again.persist().is_empty());
+    assert!(!again.persist().is_empty());
     let snap = engine.fold(ingested.state.clone()).expect("fold");
     let restored = engine.apply_folded(&snap.snapshot).expect("af");
     assert_eq!(
@@ -124,7 +124,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
     );
     assert!(matches!(
         engine
-            .get_conversation(&restored, uid, iid, cid)
+            .get_conversation(&restored, ie_uid, ie_iid, cid)
             .expect("qr"),
         Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::InviteReceived { .. }))
     ));
@@ -147,7 +147,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
     outside.next_seq = outside.next_seq.saturating_add(1);
     assert_eq!(engine.fold(outside).unwrap_err(), EngineError::WrongPhase);
     let xor_match = PacketPlain::XorAck(PacketXorAck {
-        actor_id: vec![9],
+        actor_id: Vec::new(),
         packet_seq: ingested.state.recv_chain_seq(&cid).expect("rseq"),
         set_xor: super::super::super::chain::set_xor_for(ingested.state.body_pairs(), cid),
     });
@@ -221,12 +221,10 @@ fn ingest_list_merges_notice_and_completes_bin() {
             },
         )
         .expect("tx");
-    assert_eq!(
-        engine
-            .ingest_list(collide, &rng, w.channel.clone(), w.tag, &bodies)
-            .unwrap_err(),
-        EngineError::Equivocation
-    );
+    let failed = engine
+        .ingest_list(collide, &rng, w.channel.clone(), w.tag, &bodies)
+        .expect("equivocation stores Failed");
+    assert!(failed.state.failed(cid).is_some());
     let mut listed = ingested.state.clone();
     let locators = engine.poll(&listed).expect("pl").list;
     for loc in locators {
@@ -297,15 +295,16 @@ fn ingest_list_merges_notice_and_completes_bin() {
         .tick(EngineState::new(), 1_700_000_000)
         .expect("t2")
         .state;
+    let (invitee2, ie_uid2, ie_iid2) = bare_invitee(&engine, &rng, invitee2);
     let (recv2, ph2) = engine
-        .receive_ticket(invitee2, &rng, uid, iid, &ticket_s)
+        .receive_ticket(invitee2, &rng, ie_uid2, ie_iid2, &ticket_s)
         .expect("r2");
     let partial = engine
         .ingest_packet(recv2.state, &rng, w.channel.clone(), w.tag, &b_more)
         .expect("more");
     assert!(matches!(
         engine
-            .get_conversation(&partial.state, uid, iid, ph2)
+            .get_conversation(&partial.state, ie_uid2, ie_iid2, ph2)
             .expect("qp"),
         Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::TicketReceived))
     ));
@@ -316,7 +315,7 @@ fn ingest_list_merges_notice_and_completes_bin() {
         .expect("last");
     assert!(matches!(
         engine
-            .get_conversation(&skip_first.state, uid, iid, ph2)
+            .get_conversation(&skip_first.state, ie_uid2, ie_iid2, ph2)
             .expect("ql"),
         Conversation::HandshakeDm(Handshake::Failed(FailedReason::NoticeUnlockFailed))
     ));
@@ -330,24 +329,20 @@ fn ingest_list_merges_notice_and_completes_bin() {
     });
     let b_xor =
         seal_packet(&engine.suite, &rng, &mk(engine.suite.hmac(), &chain), &xor).expect("sx");
+    let invitee3_tick = engine
+        .tick(EngineState::new(), 1_700_000_000)
+        .expect("t3")
+        .state;
+    let (invitee3_state, ie_uid3, ie_iid3) = bare_invitee(&engine, &rng, invitee3_tick);
     let invitee3 = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("t3")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
+        .receive_ticket(invitee3_state, &rng, ie_uid3, ie_iid3, &ticket_s)
         .expect("r3");
     let skipped = engine
         .ingest_packet(invitee3.0.state, &rng, w.channel.clone(), w.tag, &b_xor)
         .expect("xor");
     assert!(matches!(
         engine
-            .get_conversation(&skipped.state, uid, iid, invitee3.1)
+            .get_conversation(&skipped.state, ie_uid3, ie_iid3, invitee3.1)
             .expect("qx"),
         Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::TicketReceived))
     ));
@@ -371,476 +366,25 @@ fn ingest_list_merges_notice_and_completes_bin() {
         .expect("bad");
     assert!(matches!(
         engine
-            .get_conversation(&bad.state, uid, iid, invitee3.1)
+            .get_conversation(&bad.state, ie_uid3, ie_iid3, invitee3.1)
             .expect("qbad"),
         Conversation::HandshakeDm(Handshake::Failed(FailedReason::NoticeUnlockFailed))
     ));
-    let (sync_ok, sid) = engine
-        .create_sync_invite(
-            invited.state.clone(),
-            &rng,
-            Policy::Classic,
-            1_900_000_000,
-            "phone",
-            None,
-        )
-        .expect("sync");
-    let sync_ids = ConversationRef {
-        user_id: uid,
-        identity_id: iid,
-        conversation_id: sid,
-    };
-    let sync_ticket = engine
-        .ticket_host_string(&sync_ok.state, &sync_ids)
-        .expect("st");
-    let sync_poll = engine.poll(&sync_ok.state).expect("sp");
-    let dm_tags: Vec<_> = poll.write_durable.iter().map(|w| w.tag).collect();
-    let sync_writes: Vec<_> = sync_poll
-        .write_durable
-        .iter()
-        .filter(|w| !dm_tags.iter().any(|t| t == &w.tag))
-        .cloned()
-        .collect();
-    let mut acked = sync_ok.state.clone();
-    for write in &sync_poll.write_durable {
-        acked = engine
-            .write_ack(acked, write.channel.clone(), write.tag, &write.body)
-            .expect("sack")
-            .state;
-    }
-    assert!(matches!(
-        engine.get_conversation(&acked, uid, iid, sid).expect("sq"),
-        Conversation::HandshakeSync(Handshake::Inviter(HandshakeInviter::NoticePinned { .. }))
-    ));
-    let sync_invitee = engine
-        .tick(EngineState::new(), 1_700_000_000)
-        .expect("stt")
-        .state;
-    let (sync_recv, _) = engine
-        .receive_sync_ticket(sync_invitee, &rng, &sync_ticket)
-        .expect("srt");
-    let sw = &sync_writes[0];
-    let sync_bodies: Vec<Vec<u8>> = sync_writes.iter().map(|x| x.body.clone()).collect();
-    let sync_ing = engine
-        .ingest_list(
-            sync_recv.state,
-            &rng,
-            sw.channel.clone(),
-            sw.tag,
-            &sync_bodies,
-        )
-        .expect("si");
-    let sync_rows = engine
-        .list_conversations(
-            &sync_ing.state,
-            UserId::from_bytes([0; 32]),
-            IdentityId::from_bytes([0; 32]),
-        )
-        .expect("srows");
-    assert!(matches!(
-        sync_rows[0].conversation,
-        Conversation::HandshakeSync(Handshake::Invitee(HandshakeInvitee::InviteReceived {
-            policy: Policy::Classic,
-            ..
-        }))
-    ));
-    let mut leave_state = sync_ing.state.clone();
-    leave_state.put_skipped(
-        sid,
-        Actor::handshake(),
-        super::super::super::chain::CachedMk {
-            mk: super::super::super::chain::MessageKey::from_bytes([2; 32]),
-            expires_at: UnixSeconds::from_u64(u64::MAX),
-            tx_id: None,
-        },
-    );
-    engine.leave_sync(leave_state, &rng).expect("lsing");
-    let disagree = PacketPlain::TxFragMore(PacketTxFragMore {
-        actor_id: Vec::new(),
-        packet_seq: 0,
-        tx_id,
-        frag_i: 0,
-        frag: b"aaaa".to_vec(),
-    });
-    let b_dis = seal_packet(
-        &engine.suite,
-        &rng,
-        &mk(engine.suite.hmac(), &chain),
-        &disagree,
-    )
-    .expect("sd");
-    let (recv_dis, _) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("td")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
-        .expect("rd");
-    let first_dis = engine
-        .ingest_packet(recv_dis.state, &rng, w.channel.clone(), w.tag, &b_more)
-        .expect("d1");
-    let disagree2 = PacketPlain::TxFragMore(PacketTxFragMore {
-        actor_id: Vec::new(),
-        packet_seq: 0,
-        tx_id,
-        frag_i: 0,
-        frag: b"bbbb".to_vec(),
-    });
-    let b_dis2 = seal_packet(
-        &engine.suite,
-        &rng,
-        &mk(engine.suite.hmac(), &chain),
-        &disagree2,
-    )
-    .expect("sd2");
-    assert_eq!(
-        engine
-            .ingest_packet(first_dis.state, &rng, w.channel.clone(), w.tag, &b_dis2)
-            .unwrap_err(),
-        EngineError::Equivocation
-    );
-    let _ = b_dis;
-    assert_eq!(
-        engine
-            .ingest_list(
-                ingested.state.clone(),
-                &rng,
-                w.channel.clone(),
-                crate::protocol::v1::Tag::from_bytes([2; 32]),
-                &[]
-            )
-            .unwrap_err(),
-        EngineError::UnknownTag
-    );
-    let other = crate::protocol::v1::DurableChannel::new(
-        crate::protocol::v1::Kind::try_from("blossom").expect("k"),
-        crate::protocol::v1::Address::try_from("https://blob.example").expect("a"),
-    );
-    assert_eq!(
-        engine
-            .ingest_list(ingested.state.clone(), &rng, other, w.tag, &[])
-            .unwrap_err(),
-        EngineError::UnknownTag
-    );
-    let last_hi = PacketPlain::TxFragLast(PacketTxFragLast {
-        actor_id: Vec::new(),
-        packet_seq: 0,
-        tx_id,
-        frag_i: 2,
-        frag: vec![1],
-        set_xor: Tag::from_bytes([0; 32]),
-    });
-    let last_hi2 = PacketPlain::TxFragLast(PacketTxFragLast {
-        actor_id: Vec::new(),
-        packet_seq: 0,
-        tx_id,
-        frag_i: 3,
-        frag: vec![1],
-        set_xor: Tag::from_bytes([0; 32]),
-    });
-    let b_hi = seal_packet(
-        &engine.suite,
-        &rng,
-        &mk(engine.suite.hmac(), &chain),
-        &last_hi,
-    )
-    .expect("shi");
-    let b_hi2 = seal_packet(
-        &engine.suite,
-        &rng,
-        &mk(engine.suite.hmac(), &chain),
-        &last_hi2,
-    )
-    .expect("shi2");
-    let (recv_hi, _) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("thi")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
-        .expect("rhi");
-    let partial_hi = engine
-        .ingest_packet(recv_hi.state, &rng, w.channel.clone(), w.tag, &b_hi)
-        .expect("hi");
-    let _ = engine.fold(partial_hi.state.clone()).expect("fhi");
-    engine
-        .apply_folded(
-            &engine
-                .fold(partial_hi.state.clone())
-                .expect("fhi2")
-                .snapshot,
-        )
-        .expect("afhi");
-    assert_eq!(
-        engine
-            .ingest_packet(partial_hi.state, &rng, w.channel.clone(), w.tag, &b_hi2)
-            .unwrap_err(),
-        EngineError::Equivocation
-    );
-    let too_big = PacketPlain::TxFragLast(PacketTxFragLast {
-        actor_id: Vec::new(),
-        packet_seq: 0,
-        tx_id: Tag::from_bytes([7; 32]),
-        frag_i: super::super::super::chain::MAX_FRAGS,
-        frag: vec![1],
-        set_xor: Tag::from_bytes([0; 32]),
-    });
-    let b_big = seal_packet(
-        &engine.suite,
-        &rng,
-        &mk(engine.suite.hmac(), &chain),
-        &too_big,
-    )
-    .expect("sbig");
-    let (recv_big, _) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("tbig")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
-        .expect("rbig");
-    engine
-        .ingest_packet(recv_big.state, &rng, w.channel.clone(), w.tag, &b_big)
-        .expect("big");
-    let b_null = seal_packet(
-        &engine.suite,
-        &rng,
-        &mk(engine.suite.hmac(), &chain),
-        &PacketPlain::TxFragLast(PacketTxFragLast {
-            actor_id: Vec::new(),
-            packet_seq: 0,
-            tx_id: Tag::from_bytes([6; 32]),
-            frag_i: 0,
-            frag: b"null".to_vec(),
-            set_xor: Tag::from_bytes([0; 32]),
-        }),
-    )
-    .expect("snull");
-    let (recv_null, _) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("tnull")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
-        .expect("rnull");
-    engine
-        .ingest_packet(recv_null.state, &rng, w.channel.clone(), w.tag, &b_null)
-        .expect("inull");
-    let (recv_cache, phc) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("tc")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
-        .expect("rc");
-    let cached_first = engine
-        .ingest_packet(recv_cache.state, &rng, w.channel.clone(), w.tag, &b_last)
-        .expect("clast");
-    let cached_second = engine
-        .ingest_packet(cached_first.state, &rng, w.channel.clone(), w.tag, &b_more)
-        .expect("cmore");
-    assert!(matches!(
-        engine
-            .get_conversation(&cached_second.state, uid, iid, phc)
-            .expect("qc"),
-        Conversation::HandshakeDm(Handshake::Failed(FailedReason::NoticeUnlockFailed))
-    ));
-    engine
-        .apply_folded(
-            &engine
-                .fold(cached_second.state.clone())
-                .expect("cf")
-                .snapshot,
-        )
-        .expect("caf");
-    engine
-        .tick(cached_second.state, 1_700_000_000 + 172_801)
-        .expect("texp");
-    let mut named = ingested.state.clone();
-    let _ = named.insert_body(
-        Tag::from_bytes([0; 32]),
-        DurableBody {
-            conversation_id: cid,
-            hlc: Hlc {
-                wall_ms: 0,
-                counter: 0,
-            },
-            payload: TxPayload::EngineCreateUser { user_id: uid },
-        },
-    );
-    assert!(matches!(
-        engine.get_conversation(&named, uid, iid, cid).expect("qn"),
-        Conversation::HandshakeDm(Handshake::Invitee(HandshakeInvitee::InviteReceived { .. }))
-    ));
-    let mut eph_state = ingested.state.clone();
-    eph_state.eph_writes.push(super::super::EphemeralWrite {
-        channel: crate::protocol::v1::EphemeralChannel::new(
-            crate::protocol::v1::Kind::try_from("webrtc").expect("wk"),
-            crate::protocol::v1::Address::try_from("https://eph.example").expect("wa"),
-        ),
-        tag: Tag::from_bytes([4; 32]),
-        body: vec![0; crate::protocol::v1::PACKET_LEN],
-    });
-    eph_state.eph_writes.push(super::super::EphemeralWrite {
-        channel: crate::protocol::v1::EphemeralChannel::new(
-            crate::protocol::v1::Kind::try_from("webrtc").expect("wk2"),
-            crate::protocol::v1::Address::try_from("wss://eph.example").expect("wa2"),
-        ),
-        tag: Tag::from_bytes([5; 32]),
-        body: vec![0; crate::protocol::v1::PACKET_LEN],
-    });
-    eph_state.eph_writes.push(super::super::EphemeralWrite {
-        channel: crate::protocol::v1::EphemeralChannel::new(
-            crate::protocol::v1::Kind::try_from("webrtc").expect("wk3"),
-            crate::protocol::v1::Address::try_from("https://eph.example").expect("wa3"),
-        ),
-        tag: Tag::from_bytes([6; 32]),
-        body: vec![0; crate::protocol::v1::PACKET_LEN],
-    });
-    let _ = engine.poll(&eph_state).expect("peph");
-    let mut drain = ingested.state.clone();
-    for progress in drain.bin_progress.values_mut() {
-        progress.watermark = Some(crate::protocol::v1::TimeBin::from_u64(472_220));
-        progress
-            .completed
-            .insert(crate::protocol::v1::TimeBin::from_u64(472_221));
-    }
-    let drained = engine
-        .ingest_list(drain, &rng, w.channel.clone(), w.tag, &[])
-        .expect("drain");
-    engine
-        .apply_folded(&engine.fold(drained.state).expect("fdrain").snapshot)
-        .expect("afdrain");
-    assert_eq!(
-        engine
-            .reject_established(sync_ok.state.clone(), &rng, sync_ids)
-            .unwrap_err(),
-        EngineError::WrongPhase
-    );
-    let dummy_more = PacketPlain::TxFragMore(PacketTxFragMore {
-        actor_id: Vec::new(),
-        packet_seq: 1,
-        tx_id: Tag::from_bytes([8; 32]),
-        frag_i: 0,
-        frag: vec![1],
-    });
-    let chain1 = step(engine.suite.hmac(), &chain);
-    let b_dummy = seal_packet(
-        &engine.suite,
-        &rng,
-        &mk(engine.suite.hmac(), &chain1),
-        &dummy_more,
-    )
-    .expect("sdummy");
-    let (recv_rk, ph_rk) = engine
-        .receive_ticket(
-            engine
-                .tick(EngineState::new(), 1_700_000_000)
-                .expect("trk")
-                .state,
-            &rng,
-            uid,
-            iid,
-            &ticket_s,
-        )
-        .expect("rrk");
-    let with_frag = engine
-        .ingest_packet(recv_rk.state, &rng, w.channel.clone(), w.tag, &b_dummy)
-        .expect("idummy");
-    assert!(!with_frag.state.frags.is_empty());
-    let mut with_frag_state = with_frag.state;
-    with_frag_state.frags.insert(
-        Tag::from_bytes([9; 32]),
-        super::super::state::FragSet {
-            conversation_id: ConversationId::from_bytes([1; 32]),
-            parts: std::collections::BTreeMap::new(),
-            last_i: None,
-        },
-    );
-    let _ = super::super::helpers::sort32(&[0; 32], &[1; 32]);
-    let _ = super::super::helpers::sort32(&[1; 32], &[0; 32]);
-    let _ = super::super::helpers::take_shared32(vec![1]);
-    with_frag_state.put_skipped(
-        ph_rk,
-        Actor::handshake(),
-        super::super::super::chain::CachedMk {
-            mk: super::super::super::chain::MessageKey::from_bytes([3; 32]),
-            expires_at: UnixSeconds::from_u64(u64::MAX),
-            tx_id: None,
-        },
-    );
-    with_frag_state.put_skipped(
-        ph_rk,
-        Actor::signing(vec![7; 8]),
-        super::super::super::chain::CachedMk {
-            mk: super::super::super::chain::MessageKey::from_bytes([6; 32]),
-            expires_at: UnixSeconds::from_u64(u64::MAX),
-            tx_id: None,
-        },
-    );
-    let rekeyed = engine
-        .ingest_list(with_frag_state, &rng, w.channel.clone(), w.tag, &bodies)
-        .expect("rekeyfrag");
-    let mut drop_state = invited.state.clone();
-    drop_state.copy_chains_from(&rekeyed.state, cid);
-    drop_state.frags = rekeyed.state.frags.clone();
-    engine.delete_conversation(drop_state, ids).expect("deling");
-    let eph_a = crate::protocol::v1::EphemeralChannel::new(
-        crate::protocol::v1::Kind::try_from("webrtc").expect("ska"),
-        crate::protocol::v1::Address::try_from("https://eph.example").expect("saa"),
-    );
-    let eph_b = crate::protocol::v1::EphemeralChannel::new(
-        crate::protocol::v1::Kind::try_from("webrtc").expect("skb"),
-        crate::protocol::v1::Address::try_from("wss://eph.example").expect("sab"),
-    );
-    let mut eph = vec![
-        super::super::EphemeralWrite {
-            channel: eph_a.clone(),
-            tag: Tag::from_bytes([1; 32]),
-            body: vec![0; crate::protocol::v1::PACKET_LEN],
-        },
-        super::super::EphemeralWrite {
-            channel: eph_a,
-            tag: Tag::from_bytes([2; 32]),
-            body: vec![0; crate::protocol::v1::PACKET_LEN],
-        },
-        super::super::EphemeralWrite {
-            channel: eph_b,
-            tag: Tag::from_bytes([1; 32]),
-            body: vec![0; crate::protocol::v1::PACKET_LEN],
-        },
-    ];
-    super::super::helpers::sort_ephemeral_writes(&mut eph);
     engine.lock();
-    assert_eq!(
-        engine
-            .ingest_list(ingested.state.clone(), &rng, w.channel.clone(), w.tag, &[])
-            .unwrap_err(),
-        EngineError::Locked
-    );
+}
+
+#[test]
+fn ingest_list_of_an_empty_established_snapshot_completes_the_bin() {
+    let mut pair = super::support::established_pair();
+    let loc = pair
+        .engine
+        .poll(&pair.bob)
+        .expect("poll")
+        .list
+        .into_iter()
+        .next()
+        .expect("list");
+    pair.engine
+        .ingest_list(pair.bob, &pair.rng, loc.channel, loc.tag, &[])
+        .expect("an empty established list snapshot completes that bin");
 }

@@ -30,8 +30,11 @@ fn library_edges() {
     let (created, iid) = engine
         .create_identity(created.state, &rng, uid, Policy::Classic)
         .expect("i");
+    let named = engine
+        .set_display_name(created.state, &rng, uid, iid, "Ada")
+        .expect("name");
     let (invited, cid) = engine
-        .create_invite(created.state, &rng, uid, iid, 1_800_000_000, None)
+        .create_invite(named.state, &rng, uid, iid, 1_800_000_000, None)
         .expect("inv");
     let ids = ConversationRef {
         user_id: uid,
@@ -274,7 +277,14 @@ fn library_edges() {
         EngineError::MalformedPayload
     );
     let named = engine
-        .set_device_name(EngineState::new(), &rng, "phone")
+        .set_device_name(
+            engine
+                .tick(EngineState::new(), 1_700_000_000)
+                .expect("tick")
+                .state,
+            &rng,
+            "phone",
+        )
         .expect("dev");
     assert!(named.state.device.name.is_some());
     assert_eq!(
@@ -323,7 +333,7 @@ fn library_edges() {
     );
     assert_eq!(
         engine
-            .delete_conversation(invited.state.clone(), missing)
+            .delete_conversation(invited.state.clone(), &rng, missing)
             .unwrap_err(),
         EngineError::UnknownIds
     );
@@ -358,7 +368,7 @@ fn library_edges() {
     );
     assert_eq!(
         engine
-            .unset_display_name(maxed.clone(), uid, iid)
+            .unset_display_name(maxed.clone(), &rng, uid, iid)
             .unwrap_err(),
         EngineError::MalformedPersist
     );
@@ -398,6 +408,7 @@ fn library_edges() {
         engine
             .set_defaults(
                 collided,
+                &rng,
                 engine.get_defaults(&EngineState::new()).expect("gd")
             )
             .unwrap_err(),
@@ -431,7 +442,9 @@ fn library_edges() {
         engine.apply(collide_apply, &rec0).unwrap_err(),
         EngineError::Equivocation
     );
-    let sync_fold = engine.fold(sync_ok.state.clone()).expect("sfold");
+    let mut sync_fold_state = sync_ok.state.clone();
+    sync_fold_state.cover_last_acks();
+    let sync_fold = engine.fold(sync_fold_state).expect("sfold");
     let restored_sync = engine.apply_folded(&sync_fold.snapshot).expect("as");
     assert!(restored_sync.has_sync_handshake());
 }
