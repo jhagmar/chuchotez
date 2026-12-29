@@ -33,6 +33,9 @@ impl Engine {
         if persist_outside_watermark(&state) {
             return Err(EngineError::WrongPhase);
         }
+        if state.fold_seq == u64::MAX {
+            return Err(EngineError::MalformedPersist);
+        }
         let now = state.ticked.unwrap_or_default();
         let mut txs = Vec::new();
         let mut kept: BTreeSet<Tag> = BTreeSet::new();

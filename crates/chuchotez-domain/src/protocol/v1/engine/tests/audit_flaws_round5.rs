@@ -805,3 +805,15 @@ fn established_ingest_refuses_a_packet_with_the_wrong_actor_id() {
         .unwrap_err();
     assert_eq!(err, EngineError::UnknownTag);
 }
+
+#[test]
+fn fold_refuses_seq_u64_max() {
+    let (engine, rng, state) = unlock_tick();
+    let (created, _) = engine.create_user(state, &rng).expect("user");
+    let mut ready = created.state;
+    ready.fold_seq = u64::MAX;
+    assert_eq!(
+        engine.fold(ready).unwrap_err(),
+        EngineError::MalformedPersist
+    );
+}
