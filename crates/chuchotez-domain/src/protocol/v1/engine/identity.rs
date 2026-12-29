@@ -255,11 +255,12 @@ impl Engine {
     /// Set this device name.
     pub fn set_device_name(
         &self,
-        mut state: EngineState,
+        state: EngineState,
         rng: &dyn Rng,
         name: &str,
     ) -> Result<MutateOk, EngineError> {
         let name = DisplayName::try_from(name).map_err(|_| EngineError::MalformedDisplayName)?;
+        let _ = Self::require_tick(&state)?;
         let secret = self.engine_secret()?;
         let ok = self.mutate(
             state.clone(),
@@ -273,14 +274,6 @@ impl Engine {
                 let extra = self.mint_pending_intros(&mut m.state, rng)?;
                 m.persist.extend(extra);
                 Ok(m)
-            }
-            Err(EngineError::NotTicked) => {
-                state.device.name = Some(name);
-                Ok(MutateOk {
-                    state,
-                    persist: Vec::new(),
-                    pings: Vec::new(),
-                })
             }
             Err(e) => Err(e),
         }

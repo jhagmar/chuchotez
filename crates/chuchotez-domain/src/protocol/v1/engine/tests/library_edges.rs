@@ -274,7 +274,14 @@ fn library_edges() {
         EngineError::MalformedPayload
     );
     let named = engine
-        .set_device_name(EngineState::new(), &rng, "phone")
+        .set_device_name(
+            engine
+                .tick(EngineState::new(), 1_700_000_000)
+                .expect("tick")
+                .state,
+            &rng,
+            "phone",
+        )
         .expect("dev");
     assert!(named.state.device.name.is_some());
     assert_eq!(
