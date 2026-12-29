@@ -898,7 +898,7 @@ impl Engine {
     /// ack only.
     pub fn ingest_ephemeral_packet(
         &mut self,
-        mut state: EngineState,
+        state: EngineState,
         rng: &dyn Rng,
         channel: EphemeralChannel,
         tag: Tag,
@@ -907,16 +907,10 @@ impl Engine {
         let now = Self::require_tick(&state)?;
         let _ = self.require_dek()?;
         let hits = self.handshake_hits(&state, HitChannel::Ephemeral(&channel), &tag, now);
-        if hits.is_empty() {
-            return self.finish_established(state, rng, LiveChannel::Eph(&channel), &tag, body);
+        if !hits.is_empty() {
+            return Err(EngineError::UnknownTag);
         }
-        self.reseal_due(&mut state, rng)?;
-        let persist = self.ingest_known_body(&mut state, rng, &hits, body, false)?;
-        Ok(MutateOk {
-            state,
-            persist,
-            pings: Vec::new(),
-        })
+        self.finish_established(state, rng, LiveChannel::Eph(&channel), &tag, body)
     }
 
     /// Ack a blob put.
